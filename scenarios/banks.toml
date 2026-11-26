@@ -1,0 +1,141 @@
+# The banks of the interdealer market.
+#
+# Below, six fictional banks: their names and their traders are invented. The player trades for
+# one, the five others are the dealers, in this order. Every number is a placeholder (D): see
+# reference/assumptions.md.
+#
+# At the end, names of real banks, public and nothing else (scenarios/SOURCES.md). BEHAVIOURS ARE
+# FICTIONAL: limits, flow and temperament are drawn from the seed of the game among those of the
+# six fictional banks, whoever sits where, and the traders are invented. Nothing here says
+# anything of a real bank, of its positions or of its people. A name has a code and a name; it
+# cannot have anything else.
+#
+# limits       EUR/bp per bucket and in total, daily stop-loss in EUR
+# flow         probability that a client of each kind puts the bank on its panel
+# temperament  width: multiple of the typical one; requote_s: time between two requotes;
+#              reaction_s: time before it acts on what it sees, 1 to 5;
+#              aggressiveness: 0 never takes a stale price nor shades a hedge it expects, 1
+#              always; lean: 0 ignores what it believes of the others' positions, 1 moves its
+#              prices by up to a half-width on it
+schema_version = 1
+
+# Invented, for the traders of the real names.
+traders = [
+  "Maud Orlac", "Rory Pellwether", "Jutta Vorndamm", "Silvio Ardenghi", "Elin Stavholt",
+  "Ines Thackmore", "Basile Quernoy", "Noor Hallevard", "Teodor Wrenfeld", "Clio Marsanne",
+  "Davor Eskildry", "Yseult Brannoch",
+]
+
+[[bank]]
+code = "ORS"
+name = "Orsenne Marchés"
+trader = "Maud Orlac"
+limits = { bucket_dv01 = 300000.0, total_dv01 = 600000.0, stop_loss = 900000.0 }
+flow = { ldi = 0.85, insurer = 0.85, macro_hf = 0.75, rv_hf = 0.70, corporate = 0.80 }
+temperament = { width = 0.9, requote_s = 8, reaction_s = 3, aggressiveness = 0.4, lean = 0.4 }
+
+[[bank]]
+code = "KDM"
+name = "Kestrel Dunmore"
+trader = "Rory Pellwether"
+limits = { bucket_dv01 = 300000.0, total_dv01 = 500000.0, stop_loss = 800000.0 }
+flow = { ldi = 0.75, insurer = 0.55, macro_hf = 0.85, rv_hf = 0.85, corporate = 0.45 }
+temperament = { width = 1.0, requote_s = 6, reaction_s = 1, aggressiveness = 0.9, lean = 0.7 }
+
+[[bank]]
+code = "HLB"
+name = "Halbrecht Bank"
+trader = "Jutta Vorndamm"
+limits = { bucket_dv01 = 280000.0, total_dv01 = 500000.0, stop_loss = 700000.0 }
+flow = { ldi = 0.60, insurer = 0.85, macro_hf = 0.45, rv_hf = 0.55, corporate = 0.85 }
+temperament = { width = 1.1, requote_s = 12, reaction_s = 5, aggressiveness = 0.2, lean = 0.3 }
+
+[[bank]]
+code = "BTV"
+name = "Banca Torvello"
+trader = "Silvio Ardenghi"
+limits = { bucket_dv01 = 250000.0, total_dv01 = 400000.0, stop_loss = 600000.0 }
+flow = { ldi = 0.45, insurer = 0.70, macro_hf = 0.60, rv_hf = 0.60, corporate = 0.70 }
+temperament = { width = 1.2, requote_s = 15, reaction_s = 4, aggressiveness = 0.5, lean = 0.6 }
+
+[[bank]]
+code = "NRV"
+name = "Norrvik Markets"
+trader = "Elin Stavholt"
+limits = { bucket_dv01 = 180000.0, total_dv01 = 350000.0, stop_loss = 500000.0 }
+flow = { ldi = 0.70, insurer = 0.45, macro_hf = 0.60, rv_hf = 0.70, corporate = 0.40 }
+temperament = { width = 1.0, requote_s = 10, reaction_s = 2, aggressiveness = 0.6, lean = 0.9 }
+
+[[bank]]
+code = "CLG"
+name = "Caldergate"
+trader = "Ines Thackmore"
+limits = { bucket_dv01 = 120000.0, total_dv01 = 250000.0, stop_loss = 400000.0 }
+flow = { ldi = 0.40, insurer = 0.45, macro_hf = 0.70, rv_hf = 0.80, corporate = 0.40 }
+temperament = { width = 1.3, requote_s = 10, reaction_s = 3, aggressiveness = 0.7, lean = 0.5 }
+
+# Real names, in no order that means anything. Codes are the simulator's.
+
+[[name]]
+code = "BNP"
+name = "BNP Paribas"
+
+[[name]]
+code = "SGE"
+name = "Société Générale"
+
+[[name]]
+code = "CAC"
+name = "Crédit Agricole CIB"
+
+[[name]]
+code = "NTX"
+name = "Natixis"
+
+[[name]]
+code = "HSB"
+name = "HSBC"
+
+[[name]]
+code = "BAR"
+name = "Barclays"
+
+[[name]]
+code = "DBK"
+name = "Deutsche Bank"
+
+[[name]]
+code = "JPM"
+name = "J.P. Morgan"
+
+[[name]]
+code = "GSC"
+name = "Goldman Sachs"
+
+[[name]]
+code = "MST"
+name = "Morgan Stanley"
+
+[[name]]
+code = "CIT"
+name = "Citi"
+
+[[name]]
+code = "BOF"
+name = "BofA Securities"
+
+[[name]]
+code = "UBS"
+name = "UBS"
+
+[[name]]
+code = "NOM"
+name = "Nomura"
+
+[[name]]
+code = "UCG"
+name = "UniCredit"
+
+[[name]]
+code = "ISP"
+name = "Intesa Sanpaolo"

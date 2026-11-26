@@ -1,0 +1,81 @@
+# Auction platforms of the day: synthetic, every time, name and broker is a placeholder (D),
+# see reference/assumptions.md. Times are CET. Ten a day, a usual number for this market, where
+# most are IL bonds, swaps and nominals; only swaps exist here so far.
+#
+# invite_min, window_min   the invitation is sent that long before, the window lasts that long
+# kind                     swaps_dark (nothing is shown) or swaps_flash (a line with interest
+#                          flashes); fixings, rolls, nominals, il_bonds have no line yet
+# broker                   1 to 3
+schema_version = 1
+invite_min = 5
+window_min = 5
+
+[[platform]]
+name = "Front"
+kind = "swaps_flash"
+broker = 1
+open = "07:45"
+lines = ["1y", "2y", "3y", "4y", "5y"]
+
+[[platform]]
+name = "Belly"
+kind = "swaps_dark"
+broker = 2
+open = "08:30"
+lines = ["5y", "7y", "10y", "12y"]
+
+[[platform]]
+name = "Spreads"
+kind = "swaps_flash"
+broker = 1
+open = "09:30"
+lines = ["2s5s", "2s10s", "5s10s", "10s30s"]
+
+[[platform]]
+name = "Curve"
+kind = "swaps_flash"
+broker = 3
+open = "10:15"
+lines = ["1y", "2y", "3y", "4y", "5y", "7y", "10y", "12y", "15y", "20y", "25y", "30y"]
+
+[[platform]]
+name = "Long"
+kind = "swaps_flash"
+broker = 1
+open = "11:45"
+lines = ["12y", "15y", "20y", "25y", "30y"]
+
+[[platform]]
+name = "Long"
+kind = "swaps_dark"
+broker = 2
+open = "13:30"
+lines = ["12y", "15y", "20y", "25y", "30y"]
+
+[[platform]]
+name = "Belly"
+kind = "swaps_flash"
+broker = 1
+open = "14:30"
+lines = ["5y", "7y", "10y", "12y"]
+
+[[platform]]
+name = "Spreads"
+kind = "swaps_dark"
+broker = 3
+open = "15:30"
+lines = ["2s5s", "2s10s", "5s10s", "10s30s"]
+
+[[platform]]
+name = "Curve"
+kind = "swaps_dark"
+broker = 2
+open = "16:30"
+lines = ["1y", "2y", "3y", "4y", "5y", "7y", "10y", "12y", "15y", "20y", "25y", "30y"]
+
+[[platform]]
+name = "Front"
+kind = "swaps_dark"
+broker = 3
+open = "17:15"
+lines = ["1y", "2y", "3y", "4y", "5y"]

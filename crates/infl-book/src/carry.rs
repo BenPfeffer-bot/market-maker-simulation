@@ -1,0 +1,189 @@
+//! Carry and roll-down per day of a HICPxT ZC swap.
+//!
+//! Convention (default awaiting the desk): the next month, as the full pricer rolls it
+//! ([`infl_pricing::ZcisRisk`]), shared evenly over its calendar days, because the index of the
+//! swap changes month only once a month (3-month lag, no interpolation: ISDA 2008 Inflation
+//! Derivatives Definitions) and the pillars are whole months.
+//!
+//! - carry: the forwards are realised, so the value accretes at the discount rate,
+//!   PV·(1/DF(1 month) − 1); nothing at par;
+//! - roll-down: ZC quotes and discount zeros unchanged by tenor, beyond the carry.
+//!
+//! Carry as what a position earns if prices do not change, the roll down the curve included:
+//! Koijen, Moskowitz, Pedersen and Vrugt, "Carry", Journal of Financial Economics 127(2), 2018.
+
+use chrono::{Months, NaiveDate};
+use infl_core::{Bp8, Tenor};
+use infl_curves::{CurveError, DiscountCurve, FixingSeries, InflationCurve, Seasonality};
+use infl_pricing::{Direction, PricingError, Zcis};
+
+use crate::CarryRoll;
+
+/// EUR of one mm.
+const MM: f64 = 1_000_000.0;
+
+/// What the carry of a day rests on, but for the curve of the moment.
+#[derive(Clone, Debug)]
+pub struct CarryBase {
+    date: NaiveDate,
+    seasonality: Seasonality,
+    /// As known on the date.
+    fixings: FixingSeries,
+    discount: DiscountCurve,
+}
+
+impl CarryBase {
+    /// `fixings` are cut to what was published on `date`; the seasonality is estimated over 10
+    /// years, as for the DV01 of the session.
+    pub fn new(
+        date: NaiveDate,
+        discount: &[(Tenor, f64)],
+        fixings: &FixingSeries,
+    ) -> Result<Self, PricingError> {
+        let known = fixings.known_as_of(date);
+        let (last, _) = known.last().ok_or(CurveError::BadPillars)?;
+        Ok(Self {
+            date,
+            seasonality: Seasonality::estimate(&known, last, 10)?,
+            fixings: known,
+            discount: DiscountCurve::new(date, discount.to_vec())?,
+        })
+    }
+
+    /// For each tenor of `curve` (ZC rates in decimal, increasing tenors).
+    pub fn terms(&self, curve: &[(Tenor, f64)]) -> Result<Vec<(Tenor, CarryTerms)>, PricingError> {
+        let swap = |t: Tenor| Zcis::spot_start(self.date, t, Bp8(0), 1, Direction::PayFixed);
+        let (first, _) = *curve.first().ok_or(CurveError::BadPillars)?;
+        let infl = InflationCurve::new(
+            swap(first).base_month(),
+            curve.to_vec(),
+            self.seasonality,
+            self.fixings.clone(),
+        )?;
+        let later = self.date + Months::new(1);
+        let (rolled, discount) = (infl.rolled(1)?, self.discount.rolled(later));
+        let of = |(t, _): &(Tenor, f64)| {
+            let (now, then) = (
+                swap(*t).value(&infl, &self.discount)?,
+                swap(*t).value(&rolled, &discount)?,
+            );
+            let terms = CarryTerms {
+                years: t.n_years() as i32,
+                now: (now.index_ratio, now.df),
+                then: (then.index_ratio, then.df),
+                accretion: 1.0 / self.discount.df(later) - 1.0,
+                days: (later - self.date).num_days() as f64,
+            };
+            Ok((*t, terms))
+        };
+        curve.iter().map(of).collect()
+    }
+}
+
+/// What the carry of a swap of one tenor is made of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarryTerms {
+    years: i32,
+    /// Index ratio and discount factor of the swap today, and one month later.
+    now: (f64, f64),
+    then: (f64, f64),
+    /// 1/DF(1 month) − 1.
+    accretion: f64,
+    /// In that month.
+    days: f64,
+}
+
+impl CarryTerms {
+    /// EUR per calendar day of 1mm long at a fixed rate `rate` (decimal).
+    pub fn per_day(&self, rate: f64) -> CarryRoll {
+        let fixed = (1.0 + rate).powi(self.years);
+        let pv = |(ratio, df): (f64, f64)| MM * df * (ratio - fixed);
+        let carry = pv(self.now) * self.accretion;
+        let roll = pv(self.then) - pv(self.now) - carry;
+        CarryRoll { carry, roll }.scaled(1.0 / self.days)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ty(n: u32) -> Tenor {
+        Tenor::years(n).unwrap()
+    }
+
+    fn date() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 3, 3).unwrap()
+    }
+
+    /// Discount zeros flat at `zero`, no seasonality. Spot is 5 March 2026: the base month is
+    /// December 2025.
+    fn base(zero: f64) -> CarryBase {
+        CarryBase {
+            date: date(),
+            seasonality: Seasonality::none(),
+            fixings: FixingSeries::from_pairs([("2025-12".parse().unwrap(), 128.91)]),
+            discount: DiscountCurve::new(date(), vec![(ty(1), zero), (ty(30), zero)]).unwrap(),
+        }
+    }
+
+    fn ten(b: &CarryBase, curve: &[(Tenor, f64)]) -> CarryTerms {
+        let terms = b.terms(curve).unwrap();
+        terms.iter().find(|(t, _)| *t == ty(10)).unwrap().1
+    }
+
+    #[test]
+    fn golden_a_flat_curve_neither_carries_nor_rolls_at_par() {
+        let c = ten(&base(0.03), &[(ty(9), 0.02), (ty(10), 0.02)]).per_day(0.02);
+        assert!(c.carry.abs() < 1e-6 && c.roll.abs() < 1e-6, "{c:?}");
+    }
+
+    #[test]
+    fn golden_roll_down() {
+        // No discounting. 9y 2.0%, 10y 2.1%, par 10y swap: ratio 1.021^10 = 1.2309982.
+        // One month later the index of the base is I·1.02^(1/12) and 119 months remain, on the
+        // unchanged quotes at ln = 9·ln 1.02 + 11/12·(10·ln 1.021 − 9·ln 1.02) = 0.2053586:
+        // ratio exp(0.0016502 + 0.2053586) = 1.2299934. −1,004.8 EUR over the 31 days from
+        // 3 March to 3 April, −32.41 a day (0.83 bp, a twelfth of the 10 bp between 9y and 10y,
+        // at 1,206 EUR/bp).
+        let curve = [(ty(9), 0.02), (ty(10), 0.021)];
+        let c = ten(&base(0.0), &curve).per_day(0.021);
+        assert!(c.carry.abs() < 1e-6, "{c:?}");
+        assert!((c.roll + 32.41).abs() < 0.02, "{c:?}");
+    }
+
+    #[test]
+    fn golden_carry_is_the_accretion_of_the_value() {
+        // Discount zeros 3%, long 1mm of 10y at 1.9% on a flat 2%: PV = 1e6·DF·(1.02^10 −
+        // 1.019^10) = 1e6·DF·(1.2189944 − 1.2070967) = 11,897.7·DF. Payment Thursday 5 March
+        // 2036 is 3,655 days away: DF = e^(−0.03·3655/365) = 0.740496, PV = 8,810.2. One month,
+        // 31 days: e^(0.03·31/365) − 1 = 0.00255117. 22.476 EUR over 31 days: 0.7250 a day.
+        // The flat curve rolls nothing.
+        let c = ten(&base(0.03), &[(ty(9), 0.02), (ty(10), 0.02)]).per_day(0.019);
+        assert!((c.carry - 0.725_0).abs() < 2e-3, "{c:?}");
+        assert!(c.roll.abs() < 0.02, "{c:?}");
+    }
+
+    #[test]
+    fn it_is_the_roll_of_the_full_pricer() {
+        let fixings =
+            FixingSeries::from_csv_str(include_str!("../../../data/fixings/hicpxt_ea_i15.csv"))
+                .unwrap();
+        let discount = vec![(ty(1), 0.021), (ty(10), 0.027), (ty(30), 0.0285)];
+        let curve = [(ty(1), 0.0245), (ty(5), 0.0207), (ty(10), 0.0209)];
+        let b = CarryBase::new(date(), &discount, &fixings).unwrap();
+        let infl = InflationCurve::new(
+            "2025-12".parse().unwrap(),
+            curve.to_vec(),
+            b.seasonality,
+            b.fixings.clone(),
+        )
+        .unwrap();
+        for (t, terms) in b.terms(&curve).unwrap() {
+            let swap = Zcis::spot_start(date(), t, Bp8(1_640), 1_000_000, Direction::PayFixed);
+            let full = swap.risk(&infl, &b.discount).unwrap().carry_roll_1m;
+            let mine = terms.per_day(0.0205).total() * 31.0;
+            assert!((full - mine).abs() < 1e-6, "{t}: {mine} vs {full}");
+        }
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "infl-pricing"
+description = "Instrument pricing: ZCIS, spreads, flies, linkers, nominals, cash breakevens, IOTA, PV01, carry and roll-down."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-core = { workspace = true }
+infl-curves = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+
+# Tests only: the shipped bonds and the drivers that move them. Both depend on infl-core alone.
+[dev-dependencies]
+infl-market = { workspace = true }
+infl-scenario = { workspace = true }

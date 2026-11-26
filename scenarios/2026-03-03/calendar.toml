@@ -1,0 +1,548 @@
+# Macro calendar around Tuesday 3 March 2026, as known that day. Display only (see
+# infl-scenario `calendar`). Provenance, method and gaps: SOURCES.md.
+# Times are CET; from 8 March New York is CET-5 (US daylight saving), CET-6 before.
+# An auction time is the close of bids, except the Dutch book opening. The prior of a
+# final CPI is its flash.
+# Titles are ours; a figure or detail absent here was not confirmed.
+
+[[entries]]
+date = "2026-03-02"
+country = "DE"
+title = "Bubill 3m, 9m taps"
+kind = "auction"
+importance = 1
+issuer = "Finanzagentur"
+instruments = "Bubill 17-Jun-26, Bubill 9-Dec-26"
+size = "EUR 2bn + 2bn"
+known_on = "2025-12-18"
+source = "https://www.deutsche-finanzagentur.de/fileadmin/user_upload/Pressemitteilung/en/2025/2025_12_18_pm_10_Emissionsplanung_Bund_2026_en.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-02"
+country = "DE"
+title = "Retail sales (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.destatis.de/DE/Presse/Pressemitteilungen/2026/03/PD26_070_45212.html"
+status = "public"
+
+[[entries]]
+date = "2026-03-02"
+time = "10:00"
+country = "IT"
+title = "GDP, net borrowing (2025)"
+kind = "data"
+importance = 1
+source = "https://www.istat.it/wp-content/uploads/2026/01/Calendario-2026_-EN.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-03"
+country = "GB"
+title = "OBR spring forecast"
+kind = "other"
+importance = 1
+source = "https://www.dmo.gov.uk/media/vvqmn1ay/sa200126.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-03"
+time = "10:00"
+country = "NL"
+title = "New 10y DSL (DDA)"
+kind = "auction"
+importance = 2
+issuer = "DSTA"
+instruments = "DSL Jul-36"
+size = "EUR 6-7bn"
+known_on = "2026-02-04"
+source = "https://english.dsta.nl/latest/news/2026/02/04/the-dutch-state-reopens-the-green-dsl-15-january-2044-announces-the-launch-date-of-a-new-10-year-benchmark-bond-and-updates-the-issuance-calendar-for-the-first-quarter-of-2026"
+status = "public"
+
+[[entries]]
+date = "2026-03-03"
+time = "10:30"
+country = "ES"
+title = "Letras 6m, 12m"
+kind = "auction"
+importance = 1
+issuer = "Tesoro"
+instruments = "Letras 4-Sep-26, 5-Mar-27"
+known_on = "2026-01-15"
+source = "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/operativa_gestiones/comunicaciones/2026/Comu2604.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-03"
+time = "11:00"
+country = "EA"
+title = "HICP flash y/y (Feb)"
+kind = "data"
+importance = 3
+print_id = "EA_HICP_FLASH_2026_02"
+unit = "%"
+series = "ea_hicp"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-03032026-ap"
+status = "public"
+
+[[entries]]
+date = "2026-03-03"
+time = "11:00"
+country = "EA"
+title = "HICP core flash y/y (Feb)"
+kind = "data"
+importance = 3
+print_id = "EA_HICP_FLASH_CORE_2026_02"
+unit = "%"
+series = "ea_hicp_core"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-03032026-ap"
+status = "public"
+
+[[entries]]
+date = "2026-03-03"
+time = "11:00"
+country = "IT"
+title = "HICP flash y/y (Feb)"
+kind = "data"
+importance = 2
+prior = 1.0
+actual = 1.6
+unit = "%"
+source = "https://www.istat.it/en/press-release/consumer-prices-february-2026/"
+status = "public"
+
+[[entries]]
+date = "2026-03-03"
+time = "11:30"
+country = "DE"
+title = "5y Bobl tap"
+kind = "auction"
+importance = 2
+issuer = "Finanzagentur"
+instruments = "Bobl 2.50% Apr-31"
+size = "EUR 5bn"
+known_on = "2025-12-18"
+source = "https://www.deutsche-finanzagentur.de/fileadmin/user_upload/Pressenotiz/Imported/20260225_PN_Ank_1_A_OBL_DE000BU25067_en.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-03"
+time = "17:30"
+country = "US"
+title = "6-week bill auction"
+kind = "auction"
+importance = 1
+issuer = "US Treasury"
+instruments = "6-week bill"
+size = "USD 90bn"
+known_on = "2026-02-26"
+source = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query"
+status = "public"
+
+[[entries]]
+date = "2026-03-04"
+time = "10:00"
+country = "IT"
+title = "Unemployment (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.istat.it/wp-content/uploads/2026/01/Calendario-2026_-EN.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-04"
+time = "11:00"
+country = "IT"
+title = "Quarterly national accounts (Q4)"
+kind = "data"
+importance = 1
+source = "https://www.istat.it/wp-content/uploads/2026/01/Calendario-2026_-EN.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-04"
+time = "11:00"
+country = "EA"
+title = "Unemployment rate (Jan)"
+kind = "data"
+importance = 1
+prior = 6.2
+unit = "%"
+known_on = "2026-01-30"
+series = "ea_unemployment"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/3-04032026-ap"
+status = "public"
+
+[[entries]]
+date = "2026-03-04"
+time = "11:00"
+country = "EA"
+title = "PPI m/m (Jan)"
+kind = "data"
+importance = 2
+prior = -0.3
+unit = "%"
+known_on = "2026-02-04"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/4-04032026-bp"
+status = "public"
+
+[[entries]]
+date = "2026-03-04"
+time = "11:30"
+country = "DE"
+title = "Green Bund tap"
+kind = "auction"
+importance = 2
+issuer = "Finanzagentur"
+instruments = "Green Bund 2.30% Feb-33"
+size = "EUR 1bn"
+known_on = "2026-02-26"
+source = "https://www.deutsche-finanzagentur.de/fileadmin/user_upload/Pressenotiz/Imported/20260226_PN_Ank_1_A_GRN_DE000BU3Z005_en.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-04"
+time = "20:00"
+country = "US"
+title = "Beige Book"
+kind = "central_bank"
+importance = 2
+source = "https://www.federalreserve.gov/newsevents/2026-march.htm"
+status = "public"
+
+[[entries]]
+date = "2026-03-05"
+country = "ES"
+title = "Industrial production (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.ine.es/dynt3/Calendario/es/calenHTML.htm"
+status = "public"
+
+[[entries]]
+date = "2026-03-05"
+country = "EA"
+title = "ECB account (4-5 Feb)"
+kind = "central_bank"
+importance = 2
+source = "https://www.ecb.europa.eu/press/accounts/2026/html/ecb.mg260305~4a9b7afe1c.en.html"
+status = "public"
+
+[[entries]]
+date = "2026-03-05"
+country = "EA"
+title = "Lagarde, Global Risk Lecture"
+kind = "speech"
+importance = 2
+source = "https://www.ecb.europa.eu/press/key/shared/data/all_ECB_speeches.csv"
+status = "public"
+
+[[entries]]
+date = "2026-03-05"
+time = "08:45"
+country = "FR"
+title = "Industrial production (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.insee.fr/fr/statistiques/8888416"
+status = "public"
+
+[[entries]]
+date = "2026-03-05"
+time = "10:00"
+country = "IT"
+title = "Retail trade (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.istat.it/wp-content/uploads/2026/01/Calendario-2026_-EN.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-05"
+time = "10:30"
+country = "ES"
+title = "Bonos, Obligaciones"
+kind = "auction"
+importance = 3
+issuer = "Tesoro"
+instruments = "a linker, if one is sold, goes with the first sale of the month"
+known_on = "2026-01-15"
+source = "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/operativa_gestiones/comunicaciones/2026/Comu2604.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-05"
+time = "11:00"
+country = "EA"
+title = "Retail trade m/m (Jan)"
+kind = "data"
+importance = 1
+prior = -0.5
+unit = "%"
+known_on = "2026-02-05"
+series = "ea_retail"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/4-05032026-ap"
+status = "public"
+
+[[entries]]
+date = "2026-03-06"
+country = "EA"
+title = "Schnabel, US Monetary Policy Forum"
+kind = "speech"
+importance = 2
+source = "https://www.ecb.europa.eu/press/key/shared/data/all_ECB_speeches.csv"
+status = "public"
+
+[[entries]]
+date = "2026-03-06"
+time = "11:00"
+country = "EA"
+title = "GDP q/q (Q4, update)"
+kind = "data"
+importance = 1
+prior = 0.3
+unit = "%"
+known_on = "2026-02-13"
+series = "ea_gdp"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-06032026-ap"
+status = "public"
+
+[[entries]]
+date = "2026-03-09"
+country = "DE"
+title = "Manufacturing orders (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.destatis.de/DE/Presse/Pressemitteilungen/2026/03/PD26_072_421.html"
+status = "public"
+
+[[entries]]
+date = "2026-03-09"
+country = "DE"
+title = "Industrial production (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.destatis.de/EN/Press/2026/03/PE26_075_421.html"
+status = "public"
+
+[[entries]]
+date = "2026-03-09"
+country = "DE"
+title = "Bubill 5m, 11m taps"
+kind = "auction"
+importance = 1
+issuer = "Finanzagentur"
+instruments = "Bubill 19-Aug-26, Bubill 17-Feb-27"
+size = "EUR 2bn + 2bn"
+known_on = "2025-12-18"
+source = "https://www.deutsche-finanzagentur.de/fileadmin/user_upload/Pressemitteilung/en/2025/2025_12_18_pm_10_Emissionsplanung_Bund_2026_en.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-10"
+country = "DE"
+title = "Exports (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.destatis.de/EN/Press/2026/03/PE26_078_51.html"
+status = "public"
+
+[[entries]]
+date = "2026-03-10"
+country = "ES"
+title = "Letras 3m, 9m"
+kind = "auction"
+importance = 1
+issuer = "Tesoro"
+instruments = "Letras 5-Jun-26, 4-Dec-26"
+known_on = "2026-01-15"
+source = "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/operativa_gestiones/comunicaciones/2026/Comu2604.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-10"
+country = "AT"
+title = "RAGB auction"
+kind = "auction"
+importance = 1
+issuer = "OeBFA"
+source = "https://www.oekb.at/en/capital-market-services/government-bond-and-atb-auctions/auction-calendar.html"
+status = "public"
+
+[[entries]]
+date = "2026-03-10"
+time = "10:00"
+country = "IT"
+title = "Producer prices (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.istat.it/wp-content/uploads/2026/01/Calendario-2026_-EN.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-10"
+time = "11:30"
+country = "DE"
+title = "2y Schatz tap"
+kind = "auction"
+importance = 2
+issuer = "Finanzagentur"
+instruments = "Schatz Mar-28"
+size = "EUR 5bn"
+known_on = "2025-12-18"
+source = "https://www.deutsche-finanzagentur.de/fileadmin/user_upload/Pressemitteilung/en/2025/2025_12_18_pm_10_Emissionsplanung_Bund_2026_en.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-10"
+time = "18:00"
+country = "US"
+title = "3y note auction"
+kind = "auction"
+importance = 1
+issuer = "US Treasury"
+instruments = "3y note"
+size = "USD 58bn"
+known_on = "2026-03-05"
+source = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query"
+status = "public"
+
+[[entries]]
+date = "2026-03-11"
+country = "DE"
+title = "CPI y/y final (Feb)"
+kind = "data"
+importance = 2
+prior = 1.9
+unit = "%"
+known_on = "2026-02-27"
+source = "https://www.destatis.de/EN/Press/2026/02/PE26_069_611.html"
+status = "public"
+
+[[entries]]
+date = "2026-03-11"
+country = "IT"
+title = "BOT auction"
+kind = "auction"
+importance = 1
+issuer = "MEF"
+source = "https://www.bccsanmarzano.it/umbraco/surface/transparency/ShowFile/65896"
+status = "public"
+
+[[entries]]
+date = "2026-03-11"
+time = "11:30"
+country = "DE"
+title = "10y Bund tap"
+kind = "auction"
+importance = 2
+issuer = "Finanzagentur"
+instruments = "Bund Feb-36"
+size = "EUR 5bn"
+known_on = "2025-12-18"
+source = "https://www.deutsche-finanzagentur.de/fileadmin/user_upload/Pressemitteilung/en/2025/2025_12_18_pm_10_Emissionsplanung_Bund_2026_en.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-11"
+time = "18:00"
+country = "US"
+title = "10y note reopening"
+kind = "auction"
+importance = 2
+issuer = "US Treasury"
+instruments = "9y11m note"
+size = "USD 39bn"
+known_on = "2026-03-05"
+source = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query"
+status = "public"
+
+[[entries]]
+date = "2026-03-12"
+country = "IT"
+title = "BTP medium-long auction"
+kind = "auction"
+importance = 2
+issuer = "MEF"
+source = "https://www.bccsanmarzano.it/umbraco/surface/transparency/ShowFile/65896"
+status = "public"
+
+[[entries]]
+date = "2026-03-12"
+country = "IE"
+title = "Bond auction"
+kind = "auction"
+importance = 1
+issuer = "NTMA"
+source = "https://www.ntma.ie/news/ntma-issuance-schedule-for-quarter-1-2026"
+status = "public"
+
+[[entries]]
+date = "2026-03-12"
+time = "10:00"
+country = "IT"
+title = "Labour market (Q4)"
+kind = "data"
+importance = 1
+source = "https://www.istat.it/wp-content/uploads/2026/01/Calendario-2026_-EN.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-12"
+time = "18:00"
+country = "US"
+title = "30y bond reopening"
+kind = "auction"
+importance = 2
+issuer = "US Treasury"
+instruments = "29y11m bond"
+size = "USD 22bn"
+known_on = "2026-03-05"
+source = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query"
+status = "public"
+
+[[entries]]
+date = "2026-03-13"
+country = "ES"
+title = "CPI y/y final (Feb)"
+kind = "data"
+importance = 2
+prior = 2.3
+unit = "%"
+known_on = "2026-02-27"
+source = "https://www.ine.es/dynt3/Calendario/es/calenHTML.htm ; https://ine.es/dyngs/Prensa/adIPC0226.htm"
+status = "public"
+
+[[entries]]
+date = "2026-03-13"
+time = "08:45"
+country = "FR"
+title = "CPI y/y final (Feb)"
+kind = "data"
+importance = 2
+prior = 1.0
+unit = "%"
+known_on = "2026-02-27"
+source = "https://www.insee.fr/en/statistiques/8847138"
+status = "public"
+
+[[entries]]
+date = "2026-03-13"
+time = "10:00"
+country = "IT"
+title = "Industrial production (Jan)"
+kind = "data"
+importance = 1
+source = "https://www.istat.it/wp-content/uploads/2026/01/Calendario-2026_-EN.pdf"
+status = "public"
+
+[[entries]]
+date = "2026-03-13"
+time = "11:00"
+country = "EA"
+title = "Industrial production (Jan)"
+kind = "data"
+importance = 1
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/4-13032026-ap"
+status = "public"

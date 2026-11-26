@@ -1,0 +1,23 @@
+[package]
+name = "infl-sim"
+description = "Simulation orchestrator: event clock, scheduler, pacer, pause; owns world state."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-core = { workspace = true }
+infl-curves = { workspace = true }
+infl-market = { workspace = true }
+infl-implied = { workspace = true }
+infl-agents = { workspace = true }
+infl-venue = { workspace = true }
+infl-risk = { workspace = true }
+infl-scenario = { workspace = true }
+infl-data = { workspace = true }
+sha2 = { workspace = true }

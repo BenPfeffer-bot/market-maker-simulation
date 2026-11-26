@@ -1,0 +1,42 @@
+[package]
+name = "infl-app"
+description = "egui desktop application."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Push to talk (reference/voice.md).
+listen = ["infl-voice/listen"]
+
+[dependencies]
+infl-core = { workspace = true }
+infl-curves = { workspace = true }
+infl-sim = { workspace = true }
+infl-scenario = { workspace = true }
+infl-data = { workspace = true }
+infl-risk = { workspace = true }
+infl-guide = { workspace = true }
+infl-book = { workspace = true }
+infl-implied = { workspace = true }
+infl-market = { workspace = true }
+infl-pricing = { workspace = true }
+infl-stats = { workspace = true }
+infl-venue = { workspace = true }
+infl-journal = { workspace = true }
+infl-voice = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true }
+egui_dock = { workspace = true }
+egui_extras = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+
+[dev-dependencies]
+egui_kittest = { workspace = true }

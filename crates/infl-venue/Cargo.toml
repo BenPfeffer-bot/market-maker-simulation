@@ -1,0 +1,18 @@
+[package]
+name = "infl-venue"
+description = "Trading venues: client RFQ engine, IDB order book, matching sessions, auctions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-core = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

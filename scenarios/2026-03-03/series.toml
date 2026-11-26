@@ -1,0 +1,314 @@
+# Published history of the series of the macro calendar, release by release (see infl-scenario
+# `series`). Every value was read on the Euro indicators page in `source`, at 11:00 CET/CEST of
+# its day (Eurostat's impartial-access protocol). Values before the first flash listed are the
+# ones that flash restates. Provenance and gaps: SOURCES.md.
+
+[[series]]
+id = "ea_hicp"
+title = "Euro-area HICP, all items, y/y"
+about = "Harmonised consumer prices of the euro area, against a year before. The flash comes at the turn of the month from national flashes; the final, about two weeks later, sets the index. The swaps here fix on the index without tobacco, published with the final only."
+unit = "%"
+
+[[series.releases]]
+period = "2025-04"
+value = 2.2
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-05"
+value = 1.9
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-06"
+value = 2.0
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-07"
+value = 2.0
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-08"
+value = 2.0
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-09"
+value = 2.2
+at = "2025-10-01T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-09"
+value = 2.2
+at = "2025-10-17T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-17102025-ap"
+
+[[series.releases]]
+period = "2025-10"
+value = 2.1
+at = "2025-10-31T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-31102025-ap"
+
+[[series.releases]]
+period = "2025-10"
+value = 2.1
+at = "2025-11-19T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-19112025-ap"
+
+[[series.releases]]
+period = "2025-11"
+value = 2.2
+at = "2025-12-02T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-02122025-ap"
+
+[[series.releases]]
+period = "2025-11"
+value = 2.1
+at = "2025-12-17T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-17122025-ap"
+
+[[series.releases]]
+period = "2025-12"
+value = 2.0
+at = "2026-01-07T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-07012026-ap"
+
+[[series.releases]]
+period = "2025-12"
+value = 1.9
+at = "2026-01-19T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-19012026-ap"
+
+[[series.releases]]
+period = "2025-12"
+value = 2.0
+at = "2026-02-04T11:00"
+stage = "restated"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-04022026-ap"
+
+[[series.releases]]
+period = "2026-01"
+value = 1.7
+at = "2026-02-04T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-04022026-ap"
+
+[[series.releases]]
+period = "2026-01"
+value = 1.7
+at = "2026-02-25T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-25022026-ap"
+
+[[series.releases]]
+period = "2026-02"
+value = 1.9
+at = "2026-03-03T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-03032026-ap"
+
+[[series]]
+id = "ea_hicp_core"
+title = "Euro-area HICP, core, y/y"
+about = "The same without energy, food, alcohol and tobacco: what monetary policy reads for persistence. Same calendar as the headline."
+unit = "%"
+
+[[series.releases]]
+period = "2025-04"
+value = 2.7
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-05"
+value = 2.3
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-06"
+value = 2.3
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-07"
+value = 2.3
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-08"
+value = 2.3
+at = "2025-10-01T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-09"
+value = 2.3
+at = "2025-10-01T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-01102025-ap"
+
+[[series.releases]]
+period = "2025-09"
+value = 2.4
+at = "2025-10-17T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-17102025-ap"
+
+[[series.releases]]
+period = "2025-10"
+value = 2.4
+at = "2025-10-31T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-31102025-ap"
+
+[[series.releases]]
+period = "2025-10"
+value = 2.4
+at = "2025-11-19T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-19112025-ap"
+
+[[series.releases]]
+period = "2025-11"
+value = 2.4
+at = "2025-12-02T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-02122025-ap"
+
+[[series.releases]]
+period = "2025-11"
+value = 2.4
+at = "2025-12-17T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-17122025-ap"
+
+[[series.releases]]
+period = "2025-12"
+value = 2.3
+at = "2026-01-07T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-07012026-ap"
+
+[[series.releases]]
+period = "2025-12"
+value = 2.3
+at = "2026-01-19T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-19012026-ap"
+
+[[series.releases]]
+period = "2025-12"
+value = 2.3
+at = "2026-02-04T11:00"
+stage = "restated"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-04022026-ap"
+
+[[series.releases]]
+period = "2026-01"
+value = 2.2
+at = "2026-02-04T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-04022026-ap"
+
+[[series.releases]]
+period = "2026-01"
+value = 2.2
+at = "2026-02-25T11:00"
+stage = "final"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-25022026-ap"
+
+[[series.releases]]
+period = "2026-02"
+value = 2.4
+at = "2026-03-03T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-03032026-ap"
+
+[[series]]
+id = "ea_unemployment"
+title = "Euro-area unemployment rate"
+about = "Share of the labour force without a job and looking for one, seasonally adjusted, monthly, about a month after the month it covers; back months are often revised by a tenth."
+unit = "%"
+
+[[series.releases]]
+period = "2025-09"
+value = 6.4
+at = "2026-01-30T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/3-30012026-bp"
+
+[[series.releases]]
+period = "2025-10"
+value = 6.3
+at = "2026-01-30T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/3-30012026-bp"
+
+[[series.releases]]
+period = "2025-11"
+value = 6.3
+at = "2026-01-30T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/3-30012026-bp"
+
+[[series.releases]]
+period = "2025-12"
+value = 6.2
+at = "2026-01-30T11:00"
+stage = "as published"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/3-30012026-bp"
+
+[[series]]
+id = "ea_retail"
+title = "Euro-area retail trade volume, m/m"
+about = "Volume of retail sales, seasonally adjusted, about five weeks after the month; a noisy series with large revisions."
+unit = "%"
+
+[[series.releases]]
+period = "2025-12"
+value = -0.5
+at = "2026-02-05T11:00"
+stage = "first"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/4-05022026-ap"
+
+[[series]]
+id = "ea_gdp"
+title = "Euro-area GDP, q/q"
+about = "Output of the euro area against the quarter before, seasonally adjusted: a preliminary flash, a flash, then updates with more detail."
+unit = "%"
+
+[[series.releases]]
+period = "2025-Q4"
+value = 0.3
+at = "2026-02-13T11:00"
+stage = "flash"
+source = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-13022026-ap"

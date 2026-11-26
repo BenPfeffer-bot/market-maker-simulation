@@ -1,0 +1,20 @@
+[package]
+name = "infl-core"
+description = "Core domain types: ids, SimTime, Bp8 ticks, calendars, day counts, instruments, Event and Command enums."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+serde_json = { workspace = true }

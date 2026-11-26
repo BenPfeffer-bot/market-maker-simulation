@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+float_cmp = "deny"
+
+[workspace.dependencies]
+# Internal crates are added here when first used; follow the graph in PLAN.md §1.2.
+infl-core = { path = "crates/infl-core" }
+infl-curves = { path = "crates/infl-curves" }
+infl-pricing = { path = "crates/infl-pricing" }
+infl-market = { path = "crates/infl-market" }
+infl-scenario = { path = "crates/infl-scenario" }
+infl-data = { path = "crates/infl-data" }
+infl-sim = { path = "crates/infl-sim" }
+infl-venue = { path = "crates/infl-venue" }
+infl-risk = { path = "crates/infl-risk" }
+infl-agents = { path = "crates/infl-agents" }
+infl-journal = { path = "crates/infl-journal" }
+infl-voice = { path = "crates/infl-voice" }
+infl-fetch = { path = "crates/infl-fetch" }
+infl-guide = { path = "crates/infl-guide" }
+infl-book = { path = "crates/infl-book" }
+infl-implied = { path = "crates/infl-implied" }
+infl-stats = { path = "crates/infl-stats" }
+clap = { version = "4.5", features = ["derive"] }
+chrono = { version = "0.4.41", default-features = false, features = ["std"] }
+serde = { version = "1.0.219", features = ["derive"] }
+toml = "0.8.23"
+serde_json = { version = "1.0.140", features = ["float_roundtrip"] }
+thiserror = "2.0.12"
+proptest = "1.7.0"
+rand = { version = "0.9.1", default-features = false }
+rand_chacha = "0.9.0"
+rand_distr = "0.5.1"
+# UI (infl-app only). egui_dock 0.22 requires egui ^0.37; all need rust >= 1.95.
+egui = "=0.37.0"
+eframe = { version = "=0.37.0", default-features = false, features = ["default_fonts", "glow", "links", "persistence", "wayland", "x11"] }
+egui_dock = { version = "=0.22.0", features = ["serde"] }
+egui_extras = { version = "=0.37.0", default-features = false }
+egui_kittest = { version = "=0.37.0", features = ["wgpu", "snapshot"] }
+# Voice (infl-voice only): audio output, HTTP streaming to ElevenLabs, cache keys.
+rodio = { version = "=0.23.0", default-features = false, features = ["playback"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+sha2 = "=0.11.1"
+# Push to talk (infl-voice, feature `listen`): the microphone (what rodio plays through, too) and
+# local speech recognition.
+cpal = "=0.18.2"
+sherpa-onnx = "=2.0.3"
+
+# Tests simulate whole days. Optimised, they keep the overflow checks and the debug assertions
+# of the dev profile; only the line tables are kept of the debug information.
+[profile.test]
+opt-level = 2
+debug = "line-tables-only"

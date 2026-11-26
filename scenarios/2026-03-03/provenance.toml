@@ -1,0 +1,104 @@
+# Provenance of every number of this scenario, checked by `infl-cli scenario validate`
+# (rules: crates/infl-scenario/src/provenance.rs). Written from SOURCES.md, which has the
+# story behind the figures; no figure was changed or collected again. `retrieved` is the
+# day SOURCES.md was first written, the collection itself was not dated.
+
+[[item]]
+path = "prints.EA_HICP_FLASH_2026_02.actual"
+status = "public"
+source = "Eurostat euro indicators 2-03032026-ap"
+published_at = "2026-03-03T11:00+01:00"
+retrieved = "2026-11-22"
+vintage = "first"
+
+# Press medians. MNI's preview of the release is dated 26 February; Trading Economics is
+# quoted from reports of 3 March. To re-check against another public source (SOURCES.md).
+[[item]]
+path = "prints.EA_HICP_FLASH_2026_02.consensus"
+status = "press"
+source = "MNI median (preview of 26 Feb 2026); Trading Economics as reported on 3 Mar 2026"
+published_at = "2026-02-26"
+retrieved = "2026-11-22"
+vintage = "unknown"
+
+# SOURCES.md reads the priors in the release of 3 March; they were set by the January
+# final of 25 February.
+[[item]]
+path = "prints.EA_HICP_FLASH_2026_02.prior"
+status = "public"
+source = "Eurostat euro indicators 2-25022026-ap, as restated in 2-03032026-ap"
+published_at = "2026-02-25T11:00+01:00"
+retrieved = "2026-11-22"
+vintage = "first"
+
+[[item]]
+path = "prints.EA_HICP_FLASH_CORE_2026_02.actual"
+status = "public"
+source = "Eurostat euro indicators 2-03032026-ap"
+published_at = "2026-03-03T11:00+01:00"
+retrieved = "2026-11-22"
+vintage = "first"
+
+[[item]]
+path = "prints.EA_HICP_FLASH_CORE_2026_02.consensus"
+status = "press"
+source = "MNI median (preview of 26 Feb 2026); Trading Economics as reported on 3 Mar 2026"
+published_at = "2026-02-26"
+retrieved = "2026-11-22"
+vintage = "unknown"
+
+[[item]]
+path = "prints.EA_HICP_FLASH_CORE_2026_02.prior"
+status = "public"
+source = "Eurostat euro indicators 2-25022026-ap, as restated in 2-03032026-ap"
+published_at = "2026-02-25T11:00+01:00"
+retrieved = "2026-11-22"
+vintage = "first"
+
+[[item]]
+path = "curves.inflation"
+status = "synthetic"
+method = "Inflation swap curves are paywalled. Levels near the pre-war 10y area (about 2.1%), front end lifted by Monday's oil shock."
+
+[[item]]
+path = "curves.discount"
+status = "synthetic"
+method = "EUR STR zero curve: placeholder consistent with an ECB deposit rate of 2.00% and markets starting to price hikes."
+
+[[item]]
+path = "prev_settle.brent"
+status = "press"
+source = "Reuters coverage relayed by public outlets (e.g. Engineering News, 2 Mar 2026)"
+published_at = "2026-03-02"
+retrieved = "2026-11-22"
+vintage = "first"
+
+[[item]]
+path = "drivers.brent[06:00-18:30]"
+status = "synthetic"
+method = "Shaped on press descriptions: gains through the European day, pared late after the US naval-escort pledge. No public intraday data used."
+
+# Known at the settlement, after the close of the session; the press carried it that evening.
+[[item]]
+path = "drivers.brent[20:30]"
+status = "press"
+source = "Reuters coverage relayed by Yahoo Finance, 3 Mar 2026"
+published_at = "2026-03-03T20:30+01:00"
+retrieved = "2026-11-22"
+vintage = "first"
+
+# Headlines are ours, at approximate times, so they claim no publication.
+[[item]]
+path = "headlines[07:00]"
+status = "synthetic"
+method = "Paraphrased from public press summaries, approximate time; never copied from a wire."
+
+[[item]]
+path = "headlines[10:55]"
+status = "synthetic"
+method = "Reminder of the scheduled release, with the consensus of this scenario."
+
+[[item]]
+path = "headlines[15:00]"
+status = "synthetic"
+method = "Paraphrased from public press summaries, approximate time; never copied from a wire."

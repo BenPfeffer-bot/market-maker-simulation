@@ -1,0 +1,2 @@
+# The binary files, and the files over 1 MB, that are public. One exact path per line; each must
+# be in tools/public_files.txt too. None so far.

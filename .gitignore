@@ -1,0 +1,83 @@
+# Build
+target/
+target-*/
+*.profraw
+*.pdb
+
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+credentials*.json
+secrets.*
+
+# Private notes and instructions are not part of the public tree (tools/public_files.txt): no hidden
+# folder but these two, no document but these.
+.*/
+!.github/
+!.cargo/
+docs/
+*.md
+!/README.md
+!/PLAN.md
+!/CONTEXT.md
+!/LICENSE*.md
+!/reference/*.md
+!SOURCES.md
+REPORT*.md
+REVIEW*.md
+/tools/move_docs.sh
+
+# Public-data download cache (derived tables are committed with provenance)
+/data/cache
+# Voice models (downloaded, large) and what the voice makes
+/data/voices
+*.onnx
+*.onnx.json
+*.wav
+*.mp3
+# Interpreter caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Session journals, logs and exports
+/runs/
+*.parquet
+*.log
+
+# Packages
+/dist/
+/public/
+
+# Local pictures (screenshots); a committed picture goes to assets/ and to tools/public_binaries.txt
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.heic
+*.mov
+*.mp4
+!/assets/**
+
+# OS / editors
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.iml
+*.swp
+*.swo
+*~
+*.orig
+*.rej

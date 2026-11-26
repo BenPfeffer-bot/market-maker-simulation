@@ -1,0 +1,230 @@
+# Mathematics of the curve, in French: lessons and exercises. Checked by the tests of
+# `tests/maths.rs`. Figures come from the live market, or from an example while it is empty:
+# placeholders only, see `Numbers::vars`. Prices are in bp.
+
+[lessons.zc]
+short = "Taux zéro-coupon"
+title = "Le taux zéro-coupon"
+about = "Ce que dit un prix de 10y, en une seule fois à l'échéance."
+steps = [
+  "Un swap zéro-coupon d'inflation ne paie rien avant l'échéance. À ce moment, l'acheteur paie un montant fixé d'avance et reçoit l'inflation réalisée sur toute la période.",
+  "Le 10y est à {z10} bp. Le montant fixe est le nominal multiplié par (1 + taux) puissance dix, moins un : à ce prix, {cap10} % du nominal.",
+  "Le prix est donc une inflation annuelle moyenne : si l'indice monte de {cap10} % en dix ans, tu es à l'équilibre. S'il monte davantage, l'acheteur gagne.",
+  "La composition compte : le 30y est à {z30} bp et vaut {cap30} % cumulés, pas trente fois un an. Les intérêts des années passées rapportent à leur tour.",
+]
+
+[lessons.dv01]
+short = "DV01"
+title = "Le DV01 par maturité"
+about = "Ce qu'un point de base vaut en euros."
+steps = [
+  "Le DV01 est ce que gagne ta position si le taux monte d'un point de base. Pour un million, il est de {pv2} euros au 2y, {pv10} au 10y et {pv30} au 30y.",
+  "Il grandit avec la maturité, parce que l'écart de taux s'applique à plus d'années. À taille égale, un 30y pèse donc bien plus qu'un 2y.",
+  "Pour couvrir, on compare des DV01 et non des millions. Vingt-cinq millions de 30y pèsent {dv30} euros par bp ; il faut {mm10} millions de 10y pour autant de DV01.",
+  "Couvrir au DV01 protège d'un mouvement parallèle. Si le 30y bouge autrement que le 10y, il te reste un pari sur l'écart.",
+]
+
+[lessons.spread]
+short = "Spread"
+title = "Le spread et ses deux jambes"
+about = "L'écart entre deux maturités, échangé d'un seul prix."
+steps = [
+  "Le 10s30s est le taux du 30y moins celui du 10y : ici {z30} moins {z10}, soit {s1030} bp.",
+  "Acheter le spread, c'est acheter la jambe longue et vendre la courte : 30y acheté, 10y vendu. On gagne si l'écart s'ouvre.",
+  "Les deux jambes ont le même DV01 : vingt-cinq millions de 30y contre {mm10} millions de 10y. Un mouvement commun ne rapporte alors presque rien.",
+  "Les millions sont entiers : il reste toujours un peu de DV01 que les arrondis ne couvrent pas.",
+]
+
+[lessons.sides]
+short = "Côtés"
+title = "Qui fait quoi sur un bid de spread"
+about = "Bid du 10s30s : ce que fait celui qui tape, jambe par jambe."
+steps = [
+  "Un bid sur le 10s30s à {s1030_bid} est un prix d'achat du spread par celui qui le montre. Celui qui tape ce bid lui vend le spread.",
+  "Vendre le spread, c'est vendre la jambe longue et acheter la courte. Le tapeur vend donc le 30y et achète le 10y.",
+  "Une offer à {s1030_offer} se lève : le leveur achète le spread, donc achète le 30y et vend le 10y.",
+  "Le contraire est l'erreur classique : le bid est celui du marché, et taper le bid du spread ne fait pas taper celui du 10y.",
+]
+
+[lessons.fly]
+short = "Fly"
+title = "Le fly et ses poids"
+about = "Deux fois le milieu moins les deux ailes."
+steps = [
+  "Le fly 5s10s30s vaut deux fois le 10y moins le 5y moins le 30y : ici {fly51030} bp. S'il monte, le milieu devient cher contre ses voisins.",
+  "Acheter le fly, c'est acheter le milieu deux fois et vendre chaque aile une fois, en DV01.",
+  "Pour vingt-cinq millions de 10y, le DV01 est de {dvbelly} euros par bp ; chaque aile en porte la moitié, soit {wing5} millions de 5y et {wing30} de 30y.",
+  "Un fly couvre le niveau et, en gros, la pente : il reste la courbure, qui dit si le milieu est à sa place.",
+]
+
+[lessons.forward]
+short = "Forward"
+title = "Les forwards"
+about = "Ce que la période lointaine doit valoir pour que les deux prix tiennent."
+steps = [
+  "Le 30y contient dix ans puis vingt ans. Le forward 10y20y est le taux de ces vingt dernières années : celui qui rend compatibles le 10y et le 30y.",
+  "La formule compose les années : (1 + z30) puissance trente égale (1 + z10) puissance dix, fois (1 + forward) puissance vingt. Ici le forward vaut {f1020} bp.",
+  "Si le 30y monte d'un bp et que le 10y ne bouge pas, le forward monte de {w_long} bp : tout le mouvement tient dans moins d'années.",
+  "Si c'est le 10y qui monte d'un bp, le forward baisse de {w_short} bp. Un forward se couvre donc avec plus de DV01 de 30y que de 10y.",
+]
+
+[lessons.implied]
+short = "Implicite"
+title = "L'implicite contre l'affiché"
+about = "Ce que les autres prix disent d'un prix que personne ne montre."
+steps = [
+  "Un bid sur le 10y à {bid10} et un bid sur le 10s30s à {s1030_bid} forment un bid sur le 30y : leur somme, {impl_bid30} bp.",
+  "Pour l'utiliser, tu vends le 30y en vendant le spread puis en vendant le 10y : tu tapes les deux bids. Le spread te fait acheter du 10y, et tu le revends aussitôt.",
+  "L'offer de l'implicite prend les offers : lever le spread, puis lever le 10y. Chaque maillon prend le côté qui te coûte, jamais le meilleur.",
+  "Si l'implicite est meilleur que l'affiché, c'est parfois une occasion, parfois un prix périmé. S'il est au-delà du prix d'en face, c'est un arbitrage : vérifie les tailles avant de bouger.",
+]
+
+[lessons.legging]
+short = "Legging"
+title = "Entrer et sortir jambe par jambe"
+about = "Le risque d'une jambe seule et le prix qui verrouille le reste."
+steps = [
+  "Faire un spread jambe par jambe, c'est traiter une jambe avant l'autre. Entre les deux, tu portes tout le DV01 de la première : {dv30} euros par bp pour vingt-cinq millions de 30y.",
+  "Le prix de la dernière jambe se calcule d'avance. Si tu achètes le 30y à {offer30} et que tu veux un spread de {s1030}, il faut vendre le 10y à {lock10}.",
+  "Plus le marché est rapide, plus le temps entre les deux coûte : la première jambe posée trop loin n'a pas la seconde au prix voulu.",
+  "Sortir d'un spread se fait pareil, dans l'autre sens. Avant d'attaquer, demande-toi quelle jambe est la plus facile à traiter : fais d'abord l'autre.",
+]
+
+[lessons.carry]
+short = "Carry"
+title = "Carry et roll-down"
+about = "Ce que rapporte le temps, en mots puis en chiffres."
+steps = [
+  "Garder un an un 10y acheté à {z10} rapporte deux choses. Le carry est l'inflation de cette année moins le taux payé. Le roll-down est la différence entre le taux du 9y et celui du 10y, multipliée par les neuf années qui restent.",
+  "Ici le 9y est à {z9} bp. Sans mouvement de la courbe, le roll-down vaut {roll} bp d'années, qui s'ajoutent au carry.",
+  "Le carry dépend de l'inflation qui sort réellement : l'année à l'équilibre est celle où l'inflation vaut le forward 9y1y, soit {breakeven} bp.",
+  "Une journée de simulation ne fait ni fixing ni vieillissement : ces chiffres servent à comprendre le prix, pas à calculer le PnL du jour.",
+]
+
+[lessons.bonds]
+short = "Obligations"
+title = "Nominale et indexée"
+about = "Ce que paie une obligation indexée, et ce qu'on paie pour l'acheter."
+steps = [
+  "Une obligation nominale paie des coupons fixes et rend cent à l'échéance. Son rendement est un taux nominal : il contient l'inflation que le marché attend.",
+  "Une indexée paie un coupon réel sur un nominal qui suit l'indice des prix. Le coefficient d'indexation est l'indice de référence du jour sur celui de son émission. Dans un exemple, {reference} sur {base} font {ratio}.",
+  "Elle se cote en réel : un prix propre de {clean} et un coupon couru de {accrued}. On paie leur somme multipliée par le coefficient, soit {cash} pour cent de nominal.",
+  "À l'échéance elle rend cent fois le coefficient de ce jour-là, et au moins cent : le plancher ne porte que sur le remboursement. Son rendement réel se lit sur le prix réel ; le rendement nominal est celui d'une nominale voisine, sa référence.",
+]
+
+[lessons.breakeven]
+short = "Breakeven"
+title = "Le breakeven et l'iota"
+about = "L'inflation que le marché obligataire paie, comparée à celle des swaps."
+steps = [
+  "Le breakeven d'une indexée est le rendement de sa nominale de référence moins son rendement réel : {nominal} % moins {real} %, soit {cash_be} bp. C'est l'inflation qui rend les deux placements égaux.",
+  "Le swap d'inflation sur les mêmes dates de référence est à {swap_be} bp. Swap moins obligation, ici {iota_y} bp : l'inflation est moins chère dans l'obligation.",
+  "Vu de l'obligation, on échange chaque flux contre le taux court. L'indexée paie {z_linker} bp au-dessus de la courbe, sa référence {z_comparator} : l'écart, {iota_z} bp, est l'iota.",
+  "Un iota positif se garde en achetant l'indexée, en lui échangeant ses flux par un swap et en la finançant par la nominale. Il paie le bilan, le repo, et le risque qu'il s'élargisse encore. La convention compte : en asset swap par le produit, le même iota n'a pas la même valeur.",
+]
+
+[lessons.bfly]
+short = "Fly d'indexées"
+title = "Le butterfly de breakevens"
+about = "Trois indexées d'un même émetteur : le milieu est-il à sa place ?"
+steps = [
+  "Le fly de breakevens vaut deux fois celui du milieu moins ceux des ailes. Dans un exemple, 2 × {fly_belly} − {fly_short} − {fly_long} font {bfly} bp : le milieu est bas contre ses voisins.",
+  "On les compare corrigés de la saisonnalité : deux indexées remboursées sur des mois différents n'ont pas le même rendement réel pour la seule raison du mois.",
+  "Acheter le fly, c'est acheter le breakeven du milieu deux fois et vendre chaque aile une fois, en DV01 de breakeven. Pour vingt-cinq millions de milieu à {dv_belly} euros par bp et par million, les ailes à {dv_short} et {dv_long} demandent {wing_short} et {wing_long} millions.",
+  "Chaque breakeven est une indexée contre une nominale : un fly en compte six. Les coûts de l'écart et du financement mangent vite ce qu'un fly promet.",
+]
+
+[exercises."zc.0"]
+question = "Le {tenor} est à {z} bp. De combien de pour cent l'indice aura-t-il augmenté à l'échéance si le taux est juste ?"
+hint = "Compose : (1 + taux) puissance le nombre d'années, moins un. Le taux est en bp, divise-le par 10 000."
+solution = "(1 + {z} / 10 000) puissance {n}, moins un, font {answer} %."
+
+[exercises."dv01.0"]
+question = "Tu vends {mm} millions de {long}, qui pèse {pvlong} euros/bp par million. Combien de millions de {short}, à {pvshort} euros/bp par million, faut-il acheter pour annuler le DV01 ? (entier)"
+hint = "Le DV01 vendu est la taille fois le PV01. Divise-le par le PV01 de l'autre."
+solution = "{mm} × {pvlong} / {pvshort} donne {answer} millions."
+
+[exercises."dv01.1"]
+question = "Tu es acheteur de {mm} millions de {tenor}, à {pv} euros/bp par million. Le taux baisse de {bp} bp. Combien gagnes-tu, en euros (négatif si tu perds) ?"
+hint = "DV01 total, puis mouvement : acheteur, une baisse te coûte."
+solution = "−{mm} × {pv} × {bp} donne {answer} euros."
+
+[exercises."spread.0"]
+question = "Le {short} est à {a} bp et le {long} à {b} bp. Combien vaut le spread {name}, en bp ?"
+hint = "La jambe longue moins la courte."
+solution = "{b} − {a} donne {answer} bp."
+
+[exercises."spread.1"]
+question = "Le {short} est à {a} bp et le spread {name} à {s} bp. Quel est le taux du {long} ?"
+hint = "Le spread est le long moins le court : le long est le court plus le spread."
+solution = "{a} + ({s}) donne {answer} bp."
+
+[exercises."sides.0"]
+question = "Un dealer est {side} sur le spread {name} à {s} bp et tu {act} son prix. Que fais-tu sur le {tenor} ?"
+hint = "Taper un bid, c'est vendre ce qui est demandé. Vendre le spread, c'est vendre la jambe longue et acheter la courte."
+solution = "Tu {deals} le spread, donc pour le {tenor} : {answer}."
+
+[exercises."fly.0"]
+question = "{a} est à {za} bp, {b} à {zb} bp, {c} à {zc} bp. Combien vaut le fly {name}, en bp ?"
+hint = "Deux fois le milieu moins les deux ailes."
+solution = "2 × {zb} − {za} − {zc} donne {answer} bp."
+
+[exercises."fly.1"]
+question = "Tu achètes {mm} millions du milieu du fly {name}, à {pvb} euros/bp par million. Combien de millions de l'aile {wing}, à {pvwing} euros/bp par million, faut-il vendre ? (entier)"
+hint = "Chaque aile porte la moitié du DV01 du milieu."
+solution = "{mm} × {pvb} / 2 / {pvwing} donne {answer} millions."
+
+[exercises."forward.0"]
+question = "Le {a} est à {za} bp, le {b} à {zb} bp. Que vaut le forward {name}, en bp ?"
+hint = "Compose les deux périodes : (1 + long) puissance les années totales, sur (1 + court) puissance ses années. Un calculateur aide."
+solution = "La formule donne {answer} bp (une première approximation, ({nb} × {zb} − {na} × {za}) / {years}, en est proche)."
+
+[exercises."forward.1"]
+question = "Le {a} est à {za} bp et le forward {name} à {f} bp. Que vaut le {b}, en bp ?"
+hint = "(1 + long) puissance les années totales = (1 + court) puissance ses années × (1 + forward) puissance le reste."
+solution = "En composant les deux périodes, le {b} vaut {answer} bp."
+
+[exercises."implied.0"]
+question = "Affiché : {quotes}. Quel est {side} implicite du {target} ?"
+hint = "Choisis les côtés que tu peux traiter : tu vends aux bids et tu achètes aux offers."
+solution = "{work}, soit {answer} bp."
+
+[exercises."legging.0"]
+question = "Tu {act} {mm} millions de 30y à {p} bp et tu veux un spread 10s30s de {s} bp. Quel prix de 10y verrouille ce niveau ?"
+hint = "Le spread est le 30y moins le 10y : le 10y est le 30y moins le spread."
+solution = "{p} − {s} donne {answer} bp."
+
+[exercises."carry.0"]
+question = "Tu es acheteur du 10y à {z10} bp. Dans un an, l'inflation réalisée est de {i} bp et le 9y cote {z9} bp, la courbe n'ayant pas bougé. Combien de bp d'années gagnes-tu en tout, carry et roll-down, en comptant simplement ?"
+hint = "Carry : l'inflation réalisée moins le taux payé. Roll-down : 9 fois (le 9y moins le 10y)."
+solution = "({i} − {z10}) + 9 × ({z9} − {z10}) donne {answer} bp."
+
+[exercises."bonds.0"]
+question = "L'indice de référence du jour est {reference}, celui de l'émission {base}. Quel est le coefficient d'indexation ? (cinq décimales)"
+hint = "Le coefficient est l'indice du jour divisé par l'indice de base."
+solution = "{reference} / {base} donne {answer}."
+
+[exercises."bonds.1"]
+question = "Une indexée cote {clean} en réel, avec un coupon couru de {accrued}, et son coefficient est {ratio}. Combien paies-tu pour cent de nominal ?"
+hint = "On paie le prix réel avec son couru, multiplié par le coefficient."
+solution = "({clean} + {accrued}) × {ratio} donne {answer}."
+
+[exercises."breakeven.0"]
+question = "La nominale de référence rend {nominal} %, l'indexée {real} % réel. Quel est le breakeven, en bp ?"
+hint = "Rendement nominal moins rendement réel, en points de base."
+solution = "({nominal} − {real}) × 100 donne {answer} bp."
+
+[exercises."breakeven.1"]
+question = "La nominale rend {nominal} %, l'indexée {real} % réel, et le swap sur les mêmes références est à {swap} bp. Quel est l'iota lu sur les rendements, swap moins obligation, en bp ?"
+hint = "Calcule d'abord le breakeven de l'obligation, puis ôte-le au swap."
+solution = "{swap} − ({nominal} − {real}) × 100 donne {answer} bp."
+
+[exercises."bfly.0"]
+question = "Les breakevens corrigés sont à {short} bp, {belly} bp au milieu et {long} bp. Que vaut le fly, en bp ?"
+hint = "Deux fois le milieu moins les deux ailes."
+solution = "2 × {belly} − {short} − {long} donne {answer} bp."
+
+[exercises."bfly.1"]
+question = "Tu achètes {mm} millions du breakeven du milieu, à {dvbelly} euros/bp par million. Combien de millions d'une aile à {dvwing} euros/bp par million faut-il vendre ? (entier)"
+hint = "Chaque aile porte la moitié du DV01 du milieu."
+solution = "{mm} × {dvbelly} / 2 / {dvwing} donne {answer} millions."

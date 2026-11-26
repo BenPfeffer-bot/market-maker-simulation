@@ -1,0 +1,305 @@
+//! Golden: mids from two-way quotes, one-sided bounds and links.
+
+use std::collections::BTreeMap;
+
+use infl_core::Tenor;
+use infl_implied::{Basis, Board, Price, Product, Quote};
+
+fn y(n: u32) -> Tenor {
+    Tenor::years(n).unwrap()
+}
+
+fn p(s: &str) -> Product {
+    s.parse().unwrap()
+}
+
+fn at(bp: f64) -> Option<Price> {
+    Some(Price { bp, mm: 25 })
+}
+
+fn two_way(bid: f64, offer: f64) -> Quote {
+    Quote {
+        bid: at(bid),
+        offer: at(offer),
+    }
+}
+
+fn bid(bp: f64) -> Quote {
+    Quote {
+        bid: at(bp),
+        offer: None,
+    }
+}
+
+fn board(reference: &[(u32, f64)], quotes: &[(&str, Quote)]) -> Board {
+    let mut b = Board::new(reference.iter().map(|(n, bp)| (y(*n), *bp)).collect());
+    for (name, quote) in quotes {
+        b.set(p(name), *quote);
+    }
+    b
+}
+
+#[track_caller]
+fn mid(b: &Board, tenor: u32, want: f64, basis: Basis) {
+    let m = b.mids().get(y(tenor)).expect("a mid");
+    assert!((m.bp - want).abs() < 2e-3, "{tenor}y: {} vs {want}", m.bp);
+    assert_eq!(m.basis, basis, "{tenor}y");
+}
+
+const REF: [(u32, f64); 4] = [(5, 205.0), (10, 210.0), (20, 216.0), (30, 223.0)];
+
+#[test]
+fn an_empty_board_has_its_reference() {
+    let b = board(&REF, &[]);
+    mid(&b, 10, 210.0, Basis::Reference);
+    assert_eq!(b.mids().get(y(7)), None, "unknown");
+    assert!(board(&[], &[]).mids().iter().next().is_none());
+}
+
+// (209 + 211) / 2.
+#[test]
+fn a_two_way_gives_its_middle() {
+    let b = board(&[(10, 300.0)], &[("10y", two_way(209.0, 211.0))]);
+    mid(&b, 10, 210.0, Basis::TwoWay);
+}
+
+// 10y 209/211 is 210, 10s30s 12/14 is 13: the 30y is 223. One more link: 20s30s 7/9 is 8, the
+// 20y is 215. Then 2·B − A − C = 0 for 10s20s30s says nothing new of them: 2 × 215 − 210 − 223
+// = −3, the fly is at −3.
+#[test]
+fn golden_mids_through_one_and_two_links() {
+    let mut b = board(
+        &REF,
+        &[
+            ("10y", two_way(209.0, 211.0)),
+            ("10s30s", two_way(12.0, 14.0)),
+            ("20s30s", two_way(7.0, 9.0)),
+        ],
+    );
+    mid(&b, 10, 210.0, Basis::TwoWay);
+    mid(&b, 30, 223.0, Basis::Linked);
+    mid(&b, 20, 215.0, Basis::Linked);
+    let fly = b.mids().level(p("10s20s30s")).unwrap();
+    assert!((fly + 3.0).abs() < 5e-3, "{fly}");
+    // Through a fly: 2 × 205.5 − 210 − z5... the 5s10s20s at −2/0, −1, gives
+    // 5y = 2 × 210 − 215 + 1 = 206.
+    b.set(p("5s10s20s"), two_way(-2.0, 0.0));
+    mid(&b, 5, 206.0, Basis::Linked);
+}
+
+// 1y at 2%, 1y1y at 4.00980392156863%: 2y at 3%, as 1.02 × 1.0400980392 = 1.03².
+#[test]
+fn golden_a_mid_through_a_forward() {
+    let f = 400.980_392_156_862_7;
+    let b = board(
+        &[(1, 190.0), (2, 250.0)],
+        &[
+            ("1y", two_way(199.0, 201.0)),
+            ("1y1y", two_way(f - 1.0, f + 1.0)),
+        ],
+    );
+    mid(&b, 2, 300.0, Basis::Linked);
+}
+
+// Reference 205: a bid at 210 alone says at least 210, an offer at 203 alone at most 203, and
+// a bid at 200 nothing.
+#[test]
+fn golden_one_sided_quotes_are_bounds() {
+    mid(
+        &board(&[(10, 205.0)], &[("10y", bid(210.0))]),
+        10,
+        210.0,
+        Basis::Bounded,
+    );
+    mid(
+        &board(&[(10, 205.0)], &[("10y", bid(200.0))]),
+        10,
+        205.0,
+        Basis::Bounded,
+    );
+    let offer = Quote {
+        bid: None,
+        offer: at(203.0),
+    };
+    mid(
+        &board(&[(10, 205.0)], &[("10y", offer)]),
+        10,
+        203.0,
+        Basis::Bounded,
+    );
+}
+
+// 10y 209/211 and 30y 222/224: 13 between the mids. A bid at 14 for the 10s30s: each is moved
+// by half a bp, to 209.5 and 223.5, as the two weigh the same.
+#[test]
+fn golden_a_bound_on_a_spread_moves_both_legs() {
+    let b = board(
+        &REF,
+        &[
+            ("10y", two_way(209.0, 211.0)),
+            ("30y", two_way(222.0, 224.0)),
+            ("10s30s", bid(14.0)),
+        ],
+    );
+    mid(&b, 10, 209.5, Basis::TwoWay);
+    mid(&b, 30, 223.5, Basis::TwoWay);
+}
+
+// Weights 1/width²: 10y at 210 (2 wide, weight 1/4), 30y at 223 (2 wide), their spread at 14
+// (1 wide, weight 1). Minimise (d10² + d30²)/4 + (d30 − d10 − 1)²: d30 = −d10 = d with
+// d/2 + 4d − 2 = 0 → by symmetry f(d) = d²/2 + (2d − 1)², f' = d + 4(2d − 1) = 0, d = 4/9.
+#[test]
+fn golden_a_tight_quote_weighs_more() {
+    let b = board(
+        &REF,
+        &[
+            ("10y", two_way(209.0, 211.0)),
+            ("30y", two_way(222.0, 224.0)),
+            ("10s30s", two_way(13.5, 14.5)),
+        ],
+    );
+    mid(&b, 10, 210.0 - 4.0 / 9.0, Basis::TwoWay);
+    mid(&b, 30, 223.0 + 4.0 / 9.0, Basis::TwoWay);
+}
+
+// The 10y at 215 is 5 above its reference: the 20y, about which nothing is said, is 5 above its
+// own; between a 10y up 5 and a 30y up 1, the 20y is up 3.
+#[test]
+fn golden_a_tenor_nobody_quotes_moves_with_its_neighbours() {
+    let mut b = board(&REF, &[("10y", two_way(214.0, 216.0))]);
+    mid(&b, 20, 221.0, Basis::Reference);
+    b.set(p("30y"), two_way(223.0, 225.0));
+    mid(&b, 20, 219.0, Basis::Reference);
+}
+
+// (220 + 220.5) / 2 = 220.25, whatever the reference and however many tenors there are.
+#[test]
+fn golden_a_two_way_alone_is_exact() {
+    for reference in [&REF[..], &REF[1..2], &[]] {
+        let b = board(reference, &[("10y", two_way(220.0, 220.5))]);
+        let m = b.mids().get(y(10)).unwrap();
+        assert!((m.bp - 220.25).abs() < 1e-9, "{}", m.bp);
+    }
+}
+
+// 10y 2 wide (weight 1/4) and 30y 1 wide (weight 1), their spread at 14 not 13, 1 wide: minimise
+// d10²/4 + d30² + (d30 − d10 − 1)². d10/4 = −(d30 − d10 − 1)·1 and d30 = −(d30 − d10 − 1):
+// d10 = −4 d30, and d30 = 1 − 5 d30 → d30 = 1/6, d10 = −2/3. The wide one moves four times more.
+#[test]
+fn golden_the_wide_quote_moves_more_than_the_tight_one() {
+    let b = board(
+        &REF,
+        &[
+            ("10y", two_way(209.0, 211.0)),
+            ("30y", two_way(222.5, 223.5)),
+            ("10s30s", two_way(13.5, 14.5)),
+        ],
+    );
+    mid(&b, 10, 210.0 - 2.0 / 3.0, Basis::TwoWay);
+    mid(&b, 30, 223.0 + 1.0 / 6.0, Basis::TwoWay);
+    // The spread's mid is approached: 13 + 5/6 of the way to 14.
+    let spread = b.mids().level(p("10s30s")).unwrap();
+    assert!((spread - 13.0 - 5.0 / 6.0).abs() < 2e-3, "{spread}");
+}
+
+// The same widths of 2 for both, but the 10y is old: trusted half, it weighs 1/8 and the 30y 1/4:
+// d10 = −2 d30; with the spread 2 wide (1/4): d30 = 1 − d30 − 2 d30... in weights:
+// d30/4 = −(d30 − d10 − 1)/4 and d10/8 = (d30 − d10 − 1)/4 → d10 = −2 d30, d30 = 1 − 3 d30,
+// d30 = 1/4, d10 = −1/2.
+#[test]
+fn golden_the_old_quote_moves_more_than_the_fresh_one() {
+    let mut b = board(
+        &REF,
+        &[
+            ("30y", two_way(222.0, 224.0)),
+            ("10s30s", two_way(13.0, 15.0)),
+        ],
+    );
+    b.set_trusted(p("10y"), two_way(209.0, 211.0), 0.5);
+    mid(&b, 10, 209.5, Basis::TwoWay);
+    mid(&b, 30, 223.25, Basis::TwoWay);
+    // Fresh again: as without the age.
+    b.set(p("10y"), two_way(209.0, 211.0));
+    mid(&b, 10, 210.0 - 1.0 / 3.0, Basis::TwoWay);
+}
+
+// 210 and 223 are 13 apart, the middle of the spread: nothing moves.
+#[test]
+fn golden_outrights_consistent_with_the_spread_are_not_moved() {
+    let b = board(
+        &REF,
+        &[
+            ("10y", two_way(209.0, 211.0)),
+            ("30y", two_way(222.5, 223.5)),
+            ("10s30s", two_way(12.0, 14.0)),
+        ],
+    );
+    mid(&b, 10, 210.0, Basis::TwoWay);
+    mid(&b, 30, 223.0, Basis::TwoWay);
+}
+
+// The spread at 16/17 wants the legs 16.5 apart, but a 10y bid at 209 and a 30y offer at 224 let
+// them be 15 at most: buying the spread at 15 that way and selling it at 16 is an arbitrage of
+// 1 bp, reported; the mids stay inside their own two-ways, at 209 and 224.
+#[test]
+fn golden_a_quote_that_crosses_another_is_an_arbitrage_and_leaves_the_mids_inside() {
+    let b = board(
+        &REF,
+        &[
+            ("10y", two_way(209.0, 211.0)),
+            ("30y", two_way(222.0, 224.0)),
+            ("10s30s", two_way(16.0, 17.0)),
+        ],
+    );
+    let mids = b.mids();
+    for (tenor, low, high) in [(10, 209.0, 211.0), (30, 222.0, 224.0)] {
+        let bp = mids.bp(y(tenor)).unwrap();
+        assert!((low..=high).contains(&bp), "{tenor}y: {bp}");
+    }
+    mid(&b, 10, 209.0, Basis::TwoWay);
+    mid(&b, 30, 224.0, Basis::TwoWay);
+    let pv01 = BTreeMap::from([(y(10), 920.0), (y(30), 2_430.0)]);
+    let all = b.arbitrages(&pv01);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!((all[0].edge_bp - 1.0).abs() < 1e-9, "{all:?}");
+}
+
+// Nothing live but the 10s30s at 15, the reference being 13: both legs by half of the 2 bp, the
+// average of the two staying where it was, as the quote says nothing of the level: 209 and 224.
+// Between them a straight line by years (20y: 216), beyond the neighbour's move (5y: 204).
+#[test]
+fn golden_a_spread_alone_is_shared_by_its_legs() {
+    let b = board(&REF, &[("10s30s", two_way(14.0, 16.0))]);
+    mid(&b, 10, 209.0, Basis::Bounded);
+    mid(&b, 30, 224.0, Basis::Bounded);
+    mid(&b, 20, 216.0, Basis::Reference);
+    mid(&b, 5, 204.0, Basis::Reference);
+}
+
+#[test]
+fn a_quote_set_empty_is_forgotten() {
+    let mut b = board(&[(10, 205.0)], &[("10y", two_way(209.0, 211.0))]);
+    b.set(p("10y"), Quote::default());
+    assert_eq!(b.quote(p("10y")), Quote::default());
+    mid(&b, 10, 205.0, Basis::Reference);
+}
+
+/// The order in which quotes come is nothing, and the same board gives the same bits.
+#[test]
+fn mids_do_not_depend_on_the_order_of_the_quotes() {
+    let quotes = [
+        ("10y", two_way(209.0, 211.0)),
+        ("10s30s", two_way(12.0, 14.0)),
+        ("10y20y", two_way(228.0, 231.0)),
+        ("5s10s30s", bid(-9.0)),
+        ("5y", two_way(204.5, 205.5)),
+    ];
+    let reversed: Vec<_> = quotes.iter().copied().rev().collect();
+    let bits = |b: &Board| -> BTreeMap<u32, u64> {
+        let of = b.mids();
+        of.iter()
+            .map(|(t, m)| (t.n_years(), m.bp.to_bits()))
+            .collect()
+    };
+    assert_eq!(bits(&board(&REF, &quotes)), bits(&board(&REF, &reversed)));
+}

@@ -1,0 +1,28 @@
+[package]
+name = "infl-cli"
+description = "Headless runner, CLI play, determinism checks and scenario tooling."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-core = { workspace = true }
+infl-curves = { workspace = true }
+infl-pricing = { workspace = true }
+infl-market = { workspace = true }
+infl-scenario = { workspace = true }
+infl-data = { workspace = true }
+infl-sim = { workspace = true }
+infl-risk = { workspace = true }
+infl-journal = { workspace = true }
+infl-guide = { workspace = true }
+infl-fetch = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+clap = { workspace = true }

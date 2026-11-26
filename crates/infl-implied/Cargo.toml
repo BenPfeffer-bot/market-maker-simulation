@@ -1,0 +1,19 @@
+[package]
+name = "infl-implied"
+description = "Implied prices: forwards, spreads, flies, chains, mids and legging. Pure arithmetic."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-core = { workspace = true }
+infl-curves = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

@@ -1,0 +1,18 @@
+[package]
+name = "infl-market"
+description = "Market engine: factor model, drivers, flow impact, latent fair-value curve, MarketDataSource trait."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-core = { workspace = true }
+infl-implied = { workspace = true }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+rand_distr = { workspace = true }

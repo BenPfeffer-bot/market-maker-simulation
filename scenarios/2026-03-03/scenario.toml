@@ -1,0 +1,70 @@
+# Scenario: Tuesday 3 March 2026 — euro-area flash HICP upside surprise, three days into
+# the US/Israel–Iran war, Brent up again after Monday's +6.7%.
+# Provenance of every number: SOURCES.md. Times are CET (UTC+1).
+
+schema_version = 1
+id = "2026-03-03"
+date = "2026-03-03"
+title = "Flash HICP 1.9% vs 1.7% exp. as Brent extends war rally"
+utc_offset_hours = 1
+default_seed = 42
+
+[session]
+start = "07:00"
+end = "18:30"
+step_ms = 1000
+snapshot_every_s = 60
+
+[curves]
+# Opening HICPxT ZC mids, percent. SYNTHETIC (inflation swap curves are paywalled):
+# front end lifted by Monday's oil shock, see SOURCES.md for the calibration story.
+inflation = [
+  ["1y", 2.45], ["2y", 2.25], ["3y", 2.15], ["4y", 2.10], ["5y", 2.07],
+  ["7y", 2.06], ["10y", 2.09], ["12y", 2.12], ["15y", 2.16], ["20y", 2.21],
+  ["25y", 2.23], ["30y", 2.24],
+]
+# €STR zero rates, percent, continuous, ACT/365F. SYNTHETIC.
+discount = [
+  ["1y", 2.10], ["2y", 2.20], ["3y", 2.30], ["5y", 2.45], ["7y", 2.57],
+  ["10y", 2.70], ["15y", 2.85], ["20y", 2.90], ["30y", 2.85],
+]
+
+# Previous settlement per driver, for the change on the day (display only).
+# Brent: Mon 2 Mar 2026, public (press), see SOURCES.md.
+[prev_settle]
+brent = 77.74
+
+[[prints]]
+id = "EA_HICP_FLASH_2026_02"
+time = "11:00"
+kind = "hicp_flash_headline"
+reference_month = "2026-02"
+actual = 1.9
+consensus = 1.7
+prior = 1.7
+source = "Eurostat euro indicators 2-03032026-ap; consensus: MNI / Trading Economics median"
+
+[[prints]]
+id = "EA_HICP_FLASH_CORE_2026_02"
+time = "11:00"
+kind = "hicp_flash_core"
+reference_month = "2026-02"
+actual = 2.4
+consensus = 2.2
+prior = 2.2
+source = "Eurostat euro indicators 2-03032026-ap; consensus: MNI / Trading Economics median"
+
+[[headlines]]
+time = "07:00"
+text = "Oil extends gains in Asia as tanker traffic through Hormuz collapses"
+tags = ["oil", "geopolitics"]
+
+[[headlines]]
+time = "10:55"
+text = "Euro-area flash HICP due 11:00 CET; consensus 1.7% headline, 2.2% core"
+tags = ["calendar", "hicp"]
+
+[[headlines]]
+time = "15:00"
+text = "Brent near session highs as shipping disruption deepens"
+tags = ["oil"]

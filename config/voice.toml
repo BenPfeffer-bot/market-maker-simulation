@@ -1,0 +1,30 @@
+# Broker voice configuration (M5). No secrets here: ElevenLabs is off unless it is turned on
+# in the settings of the app, and its key then comes only from the ELEVENLABS_API_KEY
+# environment variable (or the git-ignored .env file). Nothing local needs a key.
+# Placeholder values: see reference/assumptions.md.
+
+default_persona = "paris-fr"
+# ElevenLabs character budget (token bucket per minute + session cap; cache hits are free).
+chars_per_min = 1500
+chars_per_session = 20000
+# Files of the local voices are looked for in the folder of the settings, in INFL_VOICES_DIR,
+# then in data/voices of the workspace (install: reference/voice.md).
+# Piper executable, for an install that has no interpreter in that folder.
+piper_binary = "venv/bin/piper"
+eleven_model = "eleven_flash_v2_5"
+
+[[personas]]
+id = "paris-fr"
+lang = "fr"
+# Premade ElevenLabs voice that worked in the 2026-11-22 probe; replace with a French
+# voice chosen in the ElevenLabs UI (the current key cannot list voices).
+eleven_voice_id = "JBFqnCBsd6RMkjVDRZzb"
+piper_model = "fr_FR-siwis-medium.onnx"
+# Share of new single-sided prices called « acheteur / vendeur » rather than bid / offer.
+french_side_words = 0.3
+
+[[personas]]
+id = "london-en"
+lang = "en"
+eleven_voice_id = "JBFqnCBsd6RMkjVDRZzb"
+piper_model = "en_GB-alan-medium.onnx"

@@ -1,0 +1,607 @@
+# News wire of Tuesday 3 March 2026, display only (see infl-scenario `news`). Every item is
+# ours, a short paraphrase of the page at `url`; the time is when that page was public (CET), or
+# inferred where the page gives none. Items of one page at one time are told apart by a second.
+# Provenance, method, refusals and gaps: SOURCES.md. No price of a traded market is restated.
+
+[[items]]
+time = "06:00"
+time_status = "stated"
+category = "central_banks"
+importance = 3
+text = "ECB chief economist, on the Gulf war: an energy jump lifts inflation in the near term and hurts activity; how far it matters for the medium term depends on breadth and duration"
+publisher = "ECB"
+url = "https://www.ecb.europa.eu/press/inter/date/2026/html/ecb.in260303~768fa10188.en.html"
+status = "public"
+tenors = ["1y", "2y"]
+
+[[items]]
+time = "06:00:01"
+time_status = "stated"
+category = "central_banks"
+importance = 2
+text = "ECB chief economist, same interview: below-target inflation is no reason to cut pre-emptively; the main risks come from outside shocks such as large energy swings"
+publisher = "ECB"
+url = "https://www.ecb.europa.eu/press/inter/date/2026/html/ecb.in260303~768fa10188.en.html"
+status = "public"
+tenors = ["2y", "5y"]
+
+[[items]]
+time = "07:01"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "Seoul shares slide as the Middle East war weighs on Asian markets"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/south-korean-stocks-tumble-us-israeli-war-war-roils-markets"
+status = "press"
+
+[[items]]
+time = "07:29"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "US embassy in Kuwait shut until further notice after Monday's strikes nearby"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/us-embassy-kuwait-closes-until-further-notice"
+status = "press"
+
+[[items]]
+time = "07:34"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "US tells non-emergency embassy staff to leave Iraq"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/us-orders-embassy-staff-leave-iraq-bars-airport-use"
+status = "press"
+
+[[items]]
+time = "08:04"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "US envoy to Israel: the embassy cannot organise an evacuation of Americans"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/us-envoy-israel-says-it-unable-evacuate-americans-country"
+status = "press"
+
+[[items]]
+time = "08:14"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "US Democrats contest the claim of an imminent Iranian threat to the United States"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/us-democrats-say-iran-threat-was-israel-not-america"
+status = "press"
+
+[[items]]
+time = "08:26"
+time_status = "stated"
+category = "energy"
+importance = 3
+text = "Crude up for a third session, with traffic through Hormuz under threat"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/oil-climbs-third-day-over-israeli-us-war-iran"
+status = "press"
+tenors = ["1y", "2y"]
+
+[[items]]
+time = "09:01"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "Beijing backs Iran's right to civil nuclear power and asks for talks to resume"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/china-backs-iran-nuclear-rights-urges-talks"
+status = "press"
+
+[[items]]
+time = "09:10"
+time_status = "stated"
+category = "inflation"
+importance = 2
+text = "Turkish CPI 31.5% y/y in February, first rise of the annual rate in months; 2.96% on the month"
+publisher = "Daily Sabah"
+url = "https://www.dailysabah.com/business/economy/turkish-annual-inflation-picks-up-slightly-to-315-in-february"
+status = "press"
+
+[[items]]
+time = "09:16"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "Lebanese official reports Israeli troops entering parts of the border area"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/israeli-invasion-reported-along-lebanon-border"
+status = "press"
+
+[[items]]
+time = "09:27"
+time_status = "stated"
+category = "energy"
+importance = 2
+text = "Drones hit Duqm port in Oman, outside Hormuz; a fuel tank is struck"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/drones-hit-omani-port-striking-fuel-tank"
+status = "press"
+tenors = ["1y"]
+
+[[items]]
+time = "09:31"
+time_status = "stated"
+category = "inflation"
+importance = 1
+text = "Turkish February CPI a little above what was expected, both on the month and on the year"
+publisher = "Hurriyet Daily News"
+url = "https://www.hurriyetdailynews.com/annual-inflation-rises-slighly-to-31-5-pct-in-february-219546"
+status = "press"
+
+[[items]]
+time = "09:46"
+time_status = "stated"
+category = "energy"
+importance = 2
+text = "Fujairah: fire in the oil zone put out, started by debris of a drone shot down; no casualties"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/fire-contained-uae-oil-zone-after-drone-interception"
+status = "press"
+
+[[items]]
+time = "09:51"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "Israeli forces move several hundred metres into southern Lebanon, a local security source says"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/israeli-troops-push-southern-lebanon-towns-report"
+status = "press"
+
+[[items]]
+time = "09:55"
+time_status = "stated"
+category = "energy"
+importance = 2
+text = "Dutch gas storage 10.5% full, a record low for the date according to Gasunie; minister sees no physical shortage"
+publisher = "DutchNews"
+url = "https://www.dutchnews.nl/2026/03/oil-and-gas-prices-surge-and-dutch-reserves-are-low-after-winter/"
+status = "press"
+tenors = ["1y", "2y"]
+
+[[items]]
+time = "09:59"
+time_status = "stated"
+category = "energy"
+importance = 1
+text = "Container lines: running list of suspended services, diversions and war surcharges in the Gulf"
+publisher = "Container News"
+url = "https://container-news.com/middle-east-conflict-carrier-updates/"
+status = "press"
+
+[[items]]
+time = "10:07"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "Iranian Red Crescent puts the toll of the strikes at 787"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/least-787-killed-us-israeli-attacks-report"
+status = "press"
+
+[[items]]
+time = "10:26"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "France to send air defences and a frigate to Cyprus after the strikes on the British base"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/france-bolster-cyprus-after-drone-attack-uk-base"
+status = "press"
+
+[[items]]
+time = "11:00"
+time_status = "stated"
+category = "inflation"
+importance = 3
+text = "EA HICP flash 1.9% y/y in February, from 1.7%"
+publisher = "Eurostat"
+url = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-03032026-ap"
+status = "public"
+tenors = ["1y", "2y", "3y", "5y"]
+
+[[items]]
+time = "11:00:01"
+time_status = "stated"
+category = "inflation"
+importance = 3
+text = "EA core flash (ex energy, food, alcohol, tobacco) 2.4% y/y, from 2.2%"
+publisher = "Eurostat"
+url = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-03032026-ap"
+status = "public"
+tenors = ["2y", "3y", "5y", "10y"]
+
+[[items]]
+time = "11:00:02"
+time_status = "stated"
+category = "inflation"
+importance = 2
+text = "EA flash by component: services 3.4% (3.2), food alcohol tobacco 2.6% (2.6), industrial goods 0.7% (0.4), energy -3.2% (-4.0)"
+publisher = "Eurostat"
+url = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-03032026-ap"
+status = "public"
+tenors = ["1y", "2y"]
+
+[[items]]
+time = "11:00:03"
+time_status = "stated"
+category = "inflation"
+importance = 1
+text = "EA HICP up 0.7% on the month, core up 0.8%: February is a month of rising prices before seasonal adjustment"
+publisher = "Eurostat"
+url = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-03032026-ap"
+status = "public"
+tenors = ["1y"]
+
+[[items]]
+time = "11:00:04"
+time_status = "stated"
+category = "inflation"
+importance = 2
+text = "Flash by country: Spain 2.5% (2.4), Italy 1.6% (1.0), France 1.1% (0.4), Cyprus 0.9% (1.2)"
+publisher = "Eurostat"
+url = "https://ec.europa.eu/eurostat/web/products-euro-indicators/w/2-03032026-ap"
+status = "public"
+tenors = ["1y"]
+
+[[items]]
+time = "11:00:05"
+time_status = "stated"
+category = "inflation"
+importance = 2
+text = "Italy, provisional February: national CPI 1.6% y/y (1.0), 0.8% on the month"
+publisher = "Istat"
+url = "https://www.istat.it/en/press-release/consumer-prices-february-2026/"
+status = "public"
+tenors = ["1y"]
+
+[[items]]
+time = "11:00:06"
+time_status = "stated"
+category = "inflation"
+importance = 1
+text = "Italy HICP 1.6% y/y (1.0); transport services 3.0% (0.7), recreation and personal care 4.9% (3.0)"
+publisher = "Istat"
+url = "https://www.istat.it/en/press-release/consumer-prices-february-2026/"
+status = "public"
+
+[[items]]
+time = "11:00:07"
+time_status = "stated"
+category = "inflation"
+importance = 1
+text = "Italian energy still falling on the year: regulated -11.3% (-9.6), other -6.2% (-5.9)"
+publisher = "Istat"
+url = "https://www.istat.it/en/press-release/consumer-prices-february-2026/"
+status = "public"
+
+[[items]]
+time = "11:37"
+time_status = "inferred"
+category = "supply"
+importance = 2
+text = "Bobl Apr-31 tap: EUR 3.8bn allotted, EUR 1.2bn kept by the issuer, out of EUR 5bn"
+publisher = "Finanzagentur"
+url = "https://www.deutsche-finanzagentur.de/fileadmin/user_upload/Institutionelle-investoren/auktionen/emissionsergebnisse_aktuell_en.pdf"
+status = "public"
+tenors = ["5y"]
+
+[[items]]
+time = "11:45"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "UN human rights chief alarmed by civilian victims of the widening war"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/un-rights-chief-deeply-shocked-civilian-toll-widening-israel-us-war"
+status = "press"
+
+[[items]]
+time = "12:30"
+time_status = "stated"
+category = "central_banks"
+importance = 1
+text = "ECB working paper 3199: stablecoins and how monetary policy reaches the economy"
+publisher = "ECB"
+url = "https://www.ecb.europa.eu/pub/pdf/scpwps/ecb.wp3199~ad552b59ec.en.pdf"
+status = "public"
+
+[[items]]
+time = "12:49"
+time_status = "stated"
+category = "energy"
+importance = 3
+text = "QatarEnergy, after LNG, also halts downstream plants: urea, polymers, methanol, aluminium"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/qatarenergy-halts-more-gas-production-after-attacks"
+status = "press"
+tenors = ["1y", "2y"]
+
+[[items]]
+time = "13:01"
+time_status = "stated"
+category = "energy"
+importance = 1
+text = "Indonesia to buy more US crude in place of Middle East barrels, about a quarter of its imports"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/indonesia-import-more-oil-us-after-israel-us-war-middle-east"
+status = "press"
+
+[[items]]
+time = "13:32"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "UAE counts 812 Iranian drones detected since the weekend, 755 intercepted; three killed"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/uae-says-3-killed-iranian-drone-and-missile-attacks"
+status = "press"
+
+[[items]]
+time = "14:08:01"
+time_status = "inferred"
+category = "supply"
+importance = 2
+text = "UK 2026-27 remit: gilt sales GBP 252.1bn, GBP 12bn of it green, and GBP 5bn of net bills"
+publisher = "UK DMO"
+url = "https://www.dmo.gov.uk/media/gnffn5rz/sa030326.pdf"
+status = "public"
+
+[[items]]
+time = "14:08:02"
+time_status = "inferred"
+category = "supply"
+importance = 1
+text = "UK remit: seven syndications planned for about GBP 42bn, two of them index-linked"
+publisher = "UK DMO"
+url = "https://www.dmo.gov.uk/media/gnffn5rz/sa030326.pdf"
+status = "public"
+
+[[items]]
+time = "14:31"
+time_status = "inferred"
+category = "central_banks"
+importance = 1
+text = "Fed vice chair for supervision: liquidity rules can look strong on paper; discount window needs reform"
+publisher = "Federal Reserve"
+url = "https://www.federalreserve.gov/newsevents/speech/bowman20260303a.htm"
+status = "public"
+
+[[items]]
+time = "14:33"
+time_status = "stated"
+category = "politics"
+importance = 3
+text = "US president: Iran wants to talk, but it is too late"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/trump-says-too-late-iran-seek-talks"
+status = "press"
+tenors = ["1y", "2y"]
+
+[[items]]
+time = "14:41"
+time_status = "stated"
+category = "politics"
+importance = 2
+text = "Iran's ambassador in Geneva doubts that talks with Washington are of use"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/iranian-ambassador-doubtful-about-usefulness-negotiations-us"
+status = "press"
+
+[[items]]
+time = "15:00"
+time_status = "stated"
+category = "central_banks"
+importance = 1
+text = "Eurosystem weekly financial statement as at 27 February is out"
+publisher = "ECB"
+url = "https://www.ecb.europa.eu/press/annual-reports-financial-statements/wfs/2026/html/ecb.fst260303.en.html"
+status = "public"
+
+[[items]]
+time = "15:00:01"
+time_status = "inferred"
+category = "energy"
+importance = 1
+text = "US LNG developers signed contracts for 40 million tonnes a year in 2025, the most since 2022"
+publisher = "EIA"
+url = "https://www.eia.gov/todayinenergy/detail.php?id=67264"
+status = "public"
+
+[[items]]
+time = "15:22"
+time_status = "stated"
+category = "politics"
+importance = 2
+text = "Local media: strikes hit the building of the assembly that is to choose Iran's new leader"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/israel-us-strikes-hit-building-assembly-choosing-new-iran-leader-qom-0"
+status = "press"
+
+[[items]]
+time = "15:56"
+time_status = "stated"
+category = "central_banks"
+importance = 2
+text = "New York Fed president: policy well placed; further cuts would come if inflation follows the path he expects"
+publisher = "New York Fed"
+url = "https://tellerwindow.newyorkfed.org/2026/03/03/key-takeaways-from-president-williamss-speech-on-the-economic-outlook-and-monetary-policy-23/"
+status = "public"
+
+[[items]]
+time = "15:56:01"
+time_status = "inferred"
+category = "inflation"
+importance = 2
+text = "New York Fed president: tariffs add half to three quarters of a point to US inflation of about 3%; about 2.5% expected for 2026"
+publisher = "New York Fed"
+url = "https://www.newyorkfed.org/newsevents/speeches/2026/wil260303"
+status = "public"
+
+[[items]]
+time = "16:30"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "Iranian media: the area of Tehran's Mehrabad airport is struck"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/us-israeli-strikes-targeted-tehran-airport-says-local-media"
+status = "press"
+
+[[items]]
+time = "16:39"
+time_status = "stated"
+category = "energy"
+importance = 1
+text = "Shipping consultants see longer tanker voyages and LNG bottlenecks if Hormuz stays shut"
+publisher = "gCaptain"
+url = "https://gcaptain.com/strait-of-hormuz-tanker-spike-bottlenecks/"
+status = "press"
+
+[[items]]
+time = "17:00"
+time_status = "stated"
+category = "energy"
+importance = 1
+text = "CMA CGM stops bookings for several Gulf countries, imports and exports"
+publisher = "Container News"
+url = "https://container-news.com/cma-cgm-suspends-all-bookings-for-key-middle-east-ports/"
+status = "press"
+
+[[items]]
+time = "17:07"
+time_status = "stated"
+category = "energy"
+importance = 1
+text = "Sanctioned Russian LNG carrier reported on fire off Malta"
+publisher = "gCaptain"
+url = "https://gcaptain.com/russian-carrier-ablaze/"
+status = "press"
+
+[[items]]
+time = "17:19"
+time_status = "stated"
+category = "politics"
+importance = 1
+text = "US embassy in Beirut closes until further notice"
+publisher = "Middle East Eye"
+url = "https://www.middleeasteye.net/live-blog/live-blog-update/us-embassy-beirut-closed-until-further-notice"
+status = "press"
+
+[[items]]
+time = "17:32"
+time_status = "inferred"
+category = "supply"
+importance = 1
+text = "US 6-week bill: USD 93bn accepted, bid-to-cover 2.88"
+publisher = "US Treasury"
+url = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query?filter=auction_date:eq:2026-03-03&format=json"
+status = "public"
+
+# Synthetic market colour: written for the game, no page behind it.
+
+[[items]]
+time = "07:05"
+category = "colour"
+importance = 2
+text = "Morning list: flash HICP at 11:00, Bobl at 11:30, Dutch 10y book from 10:00; oil is the other story"
+status = "synthetic"
+
+[[items]]
+time = "08:00"
+category = "colour"
+importance = 1
+text = "Desk talk: what matters for the front is how long pump prices stay up, not the high of one day"
+status = "synthetic"
+tenors = ["1y", "2y"]
+
+[[items]]
+time = "08:45"
+category = "colour"
+importance = 1
+text = "Desk talk: French and German flashes are already out, so part of the 11:00 figure can be added up from the countries"
+status = "synthetic"
+tenors = ["1y"]
+
+[[items]]
+time = "10:15"
+category = "colour"
+importance = 2
+text = "Desk talk: before a flash, count the risk by fixing month, not by tenor"
+status = "synthetic"
+tenors = ["1y"]
+
+[[items]]
+time = "10:45"
+category = "colour"
+importance = 2
+text = "Desk talk: screens tend to be thin in the last minutes before the figure"
+status = "synthetic"
+
+[[items]]
+time = "11:20"
+category = "colour"
+importance = 1
+text = "Desk talk: a surprise on the index level is shared over the life of the swap, so the 10y feels a tenth of what the 1y does"
+status = "synthetic"
+tenors = ["1y", "10y"]
+
+[[items]]
+time = "12:15"
+category = "colour"
+importance = 1
+text = "Desk talk: lunch hour, size is harder to find"
+status = "synthetic"
+
+[[items]]
+time = "13:15"
+category = "colour"
+importance = 1
+text = "Desk talk: an oil beta measured on one day is a guess with error bars; look at the number of observations"
+status = "synthetic"
+tenors = ["1y", "5y"]
+
+[[items]]
+time = "14:00"
+category = "colour"
+importance = 1
+text = "Desk talk: energy weighs near a tenth of the basket, so a lasting 10% is close to a point of inflation before taxes and delays"
+status = "synthetic"
+tenors = ["1y"]
+
+[[items]]
+time = "15:30"
+category = "colour"
+importance = 1
+text = "Desk talk: US hours, oil trades on American headlines from here"
+status = "synthetic"
+
+[[items]]
+time = "16:15"
+category = "colour"
+importance = 1
+text = "Desk talk: the index of the swaps leaves tobacco out, the headline of the flash does not"
+status = "synthetic"
+
+[[items]]
+time = "17:15"
+category = "colour"
+importance = 2
+text = "Desk talk: an hour to go; what is left in the book now is carried overnight"
+status = "synthetic"
+
+[[items]]
+time = "18:10"
+category = "colour"
+importance = 1
+text = "Desk talk: late liquidity, closing prices are marks before they are trades"
+status = "synthetic"

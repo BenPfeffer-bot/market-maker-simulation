@@ -1,0 +1,19 @@
+[package]
+name = "infl-data"
+description = "MarketDataSource implementations (ReplaySource, later LiveHybridSource) and public-data fetch/cache."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-core = { workspace = true }
+infl-market = { workspace = true }
+infl-scenario = { workspace = true }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+rand_distr = { workspace = true }

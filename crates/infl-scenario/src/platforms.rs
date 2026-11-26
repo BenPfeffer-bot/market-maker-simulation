@@ -1,0 +1,276 @@
+//! The auction platforms of a day: `platforms.toml` of a scenario. Schema and validation only;
+//! what happens on a platform is in `infl-venue` and `infl-sim`.
+
+use std::path::Path;
+
+use infl_core::{BrokerId, Instrument, PlatformKind, PlatformLine, SimTime, SpreadId};
+use serde::Deserialize;
+
+use crate::Scenario;
+
+/// Current schema version of `platforms.toml`.
+const SCHEMA_VERSION: u32 = 1;
+/// Nothing is frozen this close to a print: from the pull of the dealers to their return.
+const BEFORE_PRINT: i64 = 5 * SimTime::MINUTE;
+const AFTER_PRINT: i64 = 10 * SimTime::MINUTE;
+
+/// Errors raised while loading the platforms.
+#[derive(Debug, thiserror::Error)]
+pub enum PlatformError {
+    #[error("{path}: {source}")]
+    Io {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("platforms.toml: {0}")]
+    Toml(#[from] toml::de::Error),
+    #[error("platforms.toml: {0}")]
+    Invalid(String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlatforms {
+    schema_version: u32,
+    invite_min: i64,
+    window_min: i64,
+    #[serde(default)]
+    platform: Vec<RawPlatform>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlatform {
+    name: String,
+    kind: PlatformKind,
+    broker: u8,
+    open: String,
+    lines: Vec<PlatformLine>,
+}
+
+/// A platform of the day.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformSpec {
+    /// Its place in the day, from 1.
+    pub id: u64,
+    pub name: String,
+    pub kind: PlatformKind,
+    pub broker: BrokerId,
+    pub invites_at: SimTime,
+    pub opens_at: SimTime,
+    pub closes_at: SimTime,
+    /// Sorted.
+    pub lines: Vec<PlatformLine>,
+}
+
+impl PlatformSpec {
+    fn instruments(&self) -> Vec<Instrument> {
+        let lines = self.lines.iter();
+        lines.flat_map(|l| l.instruments()).collect()
+    }
+}
+
+/// The text of `platforms.toml` of a scenario's directory.
+pub fn read_platforms(dir: &Path) -> Result<String, PlatformError> {
+    let path = dir.join("platforms.toml");
+    std::fs::read_to_string(&path).map_err(|source| PlatformError::Io {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
+/// Parses and checks `platforms.toml` of `scenario`, in order of time.
+pub fn platforms_from_str(
+    text: &str,
+    scenario: &Scenario,
+) -> Result<Vec<PlatformSpec>, PlatformError> {
+    let raw: RawPlatforms = toml::from_str(text)?;
+    check(raw, scenario).map_err(PlatformError::Invalid)
+}
+
+fn check(raw: RawPlatforms, scenario: &Scenario) -> Result<Vec<PlatformSpec>, String> {
+    if raw.schema_version != SCHEMA_VERSION {
+        let v = raw.schema_version;
+        return Err(format!("schema_version {v} unsupported"));
+    }
+    for (what, min, range) in [
+        ("invite_min", raw.invite_min, 0..=60),
+        ("window_min", raw.window_min, 1..=60),
+    ] {
+        if !range.contains(&min) {
+            return Err(format!("{what} is {min}, not in {range:?}"));
+        }
+    }
+    let (invite, window) = (
+        raw.invite_min * SimTime::MINUTE,
+        raw.window_min * SimTime::MINUTE,
+    );
+    let mut all = raw
+        .platform
+        .into_iter()
+        .map(|p| spec(p, invite, window, scenario))
+        .collect::<Result<Vec<_>, String>>()?;
+    all.sort_by_key(|p| p.opens_at);
+    for (n, p) in (1..).zip(&mut all) {
+        p.id = n;
+    }
+    for (k, p) in all.iter().enumerate() {
+        for other in all[..k].iter().filter(|o| p.opens_at < o.closes_at) {
+            let theirs = other.instruments();
+            if let Some(i) = p.instruments().into_iter().find(|i| theirs.contains(i)) {
+                let (a, b) = (&other.name, &p.name);
+                return Err(format!("{a} and {b} overlap and share {i}"));
+            }
+        }
+    }
+    Ok(all)
+}
+
+/// `id`: not known yet.
+fn spec(
+    raw: RawPlatform,
+    invite: i64,
+    window: i64,
+    scenario: &Scenario,
+) -> Result<PlatformSpec, String> {
+    let name = raw.name.trim().to_owned();
+    if name.is_empty() {
+        return Err("a platform has no name".into());
+    }
+    let refuse = |why: String| Err(format!("{name} at {}: {why}", raw.open));
+    let broker = BrokerId(raw.broker);
+    if !broker.exists() {
+        return refuse(format!("there is no broker {}", raw.broker));
+    }
+    let Ok(opens_at) = raw.open.parse::<SimTime>() else {
+        return refuse("not a time".into());
+    };
+    let (invites_at, closes_at) = (opens_at.plus(-invite), opens_at.plus(window));
+    if invites_at < scenario.session_start {
+        return refuse("its invitation is before the open".into());
+    }
+    if closes_at > scenario.session_end {
+        return refuse("it closes after the close of the session".into());
+    }
+    for print in &scenario.prints {
+        let from = print.time.plus(-BEFORE_PRINT);
+        let to = print.time.plus(AFTER_PRINT);
+        if opens_at < to && from < closes_at {
+            return refuse(format!("too close to the print at {}", print.time));
+        }
+    }
+    if raw.lines.is_empty() {
+        return refuse("no line".into());
+    }
+    let traded = |i: &Instrument| {
+        let mut pillars = scenario.inflation_open.iter();
+        pillars.any(|(t, _)| Instrument::HicpZc(*t) == *i)
+    };
+    for (k, line) in raw.lines.iter().enumerate() {
+        if !raw.kind.holds(*line) {
+            return refuse(format!("a platform of {} holds no {line}", raw.kind));
+        }
+        if raw.lines[..k].contains(line) {
+            return refuse(format!("{line} is there twice"));
+        }
+        let listed = match line {
+            PlatformLine::Outright(_) => true,
+            PlatformLine::Spread(s) => SpreadId::listed().contains(s),
+        };
+        if !listed || !line.instruments().iter().all(traded) {
+            return refuse(format!("{line} is not traded"));
+        }
+    }
+    let mut lines = raw.lines;
+    lines.sort();
+    Ok(PlatformSpec {
+        id: 0,
+        name,
+        kind: raw.kind,
+        broker,
+        invites_at,
+        opens_at,
+        closes_at,
+        lines,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHIPPED: &str = include_str!("../../../scenarios/2026-03-03/platforms.toml");
+
+    fn day() -> Scenario {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios/2026-03-03");
+        Scenario::load(Path::new(dir)).unwrap()
+    }
+
+    fn shipped() -> Vec<PlatformSpec> {
+        platforms_from_str(SHIPPED, &day()).unwrap()
+    }
+
+    /// The shipped file with one edit is refused, and says why.
+    #[track_caller]
+    fn refused(from: &str, to: &str, why: &str) {
+        assert!(SHIPPED.contains(from), "{from}");
+        let text = SHIPPED.replacen(from, to, 1);
+        let e = platforms_from_str(&text, &day()).unwrap_err().to_string();
+        assert!(e.contains(why), "`{e}` does not say `{why}`");
+    }
+
+    #[test]
+    fn the_shipped_day_has_ten_swap_platforms_dark_and_flash() {
+        let all = shipped();
+        assert_eq!(all.len(), 10);
+        let ids: Vec<u64> = all.iter().map(|p| p.id).collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        let dark = all.iter().filter(|p| p.kind == PlatformKind::SwapsDark);
+        assert_eq!(dark.count(), 5);
+        let first = &all[0];
+        assert_eq!(first.invites_at, SimTime::from_hms(7, 40, 0));
+        assert_eq!(first.opens_at, SimTime::from_hms(7, 45, 0));
+        assert_eq!(first.closes_at, SimTime::from_hms(7, 50, 0));
+        assert_eq!((first.name.as_str(), first.broker), ("Front", BrokerId(1)));
+        for p in &all {
+            assert!(p.lines.windows(2).all(|w| w[0] < w[1]), "{}", p.name);
+        }
+        let spreads = |l: &&PlatformLine| matches!(l, PlatformLine::Spread(_));
+        assert_eq!(all[2].lines.iter().filter(spreads).count(), 4);
+        assert_eq!(all[3].lines.len(), 12);
+    }
+
+    #[test]
+    fn a_bad_file_is_refused_and_says_why() {
+        refused("schema_version = 1", "schema_version = 2", "schema_version");
+        refused("window_min = 5", "window_min = 0", "window_min");
+        refused("invite_min = 5", "invite_min = -1", "invite_min");
+        refused("name = \"Front\"", "name = \" \"", "no name");
+        refused("broker = 1", "broker = 4", "no broker 4");
+        refused("open = \"07:45\"", "open = \"7h45\"", "7h45");
+        refused("open = \"07:45\"", "open = \"07:03\"", "before the open");
+        refused("open = \"16:30\"", "open = \"18:28\"", "after the close");
+        refused("open = \"10:15\"", "open = \"10:52\"", "print");
+        refused("open = \"10:15\"", "open = \"11:09\"", "print");
+        refused("[\"1y\", \"2y\", \"3y\", \"4y\", \"5y\"]", "[]", "no line");
+        refused("\"1y\", \"2y\"", "\"2y\", \"2y\"", "2y is there twice");
+        refused("\"1y\", \"2y\"", "\"6y\", \"2y\"", "6y is not traded");
+        refused("\"2s5s\"", "\"2s7s\"", "2s7s is not traded");
+        refused("\"1y\", \"2y\"", "\"bund\", \"2y\"", "bund");
+        refused("\"swaps_flash\"", "\"il_bonds\"", "holds no");
+    }
+
+    #[test]
+    fn windows_that_share_a_tenor_do_not_overlap() {
+        // Front (1y to 5y) and Belly (5y to 12y).
+        refused("open = \"08:30\"", "open = \"07:49\"", "share 5y");
+        // Back to back is fine, and so are two that share nothing: Long and Front.
+        let fine = |from: &str, to: &str| {
+            let text = SHIPPED.replacen(from, to, 1);
+            platforms_from_str(&text, &day()).unwrap()
+        };
+        fine("open = \"08:30\"", "open = \"07:50\"");
+        let moved = fine("open = \"13:30\"", "open = \"07:47\"");
+        assert_eq!(moved[1].name, "Long", "in order of time");
+    }
+}

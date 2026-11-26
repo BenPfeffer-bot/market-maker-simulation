@@ -1,0 +1,25 @@
+# SYNTHETIC curves for 2026-03-03, used by `infl-cli price` until the M2 scenario
+# calibration replaces them. NOT market data: inflation swap curves are paywalled, and
+# these levels are placeholders to be reviewed against desk experience (PLAN.md Q1, Q10).
+#
+# Story: three days after the 28 Feb strikes on Iran, Brent is up ~+7–10% and the front
+# end of the HICPxT curve has repriced higher (inverted 1y–5y).
+
+as_of = "2026-03-03"
+
+[inflation]
+# HICPxT ZC swap mids, percent, spot-starting (base month = spot month − 3 = 2025-12).
+pillars = [
+  ["1y", 2.60], ["2y", 2.35], ["3y", 2.22], ["4y", 2.14], ["5y", 2.09],
+  ["7y", 2.07], ["10y", 2.10], ["12y", 2.13], ["15y", 2.17], ["20y", 2.22],
+  ["25y", 2.24], ["30y", 2.25],
+]
+# Years of monthly fixings used to estimate seasonality, ending at the last known fixing.
+seasonality_years = 10
+
+[discount]
+# €STR zero rates, percent, continuously compounded, ACT/365F from as_of.
+pillars = [
+  ["1y", 2.10], ["2y", 2.20], ["3y", 2.30], ["5y", 2.45], ["7y", 2.57],
+  ["10y", 2.70], ["15y", 2.85], ["20y", 2.90], ["30y", 2.85],
+]

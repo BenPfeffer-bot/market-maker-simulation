@@ -1,0 +1,18 @@
+[package]
+name = "infl-book"
+description = "What the player holds: lines, entry prices, PnL by origin, hedges, what-if, carry, history."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-core = { workspace = true }
+infl-curves = { workspace = true }
+infl-pricing = { workspace = true }
+infl-risk = { workspace = true }
+chrono = { workspace = true }

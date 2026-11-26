@@ -1,0 +1,4 @@
+# Where the build of the sherpa-onnx crate (feature `listen`) takes its library from, checked
+# by tools/fetch_voices.sh: it downloads it unchecked otherwise.
+[env]
+SHERPA_ONNX_ARCHIVE_DIR = { value = "data/voices/sherpa", relative = true }

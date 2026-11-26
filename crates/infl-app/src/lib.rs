@@ -1,0 +1,34 @@
+//! `infl-app`: the egui desk (PLAN.md §6).
+
+mod actions;
+pub mod activity;
+pub mod app;
+pub mod bonds;
+pub mod brokers;
+pub mod chatter;
+pub mod command_bar;
+pub mod debrief;
+pub mod desks;
+pub mod game;
+mod input_line;
+pub mod keymap;
+pub mod layout;
+mod menu;
+pub mod panels;
+pub mod prefs;
+pub mod price;
+pub mod question;
+pub mod reference;
+pub mod session;
+pub mod settings;
+pub mod start;
+pub mod status;
+pub mod store;
+pub mod talk;
+pub mod tip;
+pub mod tutor;
+mod typing;
+pub mod view;
+pub mod voice;
+pub mod windows;
+pub mod workspace;

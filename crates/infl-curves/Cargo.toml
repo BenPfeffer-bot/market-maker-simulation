@@ -1,0 +1,16 @@
+[package]
+name = "infl-curves"
+description = "Term structures: CPI fixings, seasonality, inflation index curve, EUR discount curve, nominal govie curves."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-core = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }

@@ -1,0 +1,1552 @@
+# Player-facing text of the tutorial, in French. Checked by the tests of `content.rs`:
+#
+# - basis "convention": a market convention; `source` is shown, `quote` is the sentence of
+#   the code or of the scenario's SOURCES.md that documents it;
+# - basis "simulator": of the simulator, nothing shown in a lesson; `quote` is the sentence of
+#   reference/*.md, CONTEXT.md or PLAN.md that states it;
+#   `also`: other sentences the text needs;
+# - basis "method": what to do, nothing about the market.
+#
+# No figure is typed by hand (use {bucket_limit} and the like), every command between
+# backticks must parse, every [[term]] must be in the glossary.
+
+# ---------- lessons ----------
+
+[lessons.ecran]
+title = "Lire l'écran"
+about = "Bid, offer, mine, yours, et pourquoi un prix n'a pas de nom."
+
+[lessons.risque]
+title = "DV01 et limites"
+about = "Mesurer ce que tu portes, et jusqu'où."
+
+[lessons.rfq]
+title = "Coter un client"
+about = "Répondre à une RFQ et lire le cover."
+
+[lessons.couverture]
+title = "Se couvrir autrement"
+about = "Couvrir avec une autre maturité, puis avec un spread."
+
+[lessons.flash]
+title = "Le flash HICP"
+about = "Quoi faire avant, pendant et après."
+
+[lessons.carry]
+title = "Carry et fixings"
+about = "En mots : ce que paie un swap, et ce que le simulateur laisse de côté."
+
+[lessons.enchere]
+title = "Une enchère"
+about = "Une invitation, un intérêt anonyme au mid gelé, un axe."
+
+[lessons.courtiers]
+title = "Check, repeat, spin"
+about = "Comment un broker vérifie un prix avant d'en ouvrir un autre."
+
+[steps."ecran.prix"]
+basis = "simulator"
+quote = "The price a dealer pays / receives for inflation"
+also = ["shown and typed in bp, three decimals", "one eighth of a basis point"]
+text = "Le [[Bid / Offer|bid]] est le prix auquel un [[Dealer]] achète de l'inflation, l'offer celui auquel il en vend. Acheter, c'est payer le taux fixe et recevoir l'inflation. Les prix sont en points de base, au [[Eighth|huitième]] : `bid 10y 244.875 25` veut dire acheteur à deux cent quarante-quatre sept huitièmes pour vingt-cinq millions."
+hint = "Lis, puis tape `suite`."
+
+[steps."ecran.voir"]
+basis = "method"
+text = "À l'ouverture l'écran est vide : laisse passer une minute avec `w 1m`, puis ouvre celui de l'[[IDB]] : `s`. Pour chaque maturité : le meilleur bid, la meilleure offer, les tailles. Le milieu des deux est le [[Mid]]."
+hint = "Tape `s`."
+
+[steps."ecran.mine"]
+basis = "simulator"
+quote = "What a trader says to take a called price: mine = I buy (lift), yours = I sell (hit)."
+also = ["mark = IDB mid excluding the player's own quotes"]
+text = "[[Mine / Yours|Mine]], c'est « j'achète à ton offer ». Achète dix millions de dix ans : `mine 10y 10`. Regarde ensuite ton [[PnL]] : tu as payé l'écart entre le mid et l'offer."
+hint = "Tape `mine 10y 10`. S'il n'y a plus d'offer, laisse passer une minute avec `w 1m`."
+
+[steps."ecran.yours"]
+basis = "simulator"
+quote = "What a trader says to take a called price: mine = I buy (lift), yours = I sell (hit)."
+also = ["mark = IDB mid excluding the player's own quotes"]
+text = "[[Mine / Yours|Yours]], c'est « je vends à ton bid ». Revends ce que tu viens d'acheter : `yours 10y 10`. Si les prix n'ont pas bougé, l'aller-retour t'a coûté toute la [[Largeur]]."
+hint = "Tape `yours 10y 10`."
+
+[steps."ecran.anonyme"]
+basis = "simulator"
+quote = "The trader sees prices, never who placed them."
+text = "À côté d'un prix il n'y a pas de nom. Le [[Broker]] montre les prix des dealers sans dire qui les a laissés : tu vois le prix et la taille ; de qui ils viennent, tu peux le deviner, jamais le savoir."
+hint = "Lis, puis tape `suite`."
+
+[steps."risque.dv01"]
+basis = "simulator"
+quote = "linear: PV01 per mm from the full pricer at the open × move in bp"
+text = "Le [[DV01]] dit combien d'euros tu gagnes quand le taux monte d'un point de base. Positif : tu es long d'inflation. Le PnL d'une position gardée est ce DV01 multiplié par le mouvement : le chiffre par million est calculé à l'ouverture et ne bouge plus."
+hint = "Lis, puis tape `suite`."
+
+[steps."risque.prendre"]
+basis = "method"
+text = "Prends une position, par exemple `mine 10y 10`."
+hint = "`mine 10y 10` suffit."
+
+[steps."risque.voir"]
+basis = "method"
+text = "Ouvre ton risque : `r`. Chaque ligne est un [[Bucket]] : une maturité entre deux buckets est partagée entre ses deux voisins."
+hint = "Tape `r`."
+
+[steps."risque.limites"]
+basis = "simulator"
+quote = "150k EUR/bp per bucket, 300k total, stop-loss 500k EUR, warn at 80%"
+also = ["reduce-only for the rest of the day"]
+text = "Tes [[Limit|limites]] : {bucket_limit} euros par point de base dans un bucket, {total_limit} au total, et un stop à {stop_loss} euros de perte. À {warn} % tu reçois un [[Warning]], à cent c'est un [[Breach]]. Au stop, c'est le [[Stop-out]] : tu ne peux plus que réduire, jusqu'à la fin de la journée."
+hint = "Lis, puis tape `suite`."
+
+[steps."risque.plat"]
+basis = "method"
+text = "Reviens à plat : ferme chaque ligne de ta position."
+hint = "`r` montre ce qui reste. Si tu es long de dix millions de dix ans : `yours 10y 10`."
+
+[steps."rfq.demande"]
+basis = "simulator"
+quote = "A client's request for a price from a panel of dealers, answered within a deadline."
+also = ["client picks best price", "the tolerance of their RFQs"]
+text = "Une [[RFQ]] est la demande de prix d'un [[Client]] à plusieurs dealers. Le client dit son côté, sa taille, et attend jusqu'à l'échéance. Il traite avec le meilleur prix, s'il est assez bon pour lui."
+hint = "Lis, puis tape `suite`."
+
+[steps."rfq.attendre"]
+basis = "method"
+text = "Attends une RFQ qui t'est adressée : appuie sur Entrée pour avancer jusqu'à la prochaine."
+hint = "Entrée avance jusqu'à la prochaine RFQ. `rfqs` montre celles qui sont ouvertes."
+
+[steps."rfq.coter"]
+basis = "method"
+text = "Le client achète : tu vends, donc tu cotes au-dessus du [[Mid]]. Il vend : tu achètes, donc au-dessous. Regarde l'écran à côté de la demande et réponds, par exemple `q 12 244.875` pour la douze. Trop près du mid, tu travailles pour rien ; trop loin, un autre gagne."
+hint = "Le numéro de la RFQ est derrière le dièse. Si elle est passée, attends la suivante avec Entrée."
+
+[steps."rfq.fin"]
+basis = "simulator"
+quote = "every RFQ quote given before a print is withdrawn"
+also = ["the client cancels the RFQs still open, which end without a trade"]
+text = "Laisse venir la réponse : tu peux gagner, perdre ([[Done away]]), ou voir le client renoncer. Un [[Print]] avant l'échéance retire tous les prix et annule la demande."
+hint = "Avance d'une minute : `w 1m`."
+
+[steps."rfq.cover"]
+basis = "simulator"
+quote = "winner sees the cover; losers see \"done away\" only"
+text = "Si tu gagnes, tu vois le [[Cover]] : le deuxième meilleur prix. L'écart entre ton prix et lui est l'avance que tu avais sur le suivant : demande-toi si tu avais besoin de tant. Si tu perds, tu ne vois rien d'autre que done away."
+hint = "Lis, puis tape `suite`."
+
+[steps."couverture.idee"]
+basis = "simulator"
+quote = "the DV01 of each bucket, the total DV01, and the stop-loss"
+text = "[[Couverture|Se couvrir]], c'est réduire un risque par un trade de sens contraire. Dans la même maturité tu fermes tout. Dans une voisine tu ramènes le DV01 total, et tu gardes l'écart entre les deux. Tes limites comptent les deux choses : le [[DV01]] de chaque bucket et le total."
+hint = "Lis, puis tape `suite`."
+
+[steps."couverture.depart"]
+basis = "method"
+text = "Pars d'une position à plat, pour voir ce que fait chaque trade : ferme ce qui te reste."
+hint = "`r` donne la taille de chaque ligne. Achète ce dont tu es court, vends ce dont tu es long."
+
+[steps."couverture.prendre"]
+basis = "method"
+text = "Prends du dix ans : `mine 10y 10`."
+hint = "Tape `mine 10y 10`."
+
+[steps."couverture.autre"]
+basis = "method"
+text = "Couvre avec une autre maturité : retire au moins la moitié du DV01 total sans toucher au dix ans, par exemple `yours 7y 12`. Une maturité plus courte a moins de DV01 par million : il en faut plus."
+hint = "Compare les DV01 avec `r`, puis vends du sept ans ou du douze ans."
+
+[steps."couverture.reste"]
+basis = "method"
+text = "Ouvre ton risque : `r`. Le total est petit, les buckets ne le sont pas : il te reste un pari sur la pente."
+hint = "Tape `r`."
+
+[steps."couverture.spread"]
+basis = "simulator"
+quote = "the long tenor's rate less the short one's, in bp. Buying it is a steepener"
+also = ["both legs at once, at one price", "short leg DV01-neutral with the PV01 of the day"]
+text = "Un [[Spread]] est le taux long moins le taux court. L'acheter, c'est acheter le long et vendre le court : un pari que la pente monte. Les deux [[Leg|jambes]] se traitent en même temps, à un seul prix, et leurs DV01 se compensent."
+hint = "Lis, puis tape `suite`."
+
+[steps."couverture.traiter"]
+basis = "method"
+text = "Traite un spread. Si tu es long du dix ans et court plus bas, vendre le cinq-dix réduit ta pente : `yours 5s10s 10`."
+hint = "Tape `yours 5s10s 10`, ou regarde les spreads en bas de l'écran avec `s`."
+
+[steps."couverture.plat"]
+basis = "method"
+text = "Range : ferme chaque ligne, maturité par maturité."
+hint = "`r` donne la taille de chaque ligne. Achète ce dont tu es court, vends ce dont tu es long."
+
+[steps."flash.quoi"]
+basis = "convention"
+quote = "Eurostat 11:00 CET is its impartial-access protocol"
+source = "Eurostat"
+text = "La [[Flash]] est la première estimation de l'inflation de la zone euro, publiée par Eurostat à heure fixe. Publication du jour : {prints}."
+hint = "Lis, puis tape `suite`."
+
+[steps."flash.couper"]
+basis = "simulator"
+quote = "15k EUR/bp within 15 min of the flash"
+also = ["curve jump `κ(τ)·(actual − consensus)`", "an N-year ZC rate moves by ≈ p·s%/N"]
+text = "Au chiffre, seul l'écart au consensus déplace les prix, et il frappe surtout les maturités courtes. Ramène ton DV01 de 2y plus 5y sous {front} euros par point de base : c'est ce que ton [[Head of desk (HoD)|chef de desk]] accepte juste avant."
+hint = "`r` montre les buckets. Vends ou achète du court jusqu'à passer dessous."
+
+[steps."flash.retirer"]
+basis = "simulator"
+quote = "quotes pulled 60 s before the headline flash"
+text = "Un ordre laissé dans le marché peut être pris au vieux prix quand le chiffre tombe. Les dealers retirent les leurs un peu avant. Fais comme eux : `cxl all`."
+hint = "Tape `cxl all` ; `orders` montre ce qui reste."
+
+[steps."flash.sortie"]
+basis = "method"
+text = "Avance jusqu'au chiffre : `until {next_print}`, en t'arrêtant pour les RFQ si tu veux. Publication du jour : {prints}."
+hint = "Répète `until {next_print}` : l'attente s'arrête à chaque RFQ."
+
+[steps."flash.apres"]
+basis = "simulator"
+quote = "back 5–60 s after (each dealer draws its own), twice the width and half the size until 5 min after"
+also = ["else the last one at the end of a step"]
+text = "Juste après, l'écran est vide : les dealers reviennent un par un, deux fois plus larges et pour la moitié de la taille, puis tout revient à la normale en quelques minutes. Tant qu'il n'y a pas de [[Mid]], ton [[PnL]] est marqué à l'ancien."
+hint = "Lis, puis tape `suite`."
+
+[steps."flash.revenir"]
+basis = "method"
+text = "Reviens dans le marché avec un [[Two-way]], plus large que d'habitude, autour du nouveau mid. La forme : `10y 208/212 10`."
+hint = "Regarde `s`. S'il n'y a pas encore de prix, laisse passer une minute avec `w 1m`."
+
+[steps."flash.ranger"]
+basis = "method"
+text = "Retire ce qui te reste dans le marché : `cxl all`."
+hint = "Tape `cxl all`."
+
+[steps."carry.indice"]
+basis = "convention"
+quote = "reference index: HICP ex-tobacco NSA, 3-month lag, no interpolation"
+source = "ISDA 2008 Inflation Derivatives Definitions"
+text = "Le [[Swap ZC]] euro suit l'indice [[HICPxT]], avec trois mois de retard et sans interpolation : le mois de départ est celui de la date d'effet moins trois. Les chiffres déjà publiés sont des [[Fixing|fixings]]."
+hint = "Lis, puis tape `suite`."
+
+[steps."carry.echeance"]
+basis = "convention"
+quote = "single exchange at maturity"
+source = "ISDA 2008 Inflation Derivatives Definitions"
+text = "Il n'y a qu'un paiement, à l'échéance : l'inflation réalisée entre le mois de départ et le mois d'arrivée, contre le taux fixe composé. Entre les deux, rien ne s'échange."
+hint = "Lis, puis tape `suite`."
+
+[steps."carry.portage"]
+basis = "simulator"
+quote = "carry and basis are zero (intraday, linear marking, ZC outrights only)"
+text = "Le [[Carry]], c'est ce que tu gagnes ou perds en gardant ta position si les taux ne bougent pas : l'inflation qui entre dans l'indice contre le taux fixe que tu paies. Ici la journée commence et finit dans le même jour et le PnL est linéaire : le simulateur compte un carry nul, et ne fait traiter aucun fixing."
+hint = "Lis, puis tape `suite`."
+
+[steps."carry.mots"]
+basis = "method"
+text = "Tous ces mots sont dans le glossaire, à tout moment : `glossaire carry`."
+hint = "Tape `glossaire carry`, ou `glossaire` pour la liste."
+
+[steps."enchere.quoi"]
+basis = "simulator"
+quote = "the mids are frozen and dealers post anonymous interests that trade at them"
+text = "Dans une [[Auction|enchère]], le broker gèle les mids : on traite au [[Frozen mid|mid gelé]] ou pas du tout. Chacun poste un [[Interest|intérêt]] anonyme, un côté et une taille, sans prix. Il y en a plusieurs par jour, chacune sur sa [[Platform|plateforme]] : {auctions}."
+hint = "Lis, puis tape `suite`."
+
+[steps."enchere.invitation"]
+basis = "simulator"
+quote = "to which traders are invited; only those who join see it"
+also = ["What a trader receives some minutes before a platform opens: accepted, declined or left unanswered."]
+text = "Quelques minutes avant, le broker envoie une [[Invitation|invitation]]. Qui n'y va pas ne voit que le nom et les maturités, puis à la fin ce qui a traité. Attends la prochaine, à {invitation}."
+hint = "Tape `until {invitation}` : l'attente s'arrête à chaque RFQ."
+
+[steps."enchere.rejoindre"]
+basis = "simulator"
+quote = "accept before or during the window; decline then accept is allowed"
+also = ["leaving during it pulls everything and is for the day"]
+text = "Rejoins-la : `join {platform}`. Refuser se dit `decline {platform}`, et tu peux changer d'avis jusqu'à la fin de la [[Window|fenêtre]]. Partir pendant la fenêtre, `leave {platform}`, est définitif."
+hint = "Tape `join {platform}`."
+
+[steps."enchere.attendre"]
+basis = "method"
+text = "Attends qu'elle ouvre, à {next_auction}. Le mid est gelé à l'ouverture, pas à l'invitation."
+hint = "Tape `until {next_auction}` : l'attente s'arrête à chaque RFQ."
+
+[steps."enchere.sombre"]
+basis = "simulator"
+quote = "Dark: nothing of the interests is shown. Flashing: the lines with interest flash."
+text = "Deux sortes : sombre, rien ne se voit des intérêts ; flash, les lignes qui en portent [[Flashing|clignotent]], sans côté ni taille. Sombre, tu ne montres rien et tu n'apprends rien ; flash, tu sais où il y a quelqu'un, et les autres savent que tu es là."
+hint = "Lis, puis tape `suite`."
+
+[steps."enchere.interet"]
+basis = "method"
+text = "Poste un petit intérêt, dans le sens qui réduit ton risque si tu en as : `int #{platform} {line} buy 10` ou `int #{platform} {line} sell 10`."
+hint = "Tape `int #{platform} {line} buy 10`. `pull #{platform}` retire tout."
+
+[steps."enchere.fin"]
+basis = "method"
+text = "Laisse l'enchère se fermer : ce qui n'a pas traité est annulé."
+hint = "Avance : `w 5m`."
+
+[steps."enchere.tester"]
+basis = "simulator"
+quote = "if it trades the other side was there, if not the same side is"
+text = "Une ligne qui [[Flashing|clignote]] porte au moins un intérêt, côté et taille inconnus. La [[Testing|tester]], c'est y poster une petite taille : si elle traite, l'autre côté était là ; sinon, c'est le même. Ce que tu apprends, les autres peuvent l'apprendre de toi."
+hint = "Lis, puis tape `suite`."
+
+[steps."enchere.axe"]
+basis = "simulator"
+quote = "An interest shown on the broker's board, anonymous and indicative: not an order."
+also = ["An enquiry not dealt (pass, silence, price away) takes the axe down"]
+text = "Entre deux enchères, tu peux montrer un [[Axe|axe]] sur le [[Board|tableau]] du broker : `axe 10y buy 25`, ou `axe 10y sell 25`. Il est anonyme et n'engage à rien ; un dealer peut poser une [[Enquiry|question]], et si tu ne traites pas, l'axe s'en va."
+hint = "Tape `axe 10y buy 25`."
+
+[steps."courtiers.montrer"]
+basis = "simulator"
+quote = "A trader says \"10y 245 bid\" to a broker. Before opening it, the broker asks the offerer"
+also = ["Only a price of at least a clip starts one"]
+text = "Une offer repose sur le dix ans. Un trader [[Show|montre]] à un [[Broker]] un bid proche, d'au moins un clip. Avant de l'[[Open|ouvrir]] au marché, le broker appelle celui qui a laissé l'offer."
+hint = "Lis, puis tape `suite`."
+
+[steps."courtiers.donner"]
+basis = "method"
+text = "Donne un prix à un [[Broker]] : un bid un huitième au-dessus du meilleur, ou une offer un huitième au-dessous. La forme : `show 10y 245.125 bid 25`, ou `show 10y 245.125 bid 25 @2` pour le deuxième broker."
+hint = "Regarde le meilleur bid et la meilleure offer du dix ans, puis par exemple `show 10y 245.125 bid 25` avec le prix du moment."
+
+[steps."courtiers.suite"]
+basis = "simulator"
+quote = "any other is opened at once and kills nothing"
+also = ["10 s after a repeat to say private or spin, then private", "To take back a price given to a broker and not shown yet."]
+text = "Laisse venir la réponse. Ton prix est ouvert tout de suite s'il ne demande pas de [[Check]] ; sinon on traite avec toi, on te dit [[Repeat]], ou il est ouvert faute de réponse. Tant qu'il n'est pas montré, tu peux le [[Withdraw|reprendre]]."
+hint = "Laisse passer quelques secondes. Après un repeat : `spin 4` l'ouvre, `private 4` n'en montre rien, avec le numéro de ton prix."
+
+[steps."courtiers.check"]
+basis = "simulator"
+quote = "No answer: the offer is killed, the bid is opened to the market."
+text = "C'est le [[Check]] : « acheteur du dix ans, toujours là ? ». Sans réponse, l'offer est retirée et le bid est ouvert au marché."
+hint = "Lis, puis tape `suite`."
+
+[steps."courtiers.repeat"]
+basis = "simulator"
+quote = "\"repeat\": the offerer keeps the offer and does not sell there."
+text = "« [[Repeat]] » : l'offer reste, son propriétaire ne vend pas à ce bid. Le broker le répète à l'acheteur, sans dire qui."
+hint = "Lis, puis tape `suite`."
+
+[steps."courtiers.spin"]
+basis = "simulator"
+quote = "or \"spin\" (the bid is opened to the market)"
+text = "L'acheteur choisit : son bid n'était que pour cette offer, et rien n'est montré ; ou « [[Spin]] », et le bid est ouvert à tout le marché."
+hint = "Lis, puis tape `suite`."
+
+# ---------- tips ----------
+# Same rules as the steps. `situation`: what you see; `reflex`: what a market maker asks first;
+# `trap`; `why`: why it holds on a desk, shown on request with what it rests on: `why_basis`
+# (convention: `why_source`; simulator: `why_quote`, its figures as the repository states them;
+# method: the opinion of the desk).
+# {rfq} and {what} are those of the situation, when it has them. `quote` and `also` are for the
+# tests, not for the player.
+
+[tips."rfq.sait"]
+title = "Un client qui en sait plus"
+basis = "simulator"
+quote = "informed macro HF fills mark out above uninformed ones"
+situation = "Un fonds macro te demande un prix, et il peut en savoir plus que toi."
+reflex = "Demande-toi ce qui ferait de ce trade une bonne affaire pour lui : s'il y a une réponse, cote plus large."
+trap = "Lire un trade gagné comme un bon trade : ceux d'un fonds informé vont, en moyenne, plus contre toi que les autres."
+why = "Un fonds macro traite quand il a une opinion, souvent sur une nouvelle que tu n'as pas encore lue. Celui qui choisit le moment et le sens a l'avantage : la largeur de ton prix est ce qui te paie ce risque."
+why_basis = "method"
+
+[tips."rfq.allege"]
+title = "Une RFQ qui te réduit"
+basis = "simulator"
+quote = "on the screen the reducing side improves by at most half a width"
+situation = "La RFQ {rfq} va dans le sens qui réduit ta position."
+reflex = "Combien me coûterait de sortir à l'écran ? Donne une partie de ce coût au client ; à l'écran, les autres dealers améliorent aussi le côté qui les réduit."
+trap = "Améliorer toujours le même côté : demande-toi ce que tes prix disent de toi, et garde ce geste pour les trades dont tu as besoin."
+why = "Un client qui te reprend ta position t'évite de traverser l'écran et de montrer à tout le marché que tu cherches à sortir. Ce que tu économises, en largeur et en discrétion, peut payer une partie de son prix."
+why_basis = "method"
+
+[tips."rfq.alourdit"]
+title = "Une RFQ qui t'alourdit"
+basis = "simulator"
+quote = "to clients the adding side has no bound"
+situation = "La RFQ {rfq} ajoute à la position que tu portes déjà."
+reflex = "À quel prix serais-je content d'en avoir plus ? Cote celui-là, même loin de l'écran : les autres dealers n'ont pas de borne de ce côté envers un client."
+trap = "Montrer le même prix qu'à plat : demande-toi d'abord si tu veux gagner celui-ci."
+why = "Chaque million de plus est plus difficile à sortir et mange un peu plus de ta limite. Le prix d'un trade dépend donc de la position qu'il te laisse, pas seulement du mid."
+why_basis = "method"
+
+[tips."rfq.serie"]
+title = "Plusieurs RFQ du même côté"
+basis = "simulator"
+quote = "Only client and player transfers move the fair, once"
+situation = "Plusieurs RFQ de suite te demandent le même côté."
+reflex = "Est-ce un flux ? Décale ton mid avant de coter la RFQ {rfq}, et couvre ce que tu as déjà pris."
+trap = "Coter chacune comme si elle était la première : le flux des clients déplace le marché."
+why = "Un gros ordre passe souvent en plusieurs morceaux, et ce qu'un client te donne n'est qu'une partie de ce qui cherche à se traiter. Celui qui garde le même prix entre deux morceaux finit avec toute la taille au premier niveau."
+why_basis = "method"
+
+[tips."rfq.chiffre"]
+title = "Une RFQ avant un chiffre"
+basis = "simulator"
+quote = "every RFQ quote given before a print is withdrawn"
+situation = "Un chiffre sort à {next_print} et un client veut un prix maintenant."
+reflex = "Ai-je le temps de me couvrir avant ? Serre si le trade réduit ta position, cote large s'il t'en donne une."
+trap = "Compter sur le retrait des prix au chiffre : un trade fait juste avant, lui, reste chez toi."
+why = "Un chiffre peut faire sauter le prix sans qu'aucun échange ne soit possible entre l'ancien niveau et le nouveau : ce que tu portes à la publication, tu le portes en entier. Avant elle, la largeur est ce qui te paie ce saut."
+why_basis = "method"
+
+[tips."rfq.longue"]
+title = "Une RFQ longue"
+basis = "simulator"
+quote = "25mm up to 12y, 10mm beyond"
+also = ["5y 1.0, 7y 1.25, 10y 1.0, 12–15y 1.5, 20y 2.0, 25y 2.5, 30y 2.0", "92k EUR/bp (100mm 10y)", "a 100mm 30y ticket, 243k"]
+situation = "La RFQ {rfq} porte sur le {what} : l'écran y est plus large et les tailles plus petites qu'au 5y ou au 10y."
+reflex = "Combien de clips pour en sortir, et à quel coût ? Mets ce coût dans ton prix."
+trap = "Compter en millions : à taille égale, une maturité longue porte bien plus de DV01."
+why = "Une maturité longue porte plus de DV01 par million, et l'écran y montre des tailles plus petites pour une largeur plus grande. Il y faut donc plus de trades, et plus de temps, pour sortir."
+why_basis = "simulator"
+why_quote = ["25mm up to 12y, 10mm beyond", "5y 1.0, 7y 1.25, 10y 1.0, 12–15y 1.5, 20y 2.0, 25y 2.5, 30y 2.0", "92k EUR/bp (100mm 10y)"]
+
+[tips."rfq.courte"]
+title = "Une RFQ courte"
+basis = "convention"
+quote = "base month = month(effective) − 3, end month = month(maturity) − 3"
+source = "ISDA 2008 Inflation Derivatives Definitions"
+situation = "La RFQ {rfq} porte sur le {what} : l'indice du mois de départ, trois mois avant la date d'effet, est déjà publié."
+reflex = "Que dit le chiffre du jour du mois d'arrivée, trois mois avant l'échéance ?"
+trap = "Croire qu'une surprise change le départ : c'est un [[Fixing]], seul le mois d'arrivée bouge."
+why = "Le swap zéro-coupon paie le rapport de deux indices. Avec un décalage de trois mois, celui du départ est connu quand on traite : une publication ne peut plus déplacer que l'arrivée."
+why_basis = "convention"
+why_quote = ["base month = month(effective) − 3, end month = month(maturity) − 3"]
+why_source = "ISDA 2008 Inflation Derivatives Definitions"
+
+[tips."rfq.perdues"]
+title = "Des RFQ perdues de suite"
+basis = "simulator"
+quote = "losers see \"done away\" only"
+situation = "Tu viens de perdre plusieurs RFQ de suite, sans voir le prix qui a gagné."
+reflex = "Est-ce ma largeur ou mon mid ? Compare tes prix au bid et à l'offer de l'écran avant de resserrer."
+trap = "Courir après le volume : resserre là où le trade t'arrange, pas partout."
+why = "Le client traite au meilleur prix et ne dit pas aux autres de combien ils étaient loin. Perdre de suite peut venir d'un mid décalé : plus serré autour d'un mauvais mid, tu ne gagnes que les trades que personne d'autre ne voulait."
+why_basis = "method"
+
+[tips."rfq.cover"]
+title = "Un cover loin"
+basis = "simulator"
+quote = "winner sees the cover"
+situation = "Tu as gagné sur le {what}, mais le [[Cover]] est loin de ton prix."
+reflex = "Les autres voient-ils quelque chose que je n'ai pas vu ? Vérifie le mid et les nouvelles avant le prochain prix."
+trap = "Te féliciter trop vite : demande-toi si tu avais besoin de toute cette avance sur le suivant."
+why = "Le cover est l'avis du suivant sur le même risque au même instant. Plus il est loin, plus il est probable que les autres tenaient compte de quelque chose que ton prix ignorait."
+why_basis = "method"
+
+[tips."couverture.choix"]
+title = "Couvrir maintenant ou attendre"
+basis = "simulator"
+quote = "the player's hedge of client flow in the same tenor, does not"
+situation = "Le client t'a laissé du {what}, et te couvrir dans la même maturité ne déplace pas le marché une seconde fois."
+reflex = "Que coûte de traverser maintenant, et que risque d'attendre ? Couvre ce que tu ne veux pas garder, laisse un ordre pour le reste."
+trap = "Ne rien décider : une position oubliée est un pari que tu n'as pas choisi."
+why = "Traverser coûte la largeur tout de suite et de façon certaine ; attendre l'économise en échange du risque que le prix bouge avant. Le bon choix dépend de ta taille et de ce qui arrive, pas du prix auquel tu es entré."
+why_basis = "method"
+
+[tips."ordre.pris"]
+title = "Ton ordre est pris"
+basis = "method"
+situation = "On vient de traiter contre ton ordre sur le {what}."
+reflex = "Pourquoi maintenant ? Regarde les nouvelles et les maturités voisines avant de bouger."
+trap = "Remettre le même prix aussitôt : demande-toi si tu veux être pris une deuxième fois."
+why = "Un ordre qui attend laisse aux autres le choix du moment. Il se fait prendre plus souvent quand le prix est déjà en train de changer : c'est le coût caché d'un ordre passif."
+why_basis = "method"
+
+[tips."ordre.croise"]
+title = "Croiser souvent"
+basis = "simulator"
+quote = "Only client and player transfers move the fair, once; what dealers do on the IDB, and the player's hedge of client flow in the same tenor, does not"
+also = ["mark = IDB mid excluding the player's own quotes"]
+situation = "Tu as croisé plusieurs fois en peu de temps : tu paies chaque fois l'écart avec le mid, et ce qui ne couvre pas un client dans la même maturité pousse le marché."
+reflex = "Suis-je pressé ? Sinon laisse un ordre, ou attends une enchère, et croise le reste."
+trap = "L'excès inverse : si le marché part contre toi, un ordre qui attend peut coûter plus que la [[Largeur]]."
+why = "Un ordre qui croise paie la demi-largeur et montre à tous qu'il est pressé : les autres déplacent leurs prix. Ce petit coût, répété, finit par peser plus que les idées qui le justifiaient."
+why_basis = "method"
+
+[tips."ordre.perime"]
+title = "Un ordre périmé"
+basis = "method"
+situation = "Le mid est passé de l'autre côté de ton ordre sur le {what}."
+reflex = "Est-ce que je poserais ce prix maintenant ? Sinon retire, `cxl all`, puis recote autour du nouveau mid."
+trap = "Espérer que le marché revienne : demande-toi qui prendrait ce vieux prix."
+why = "Un prix resté derrière le marché est une option gratuite pour le premier qui le voit. Il n'est pris que par quelqu'un qui peut se retourner aussitôt à un meilleur niveau."
+why_basis = "method"
+
+[tips."chiffre.ordres"]
+title = "Des ordres avant un chiffre"
+basis = "simulator"
+quote = "quotes pulled 60 s before the headline flash"
+situation = "Le chiffre de {next_print} arrive et tu as encore des ordres dans le marché : les dealers retirent les leurs dans la dernière minute."
+reflex = "Ai-je envie d'être pris à ce prix, quel que soit le chiffre ? Retire-les : `cxl all`."
+trap = "Compter sur ta vitesse : demande-toi qui peut prendre ton prix avant que tu ne le retires."
+why = "À la publication tout le monde lit le même nombre dans la même seconde, et les machines plus vite que toi. Un ordre laissé là ne traite que si le chiffre l'a rendu faux."
+why_basis = "method"
+
+[tips."chiffre.surprise"]
+title = "Une surprise, courts et longs"
+basis = "simulator"
+quote = "an N-year ZC rate moves by ≈ p·s%/N"
+also = ["70% of a headline surprise persists; core loading 12·e^(−τ/5) bp per pp"]
+situation = "Le chiffre s'écarte du consensus : la même surprise, étalée sur plus d'années, déplace moins une maturité longue."
+reflex = "De combien doit bouger le 2y, et combien en reste-t-il au 10y et au 30y ?"
+trap = "Compter toute la surprise dans chaque maturité : le simulateur n'en garde qu'une partie dans l'indice."
+why = "Un taux zéro-coupon est une moyenne sur toutes ses années : une surprise s'y divise par leur nombre. De plus, l'indice n'en garde qu'une partie."
+why_basis = "simulator"
+why_quote = ["an N-year ZC rate moves by ≈ p·s%/N", "70% of a headline surprise persists; core loading 12·e^(−τ/5) bp per pp"]
+
+[tips."chiffre.vide"]
+title = "Un écran vide après un chiffre"
+basis = "simulator"
+quote = "back 5–60 s after (each dealer draws its own), twice the width and half the size until 5 min after"
+situation = "Le chiffre vient de tomber et l'écran est presque vide : les dealers reviennent un par un, plus larges."
+reflex = "Qui a besoin de traiter maintenant ? Si ce n'est pas toi, laisse un [[Two-way]] large, ou attends."
+trap = "Prendre le premier prix venu : tu paies deux fois la largeur normale."
+why = "Juste après un chiffre personne ne sait où est le nouveau mid, et montrer le premier un prix serré, c'est l'offrir à mieux informé que soi. La largeur se referme quand quelques échanges ont fixé le niveau."
+why_basis = "method"
+
+[tips."carry.garde"]
+title = "Garder une position"
+basis = "simulator"
+quote = "carry and basis are zero (intraday, linear marking, ZC outrights only)"
+situation = "Tu gardes du {what} depuis longtemps, et ici le [[Carry]] d'une journée est compté nul."
+reflex = "Quel est mon [[Breakeven|point mort]] ? Sans carry, c'est ton prix d'entrée, décalé de ce que coûte la sortie : plus haut si tu es long, plus bas si tu es court."
+trap = "Attendre en croyant que le temps travaille pour toi : il ne te rapporte rien ici."
+why = "Le carry d'un swap d'inflation vient des fixings et de la pente : il se compte en semaines et en mois. Sur une seule séance il est petit devant le mouvement du prix et la largeur payée à la sortie."
+why_basis = "method"
+
+[tips."run.spread"]
+title = "Lire un run : la pente"
+basis = "simulator"
+quote = "the long tenor's rate less the short one's, in bp. Buying it is a steepener"
+also = ["both legs at once, at one price", "short leg DV01-neutral with the PV01 of the day"]
+situation = "Le 10y et le 5y ne bougent plus ensemble : le spread {what} s'est déplacé."
+reflex = "Ma position est-elle un pari sur le niveau ou sur la pente ? Un spread traite la pente seule, d'un seul prix."
+trap = "Couvrir du 10y avec du 5y et se croire à plat : le total peut être nul, la pente reste."
+why = "Couvrir une maturité avec une autre efface le mouvement commun des taux, pas leur écart. Ce qui reste est un pari sur la pente, qui bouge pour ses propres raisons : un chiffre à court terme, un flux à long terme."
+why_basis = "method"
+
+[tips."run.fly"]
+title = "Lire un run : le fly"
+basis = "simulator"
+quote = "`2·B − A − C` in bp"
+also = ["20% permanent, 5 min decay", "70% of a headline surprise persists"]
+situation = "Dans le run, le 5y s'est écarté du 2y et du 10y : deux fois le milieu moins les ailes a bougé."
+reflex = "Est-ce un flux sur le milieu ou une nouvelle ? Un flux s'efface en grande partie, une surprise du chiffre dure davantage."
+trap = "Regarder le 5y seul : le [[Fly]] dit s'il est cher contre ses voisins, pas si l'inflation monte."
+why = "Un gros flux sur une seule maturité pousse son prix sans toucher tout de suite à ses voisines, et d'autres viennent se placer en face. Une nouvelle change ce que tout le monde attend : elle déplace toute la courbe et reste."
+why_basis = "method"
+
+[tips."run.forward"]
+title = "Lire un run : le forward"
+basis = "convention"
+quote = "`(((1+be10)^10 / (1+be5)^5)^0.2 - 1)`"
+source = "FRED series T5YIFR"
+situation = "Le 10y bouge plus que le 5y : le [[Forward]] entre les deux, qui compose le reste des années, bouge davantage."
+reflex = "Que doit croire le marché des cinq années lointaines pour justifier ce prix ?"
+trap = "Lire un petit mouvement du 10y comme un petit mouvement : ce que le 5y n'explique pas se loge dans les années suivantes."
+why = "Un zéro-coupon long compose le court et le forward qui le suit. Si le court n'a pas bougé, tout le mouvement du long tient dans les années qui restent : étalé sur moins d'années, il y est plus grand."
+why_basis = "convention"
+why_quote = ["`(((1+be10)^10 / (1+be5)^5)^0.2 - 1)`"]
+why_source = "FRED series T5YIFR"
+
+[tips."enchere.taille"]
+title = "La taille dans une enchère"
+basis = "simulator"
+quote = "the mids are frozen and dealers post anonymous interests that trade at them"
+also = ["the only price it trades at there", "its mid pulses for everyone, side and size unknown"]
+situation = "L'enchère est ouverte et tu portes du {what} : tu peux en traiter au [[Frozen mid|mid gelé]], sans payer la largeur."
+reflex = "Le mid gelé est-il encore le bon ? Si oui, poste de quoi réduire : `int {what} sell 10` si tu es long, `int {what} buy 10` si tu es court."
+trap = "Croire la taille sans effet : si les lignes clignotent, la tienne clignote pour tout le monde tant qu'il en reste."
+why = "Une enchère sert à échanger une taille sans payer la largeur : un même mid pour tous, gelé pour que personne ne le pousse. L'autre face d'un prix gelé est que le marché peut s'en éloigner avant qu'il ne traite."
+why_basis = "method"
+
+[tips."enchere.revele"]
+title = "Ce que montre ton intérêt"
+basis = "simulator"
+quote = "if it trades the other side was there, if not the same side is"
+also = ["its mid pulses for everyone, side and size unknown"]
+situation = "Ton intérêt fait [[Flashing|clignoter]] la ligne : tout le monde le voit, sans ton nom ni ta taille."
+reflex = "Que peut-on déduire de ce qui traite, ou ne traite pas, contre moi ?"
+trap = "Oublier l'intérêt quand le marché part : le mid est gelé, pas la nouvelle, `pull all` le retire."
+why = "Un intérêt anonyme dit que quelqu'un veut traiter à ce niveau, et chaque échange, ou son absence, en dit un peu plus sur son côté. C'est ce que coûte de trouver quelqu'un en face."
+why_basis = "method"
+
+[tips."enchere.sombre"]
+title = "Dans le noir"
+basis = "simulator"
+quote = "Dark: nothing of the interests is shown."
+also = ["an interest rests 10 s before it is pulled or reduced"]
+situation = "Ton intérêt est sur une plateforme sombre : personne ne sait qu'il est là, et tu ne sais pas s'il y a quelqu'un en face."
+reflex = "Le mid gelé est-il toujours celui du marché ? Sinon, `pull all`."
+trap = "Prendre le silence pour un avis : rien ne traite, et tu ne sais pas si c'est le prix, la taille ou l'heure."
+why = "Ne rien montrer protège une grosse taille : personne ne peut se placer devant elle. Le prix de ce silence est de ne pas savoir pourquoi elle ne traite pas."
+why_basis = "method"
+
+[tips."enchere.invitation"]
+title = "Une invitation"
+basis = "simulator"
+quote = "to which traders are invited; only those who join see it"
+also = ["accept before or during the window; decline then accept is allowed"]
+situation = "Un broker t'invite à une enchère et tu portes du {what}."
+reflex = "Mon risque est-il sur ses lignes ? Alors `join {platform}` : rejoindre n'oblige à rien."
+trap = "Payer la largeur maintenant pour ce qui peut traiter au mid dans quelques minutes."
+why = "Une enchère réunit au même moment ceux qui veulent traiter une taille au mid. Y être ne coûte rien ; la manquer, c'est couvrir seul à l'écran, au prix des autres."
+why_basis = "method"
+
+[tips."axe.montrer"]
+title = "Montrer un axe"
+basis = "simulator"
+quote = "An interest shown on the broker's board, anonymous and indicative: not an order."
+also = ["An enquiry not dealt (pass, silence, price away) takes the axe down"]
+situation = "Tu portes du {what} depuis un moment et aucune enchère n'est ouverte : le [[Board|tableau]] du broker n'a aucun [[Axe|axe]] de toi."
+reflex = "Suis-je pressé ? Sinon montre le côté qui te réduit : `axe {what} sell 25` si tu es long, `axe {what} buy 25` si tu es court."
+trap = "Montrer un axe que tu ne veux pas traiter : à la première question sans suite, il s'en va."
+why = "Un axe trouve celui qui a l'intérêt inverse, que l'écran ne montre pas. En échange, le marché sait que quelqu'un cherche ce côté."
+why_basis = "method"
+
+[tips."limite.dv01"]
+title = "Près d'une limite"
+basis = "simulator"
+quote = "150k EUR/bp per bucket, 300k total, stop-loss 500k EUR, warn at 80%"
+situation = "Ton DV01 approche d'une limite : {bucket_limit} par bucket, {total_limit} au total, alerte à {warn} %."
+reflex = "Si le prochain client me donne la même chose, où suis-je ? Couvre maintenant, pendant que tu choisis le moment."
+trap = "Attendre l'alerte : demande-toi ce que tu ferais de deux clients de plus dans le même sens."
+why = "Un teneur de marché ne choisit pas l'heure de son prochain client. La marge sous la limite est ce qui te permet de lui donner un bon prix : sans elle, tu cotes pour te débarrasser, ou tu ne cotes plus."
+why_basis = "method"
+
+[tips."limite.stop"]
+title = "Près du stop"
+basis = "simulator"
+quote = "reduce-only for the rest of the day"
+situation = "Au moins la moitié de ton stop de {stop_loss} euros est partie ; au stop tu ne peux plus que réduire."
+reflex = "Quelle position me fait perdre, et est-ce que je l'ouvrirais aujourd'hui ? Sinon réduis-la d'abord."
+trap = "Doubler pour revenir : le stop n'attend pas que tu aies raison."
+why = "Une perte rend les décisions plus mauvaises au moment où elles comptent le plus. Un stop fixé d'avance décide à ta place quand tu es le moins bien placé pour le faire."
+why_basis = "method"
+
+[tips."gain.gros"]
+title = "Un gain et une grosse position"
+basis = "simulator"
+quote = "the book marked at the IDB mid of the others' prices"
+also = ["at the opposite touch, less what closing would move the market by"]
+situation = "Tu gagnes, et ta position est devenue grosse."
+reflex = "Si j'étais à plat, est-ce que je prendrais cette taille à ce prix ? Réduis-en une part pendant que tu trouves des prix."
+trap = "Prendre un gain pour une preuve : le PnL est marqué au mid, la sortie se paie au prix d'en face."
+why = "Le mid est une estimation, pas une offre : plus la position est grosse devant la taille affichée, plus la sortie réelle s'en éloigne. Et un gain passé ne dit rien de ce que le marché fera ensuite."
+why_basis = "method"
+
+[tips."fin.position"]
+title = "Une position en fin de journée"
+basis = "simulator"
+quote = "at the opposite touch, less what closing would move the market by"
+situation = "La clôture est à {close} et tu portes encore du risque."
+reflex = "Combien me coûte de sortir ? Compare ton PnL à ton [[Exit PnL]], et réduis par petites tailles."
+trap = "Tout garder pour la dernière minute : fermer une grosse taille d'un coup déplace le prix contre toi."
+why = "À la clôture moins de monde cote, et ceux qui restent savent que les retardataires doivent sortir. Entre deux séances le prix peut sauter sans que tu puisses rien y faire."
+why_basis = "method"
+
+[tips."chef.lire"]
+title = "Un message du chef de desk"
+basis = "simulator"
+quote = "The player's manager, who sends instructions and warnings."
+situation = "Ton [[Head of desk (HoD)|chef de desk]] t'a écrit et tu n'as rien fait depuis."
+reflex = "Que demande-t-il, et pour quand ? Ouvre ton risque avec `r`, puis réponds par un trade."
+trap = "Le lire sans rien changer : ton risque reste le même."
+why = "Le chef de desk voit le risque de tous les livres et répond de leur somme. Ce qu'il demande peut avoir une raison que ton seul livre ne montre pas."
+why_basis = "method"
+
+[tips."fin.debrief"]
+title = "Lire les markouts"
+basis = "simulator"
+quote = "1, 5, 15, 30 min and the close"
+situation = "La journée finit : le débrief montrera le [[Markout]] de chaque trade, d'une minute à la clôture."
+reflex = "Le marché est-il allé contre moi juste après, et chez quels clients ? Commence par ceux-là."
+trap = "Juger sur un seul trade : regarde ensemble ceux du même client ou de la même taille."
+why = "Un trade dont le marché s'éloigne aussitôt contre toi a coûté plus que sa marge : le client t'a sélectionné. Le mesurer client par client dit à qui coter plus large, et à qui plus serré."
+why_basis = "method"
+
+[tips."courtier.check"]
+title = "Un check du broker"
+basis = "simulator"
+quote = "No answer: the offer is killed, the bid is opened to the market."
+also = ["Neither side learns who the other is.", "The owner's answer that trades at the shown price, for the smaller size."]
+situation = "Un broker te demande si ton ordre sur le {what} est toujours là : tu vois le prix montré, jamais de qui."
+reflex = "Est-ce encore mon prix ? [[Deal]] traite au prix montré, [[Repeat]] garde ton ordre ; sans réponse il est [[Killed|retiré]]."
+trap = "Garder ton prix par habitude : si le marché a bougé, demande-toi qui le prendra."
+why = "Le broker vérifie qu'un prix tient encore avant de donner un trade, pour qu'aucun des deux côtés ne soit surpris. Un prix dont personne ne répond ne vaut plus rien pour lui : il le retire."
+why_basis = "method"
+
+[tips."courtier.spin"]
+title = "Repeat : private ou spin"
+basis = "simulator"
+quote = "the price was only for that order and is not shown / the price is opened to everyone."
+also = ["A price opened after a check, for ten seconds: its owner neither pulls nor worsens it."]
+situation = "On te répète sur ton prix du {what} : l'autre garde son ordre et ne traite pas là."
+reflex = "Mon prix était-il pour lui seul ou pour tout le marché ? [[Spin|Private]] n'en montre rien, [[Spin]] l'ouvre à tous."
+trap = "Dire spin sans y penser : ouvert après un check, ton prix est [[Firm|ferme]] quelques secondes."
+why = "Un prix montré à tous apprend au marché où tu es prêt à traiter ; gardé pour un seul, il n'apprend rien aux autres. On l'ouvre pour attirer quelqu'un en face, on le garde pour ne pas montrer son jeu."
+why_basis = "method"
+
+# ---------- goals of the day ----------
+
+[say]
+"prix.nom" = "Coter juste"
+"prix.but" = "Réponds aux trois quarts des RFQ, à un prix qui te paie sans laisser le trade aux autres."
+"prix.chiffres" = "{answered} RFQ cotées sur {asked}, {won} gagnées, note moyenne des prix {mean} sur cent, {gave} prix du mauvais côté du mid."
+"prix.bien.juste" = "Tu réponds, et tes prix sont dans le marché."
+"prix.bien.repond" = "Tu réponds à presque toutes les demandes."
+"prix.essai.repondre" = "Réponds à plus de demandes : un prix un peu large vaut mieux que le silence."
+"prix.essai.serrer" = "Resserre : rapproche tes prix de l'écran des autres."
+"prix.essai.ecarter" = "Vérifie le côté et le mid avant d'envoyer : tu donnes de l'argent."
+"prix.essai.gagner" = "Tes prix sont corrects mais tu ne gagnes rien : améliore d'un huitième ce que tu as envie de traiter."
+"risque.nom" = "Tenir son risque"
+"risque.but" = "Aucun dépassement, peu de front end au moment du chiffre, une position légère à la clôture."
+"risque.chiffres" = "{breaches} dépassements ({breach_min} min), {warnings} alertes, {held} fois trop de front end au chiffre, usage {usage} % de la limite la plus proche, stop touché : {stopped}."
+"risque.bien.propre" = "Limites respectées du début à la fin."
+"risque.bien.flash" = "Front end léger au moment du chiffre."
+"risque.essai.stop" = "Coupe bien avant le stop : une fois touché, la journée est finie."
+"risque.essai.depassement" = "Couvre avant d'atteindre la limite, et reviens tout de suite si tu la passes."
+"risque.essai.alerte" = "Commence à couvrir à la moitié de la limite, pas à l'alerte."
+"risque.essai.flash" = "Ramène ton front end sous le seuil un quart d'heure avant le chiffre."
+"risque.essai.cloture" = "Réduis dans la dernière heure, pendant qu'il y a des prix."
+"risque.essai.traiter" = "Prends du risque pour tes clients : sans position, il n'y a rien à tenir."
+"resultat.nom" = "Gagner par ses prix"
+"resultat.but" = "Encaisse {target} euros contre le mid. Un seul ordre compte pour {cap} au plus : il faut en faire beaucoup de petits."
+"resultat.chiffres" = "{edge} euros contre le mid sur {target} visés : {earned} gagnés, {paid} payés, en {orders} ordres."
+"resultat.bien.marge" = "Tu gagnes plus contre le mid que tu ne paies."
+"resultat.essai.croiser" = "Tu paies trop de bid/offer : couvre-toi en laissant un prix, ou dans une enchère."
+"resultat.essai.peu" = "Traite plus souvent, en petites tailles."
+"pnl.nom" = "Finir dans le vert"
+"pnl.but" = "Un gain compte jusqu'à {gain} euros, et seulement si tu as travaillé pour tes clients ; une perte retire des points, toute la mise à {loss} euros."
+"pnl.chiffres" = "PnL officiel {pnl} euros, gain plein à {gain}, perte pleine à {loss}, activité {activity} %."
+"pnl.bien.gagne" = "Ta journée gagne de l'argent avec le travail des clients."
+"pnl.essai.perte" = "Cherche dans le débrief ce qui a coûté : le bid/offer payé, ou une position gardée trop longtemps."
+"pnl.essai.travail" = "Ce gain compte peu : gagne plus de RFQ, la note ne paie pas un pari seul."
+
+# ---------- on the desk ----------
+# What a text of the terminal becomes in the app, where there are panels and buttons instead of
+# `w 1m` or `s`. Applied to every text above.
+
+[[desk]]
+terminal = "tape `suite`"
+desk = "clique sur « suite »"
+
+[[desk]]
+terminal = "laisse passer une minute avec `w 1m`, puis ouvre celui de l'[[IDB]] : `s`."
+desk = "laisse passer une minute, puis ouvre celui de l'[[IDB]], le panneau RUNS."
+
+[[desk]]
+terminal = "Tape `s`."
+desk = "Le bouton « ouvrir l'écran » met le panneau devant."
+
+[[desk]]
+terminal = "S'il n'y a plus d'offer, laisse passer une minute avec `w 1m`."
+desk = "S'il n'y a plus d'offer, laisse passer une minute."
+
+[[desk]]
+terminal = "Ouvre ton risque : `r`."
+desk = "Ouvre ton risque : le panneau RISK."
+
+[[desk]]
+terminal = "Tape `r`."
+desk = "Le bouton « ouvrir le risque » met le panneau devant."
+
+[[desk]]
+terminal = "`r` montre ce qui reste."
+desk = "Le panneau RISK montre ce qui reste."
+
+[[desk]]
+terminal = "appuie sur Entrée pour avancer jusqu'à la prochaine."
+desk = "elle arrive dans le BLOTTER, avec son compte à rebours."
+
+[[desk]]
+terminal = "Entrée avance jusqu'à la prochaine RFQ. `rfqs` montre celles qui sont ouvertes."
+desk = "`x10` va plus vite si rien ne vient. Le BLOTTER montre celles qui sont ouvertes."
+
+[[desk]]
+terminal = "attends la suivante avec Entrée."
+desk = "attends la suivante."
+
+[[desk]]
+terminal = "Avance d'une minute : `w 1m`."
+desk = "Laisse passer une minute ; `x10` va plus vite."
+
+[[desk]]
+terminal = "`r` donne la taille de chaque ligne."
+desk = "Le panneau RUNS donne ta position sur chaque ligne."
+
+[[desk]]
+terminal = "Compare les DV01 avec `r`,"
+desk = "Compare les DV01 dans le panneau RISK,"
+
+[[desk]]
+terminal = "ou regarde les spreads en bas de l'écran avec `s`."
+desk = "ou regarde le panneau SPREADS."
+
+[[desk]]
+terminal = "`r` montre les buckets."
+desk = "Le panneau RISK montre les buckets."
+
+[[desk]]
+terminal = "`orders` montre ce qui reste."
+desk = "le BLOTTER montre ce qui reste."
+
+[[desk]]
+terminal = "Avance jusqu'au chiffre : `until {next_print}`, en t'arrêtant pour les RFQ si tu veux."
+desk = "Attends le chiffre de {next_print} : `x10` va plus vite, et le marché ralentit seul avant."
+
+[[desk]]
+terminal = "Répète `until {next_print}` : l'attente s'arrête à chaque RFQ."
+desk = "`x60` va plus vite ; le marché ralentit seul autour du chiffre."
+
+[[desk]]
+terminal = "Regarde `s`. S'il n'y a pas encore de prix, laisse passer une minute avec `w 1m`."
+desk = "Regarde le panneau RUNS. S'il n'y a pas encore de prix, laisse passer une minute."
+
+[[desk]]
+terminal = "à tout moment : `glossaire carry`."
+desk = "à tout moment : cherche « carry » en bas de ce panneau."
+
+[[desk]]
+terminal = "Tape `glossaire carry`, ou `glossaire` pour la liste."
+desk = "Écris un mot dans le champ du glossaire, ou ouvre-le avec le bouton."
+
+[[desk]]
+terminal = "Tape `until {invitation}` : l'attente s'arrête à chaque RFQ."
+desk = "`x60` va plus vite ; l'invitation s'affiche seule."
+
+[[desk]]
+terminal = "Tape `until {next_auction}` : l'attente s'arrête à chaque RFQ."
+desk = "`x60` va plus vite ; le marché ralentit seul à l'enchère."
+
+[[desk]]
+terminal = "Avance : `w 5m`."
+desk = "Laisse l'enchère finir ; `x2` va plus vite."
+
+[[desk]]
+terminal = "Ouvre ton risque avec `r`, puis"
+desk = "Ouvre le panneau RISK, puis"
+
+[ui]
+"card.title" = "Astuce"
+"card.situation" = "Situation"
+"card.reflex" = "Réflexe"
+"card.trap" = "Piège"
+"card.ok" = "compris"
+"card.never" = "plus jamais"
+"card.off" = "tout couper"
+"card.why" = "pourquoi"
+"card.convention" = "Convention de marché, source publique : {source}."
+"card.simulator" = "Chiffre du simulateur, vérifié par un test."
+"card.method" = "Méthode : c'est l'avis du desk."
+"tip.off" = "Astuces coupées : Settings, ASTUCES les remet."
+"tip.never" = "Astuce écartée : Settings, ASTUCES la remet."
+"lesson.title" = "LEÇON"
+"lesson.none" = "Aucune leçon en cours : choisis-en une."
+"lesson.list" = "LEÇONS"
+"lesson.begin" = "commencer"
+"lesson.again" = "refaire"
+"lesson.brokers" = "quand les courtiers seront actifs"
+"lesson.step" = "étape {n} sur {total}"
+"lesson.next" = "suite"
+"lesson.skip" = "passer"
+"lesson.leave" = "quitter"
+"lesson.hint" = "Indice :"
+"lesson.words" = "Mots :"
+"look.screen" = "ouvrir l'écran"
+"look.risk" = "ouvrir le risque"
+"look.rfqs" = "ouvrir les RFQ"
+"look.orders" = "ouvrir les ordres"
+"look.glossary" = "ouvrir le glossaire"
+"look.auction" = "voir l'enchère"
+"look.messages" = "ouvrir les messages"
+"look.brokers" = "ouvrir les courtiers"
+"look.debrief" = "voir le débrief"
+"said.done" = "fait"
+"said.already" = "c'est déjà le cas"
+"said.skipped" = "étape passée"
+"said.blocked" = "sauté : {why}"
+"said.print" = "Un chiffre vient de sortir : les prix donnés avant sont retirés."
+"said.end" = "Leçon terminée : {title}."
+"said.missing" = "Leçon finie, des étapes manquent : {title}."
+"said.left" = "Leçon quittée : {title}."
+"blocked.stopped" = "ton stop est touché, tu ne peux plus que réduire"
+"blocked.late" = "trop tard aujourd'hui"
+"blocked.nothing" = "rien à faire ici"
+"blocked.over" = "la journée est finie"
+"blocked.off" = "pas dans cette séance"
+"goals.title" = "OBJECTIFS"
+"goals.points" = "{points} points sur {max}"
+"goals.well" = "bien :"
+"goals.try" = "à essayer :"
+"goals.score" = "Note : {score} sur 100."
+"goals.later" = "La note vient après la clôture ; ici, où tu en es."
+"glossary.title" = "GLOSSAIRE"
+"glossary.find" = "chercher un mot"
+"glossary.none" = "Rien pour « {query} »."
+"settings.tab" = "ASTUCES"
+"settings.show" = "montrer"
+"settings.all" = "toutes"
+"settings.serious" = "les sérieuses"
+"settings.off" = "aucune"
+"settings.about" = "Les sérieuses : limites, stop, gros gain, chiffre qui sort, ordre périmé, message du chef."
+"settings.silenced" = "Plus jamais montrées :"
+"settings.none" = "Aucune astuce n'est écartée."
+"settings.back" = "remettre"
+"maths.example" = "L'écran est vide : chiffres d'exemple."
+"maths.lessons" = "LEÇONS"
+"maths.calculator" = "CALCULATEUR"
+"maths.exercises" = "EXERCICES"
+"maths.step" = "Étape {n} sur {total}"
+"maths.previous" = "étape précédente"
+"maths.next" = "étape suivante"
+"maths.first" = "premier prix"
+"maths.second" = "second prix"
+"maths.calc_about" = "Deux prix, par exemple 10y 210/212 et 10s30s 13/15 : ce qu'ils impliquent. Un seul côté s'écrit 210/ ou /212."
+"maths.calc_none" = "Ces deux prix n'impliquent rien d'autre."
+"maths.bid" = "bid"
+"maths.offer" = "offer"
+"maths.no_side" = "pas de {side}"
+"maths.buys" = "achète"
+"maths.sells" = "vends"
+"maths.at" = "à"
+"maths.answer" = "ta réponse"
+"maths.check" = "vérifier"
+"maths.hint" = "indice"
+"maths.solution" = "solution"
+"maths.next_exercise" = "exercice suivant"
+"maths.right" = "C'est juste."
+"maths.right_later" = "C'est juste, mais pas du premier coup."
+"maths.wrong" = "Non, essaie encore."
+"maths.unreadable" = "Réponse illisible : écris un nombre."
+"maths.hint_is" = "Indice :"
+"maths.solution_is" = "Solution :"
+"maths.score" = "{right} justes sur {seen}, {run} de suite sur {goal}"
+"maths.mastered" = "maîtrisé"
+
+# ---------- glossary ----------
+# `context`: headword in CONTEXT.md.
+
+[[glossary]]
+term = "Player"
+aliases = ["Joueur"]
+context = "Player"
+text = "Toi : un des dealers, qui cote les clients et traite sur l'IDB."
+
+[[glossary]]
+term = "Dealer"
+context = "Dealer"
+text = "Un trader de banque qui fait des prix sur l'IDB et répond aux RFQ."
+
+[[glossary]]
+term = "Bank"
+aliases = ["Banque"]
+context = "Bank"
+text = "L'établissement pour lequel un dealer traite, avec un nom et un code ; ses limites sont celles de son trader. Le nom peut être celui d'une vraie banque, mais son comportement est inventé et ne tient à aucun nom."
+
+[[glossary]]
+term = "Game"
+aliases = ["Partie"]
+context = "Game"
+text = "Ce que tu choisis et joues : un nom, une banque, des heures de jeu, un rythme, des options, une graine."
+
+[[glossary]]
+term = "Hours of play"
+aliases = ["Heures de jeu"]
+context = "Hours of play"
+text = "La partie de la journée où tu es au desk. Le marché ouvre avec la journée et tourne sans toi jusque-là ; la clôture à la fin est une vraie clôture."
+
+[[glossary]]
+term = "Temperament"
+aliases = ["Tempérament"]
+context = "Temperament"
+text = "La façon dont le trader d'une banque se comporte : largeur, rythme de ses prix, agressivité, envie de se décaler."
+
+[[glossary]]
+term = "Belief"
+aliases = ["Croyance"]
+context = "Belief"
+text = "Ce qu'un trader pense de la position d'un autre, ou du marché entier, et avec quelle certitude. Jamais montré pendant la séance."
+
+[[glossary]]
+term = "Client"
+context = "Client"
+text = "Un client final (fonds de pension, assureur, fonds macro, fonds de valeur relative, entreprise) qui demande un prix par RFQ."
+
+[[glossary]]
+term = "Broker"
+aliases = ["Courtier"]
+context = "Broker"
+text = "L'intermédiaire entre dealers : il montre leurs prix et les annonce au squawk."
+
+[[glossary]]
+term = "Head of desk"
+aliases = ["HoD", "Chef de desk", "Head of desk (HoD)"]
+context = "Head of desk (HoD)"
+text = "Ton responsable, qui envoie consignes et avertissements."
+
+[[glossary]]
+term = "IDB"
+context = "IDB"
+text = "L'écran du broker, où les dealers laissent des bids et des offers et traitent entre eux."
+
+[[glossary]]
+term = "RFQ"
+context = "RFQ"
+text = "La demande de prix d'un client à plusieurs dealers, avec une échéance. Un print avant l'échéance l'annule, et les prix donnés sont retirés."
+
+[[glossary]]
+term = "Bid / Offer"
+aliases = ["Bid", "Offer"]
+context = "Bid / Offer"
+text = "Le prix auquel un dealer achète de l'inflation, et celui auquel il en vend."
+
+[[glossary]]
+term = "Two-way"
+context = "Two-way"
+text = "Un bid et une offer donnés ensemble sur un même instrument."
+
+[[glossary]]
+term = "Huitième"
+aliases = ["Eighth"]
+context = "Eighth"
+text = "Le pas de prix : un huitième de point de base. Les prix s'écrivent en points de base, avec trois décimales."
+
+[[glossary]]
+term = "Figure"
+context = "Figure"
+text = "Le taux sans la fraction, dit en entier."
+
+[[glossary]]
+term = "Cover"
+context = "Cover"
+text = "Le deuxième meilleur prix d'une RFQ, montré au seul gagnant."
+
+[[glossary]]
+term = "Done away"
+context = "Done away"
+text = "Une RFQ que tu as perdue contre un autre dealer."
+
+[[glossary]]
+term = "Call"
+context = "Call"
+text = "Ce que le broker dit au squawk sur un prix ou un trade."
+
+[[glossary]]
+term = "Squawk"
+context = "Squawk"
+text = "La voix du broker sur le desk, reprise en texte."
+
+[[glossary]]
+term = "Persona"
+context = "Persona"
+text = "La façon de parler d'un broker : sa langue et ses tics."
+
+[[glossary]]
+term = "Improve"
+context = "Improve"
+text = "Un bid qui monte ou une offer qui baisse : l'offre s'améliore."
+
+[[glossary]]
+term = "Back off"
+context = "Back off"
+text = "Un bid qui baisse ou une offer qui monte : le bid recule."
+
+[[glossary]]
+term = "Pulled"
+context = "Pulled"
+text = "Un prix retiré, qui laisse son côté vide."
+
+[[glossary]]
+term = "Lifted"
+context = "Lifted"
+text = "Une offer prise par un acheteur : on se fait lever."
+
+[[glossary]]
+term = "Hit"
+context = "Hit"
+text = "Un bid pris par un vendeur : on se fait taper."
+
+[[glossary]]
+term = "Mine / Yours"
+aliases = ["Mine", "Yours"]
+context = "Mine / Yours"
+text = "Ce qu'on dit pour prendre un prix annoncé : mine, j'achète ; yours, je vends."
+
+[[glossary]]
+term = "Spread"
+context = "Spread"
+text = "Un swap contre un autre : le taux long moins le taux court, en points de base. L'acheter, c'est être long d'inflation sur le long et court sur le court."
+
+[[glossary]]
+term = "Leg"
+aliases = ["Jambe"]
+context = "Leg"
+text = "Un des deux swaps qu'un spread laisse dans les livres."
+
+[[glossary]]
+term = "Package"
+context = "Package"
+text = "Un spread pris comme un tout : les deux jambes à la fois, à un seul prix. Il compte pour un, dans la taille de sa jambe longue."
+
+[[glossary]]
+term = "Implied price"
+aliases = ["Prix implicite"]
+context = "Implied price"
+text = "Ce que coûte un spread en traitant ses jambes sur l'écran des swaps."
+
+[[glossary]]
+term = "Rich"
+context = "Rich"
+text = "Se dit d'un prix de spread meilleur à traiter que son prix implicite."
+
+[[glossary]]
+term = "Linked orders"
+context = "Linked orders"
+text = "Les ordres d'un dealer dans plusieurs carnets qui partagent une même taille : quand l'un traite, les autres diminuent d'autant."
+
+[[glossary]]
+term = "Flash"
+context = "Flash"
+text = "La première estimation de l'inflation HICP de la zone euro, la publication du jour."
+
+[[glossary]]
+term = "Print"
+context = "Print"
+text = "Une publication macro à heure prévue, avec son chiffre, le consensus et le précédent."
+
+[[glossary]]
+term = "Limit"
+aliases = ["Limite"]
+context = "Limit"
+text = "Un plafond de risque : le DV01 de chaque bucket, le DV01 total et le stop."
+
+[[glossary]]
+term = "Usage"
+context = "Usage"
+text = "Le risque en part de sa limite : à cent pour cent, on y est."
+
+[[glossary]]
+term = "Warning"
+context = "Warning"
+text = "Un usage qui atteint le seuil d'alerte par le bas, ou une consigne du chef de desk."
+
+[[glossary]]
+term = "Breach"
+context = "Breach"
+text = "Un usage qui atteint cent pour cent."
+
+[[glossary]]
+term = "Stop-out"
+context = "Stop-out"
+text = "Le stop de la journée est touché : on ne peut plus que réduire, jusqu'au soir."
+
+[[glossary]]
+term = "Held at the print"
+aliases = ["Porté au print"]
+context = "Held at the print"
+text = "Le DV01 porté juste avant un print, sans ce qui traite dans la même seconde."
+
+[[glossary]]
+term = "PnL"
+context = "PnL"
+text = "Le résultat officiel : la position marquée au mid de l'IDB, calculé sur les prix des autres."
+
+[[glossary]]
+term = "Exit PnL"
+context = "Exit PnL"
+text = "Le résultat si tout était fermé d'un coup : au prix d'en face, moins ce que la fermeture ferait bouger."
+
+[[glossary]]
+term = "Auction"
+aliases = ["Enchère"]
+context = "Auction"
+text = "Une séance du broker sur un segment : les mids sont gelés et des intérêts anonymes y traitent."
+
+[[glossary]]
+term = "Segment"
+context = "Segment"
+text = "Ce que couvre une enchère : swaps, nominaux, fixings ou obligations indexées. Seuls les swaps sont ouverts ici."
+
+[[glossary]]
+term = "Frozen mid"
+aliases = ["Mid gelé"]
+context = "Frozen mid"
+text = "Le mid au moment où l'enchère ouvre, seul prix auquel on y traite."
+
+[[glossary]]
+term = "Interest"
+aliases = ["Intérêt"]
+context = "Interest"
+text = "Une taille anonyme, acheteuse ou vendeuse, laissée dans une enchère au mid gelé."
+
+[[glossary]]
+term = "Flashing"
+context = "Flashing"
+text = "Se dit d'un instrument qui porte au moins un intérêt : son mid clignote pour tous, côté et taille inconnus."
+
+[[glossary]]
+term = "Testing"
+context = "Testing"
+text = "Poster une petite taille sur une ligne qui clignote pour savoir quel côté s'y trouve. Elle peut traiter."
+
+[[glossary]]
+term = "Platform"
+aliases = ["Plateforme"]
+context = "Platform"
+text = "Une enchère prévue par un broker, avec ses lignes et ses cinq minutes, à laquelle les traders sont invités. Sombre (dark), rien ne se voit ; flash, les lignes avec un intérêt clignotent."
+
+[[glossary]]
+term = "Invitation"
+context = "Invitation"
+text = "Ce qu'un trader reçoit quelques minutes avant une plateforme : `join` l'accepte, `decline` la refuse."
+
+[[glossary]]
+term = "Window"
+aliases = ["Fenêtre"]
+context = "Window"
+text = "Les minutes pendant lesquelles une plateforme prend des intérêts."
+
+[[glossary]]
+term = "Platform line"
+aliases = ["Ligne de plateforme"]
+context = "Platform line"
+text = "Ce qui se traite à un même mid gelé sur une plateforme : un outright ou un spread."
+
+[[glossary]]
+term = "Pro-rata"
+aliases = ["Prorata"]
+context = "Pro-rata"
+text = "Partager un intérêt entre ceux d'en face, en proportion de leurs tailles."
+
+[[glossary]]
+term = "Axe"
+context = "Axe"
+text = "Un intérêt montré sur le tableau du broker, anonyme et indicatif : ce n'est pas un ordre."
+
+[[glossary]]
+term = "Board"
+aliases = ["Tableau"]
+context = "Board"
+text = "Là où le broker liste les axes."
+
+[[glossary]]
+term = "Enquiry"
+context = "Enquiry"
+text = "La question d'un dealer sur un axe, par le broker : est-il toujours là à son prix, ou à quel prix ? Le propriétaire de l'axe a le dernier mot."
+
+[[glossary]]
+term = "DV01"
+text = "Ce que gagne la position, en euros, quand le taux monte d'un point de base."
+
+[[glossary]]
+term = "Bucket"
+text = "Un groupe de maturités pour le risque ; chaque maturité est répartie sur les buckets voisins."
+
+[[glossary]]
+term = "Mid"
+text = "Le milieu entre le meilleur bid et la meilleure offer des autres."
+
+[[glossary]]
+term = "Largeur"
+text = "L'écart entre le bid et l'offer."
+
+[[glossary]]
+term = "Couverture"
+aliases = ["Hedge"]
+text = "Un trade de sens contraire qui réduit un risque. À ne pas confondre avec le cover d'une RFQ."
+
+[[glossary]]
+term = "Swap ZC"
+aliases = ["ZC"]
+text = "Swap d'inflation zéro-coupon : un seul paiement à l'échéance, l'inflation réalisée contre un taux fixe composé."
+
+[[glossary]]
+term = "HICPxT"
+aliases = ["HICP"]
+text = "L'indice des prix harmonisé de la zone euro, hors tabac, publié par Eurostat."
+
+[[glossary]]
+term = "Fixing"
+text = "Le niveau publié de l'indice pour un mois."
+
+[[glossary]]
+term = "Carry"
+text = "Ce que rapporte ou coûte une position gardée si les taux ne bougent pas. Nul dans le simulateur, qui ne joue qu'une journée."
+
+[[glossary]]
+term = "Show"
+aliases = ["Montrer un prix"]
+context = "Show"
+text = "Un prix donné à un broker, à la voix ou par message ; il vérifie en face avant de l'ouvrir."
+
+[[glossary]]
+term = "Open"
+aliases = ["Ouvrir un prix"]
+context = "Open"
+text = "Mettre à l'écran, pour tout le monde, un prix donné à un broker."
+
+[[glossary]]
+term = "Firm"
+aliases = ["Ferme"]
+context = "Firm"
+text = "Un prix ouvert après un check, pendant quelques secondes : celui qui l'a montré ne peut ni le retirer ni le dégrader. On peut le traiter ou l'améliorer."
+
+[[glossary]]
+term = "Check"
+context = "Check"
+text = "Le broker demande à celui qui a laissé un prix en face s'il est toujours là, au prix montré. Aucun des deux ne sait qui est l'autre."
+
+[[glossary]]
+term = "Order of arrival"
+aliases = ["Ordre d'arrivée"]
+context = "Order of arrival"
+text = "Les prix qui demandent un check attendent leur tour, premier arrivé, premier vérifié."
+
+[[glossary]]
+term = "Deal"
+aliases = ["Traiter sur un check"]
+context = "Deal"
+text = "Réponse à un check qui traite au prix montré, pour la plus petite des deux tailles."
+
+[[glossary]]
+term = "Repeat"
+context = "Repeat"
+text = "Réponse à un check : mon ordre reste et je ne traite pas là. Le broker le dit à l'autre côté."
+
+[[glossary]]
+term = "Spin"
+aliases = ["Private"]
+context = "Private / Spin"
+text = "Après un repeat : private, le prix n'était que pour cet ordre et n'est pas montré ; spin, il est ouvert à tout le marché."
+
+[[glossary]]
+term = "Killed"
+aliases = ["Tué"]
+context = "Killed"
+text = "Un ordre retiré par le broker parce que son propriétaire n'a pas répondu au check à temps."
+
+[[glossary]]
+term = "Withdraw"
+aliases = ["Reprendre un prix"]
+context = "Withdraw"
+text = "Reprendre un prix donné à un broker et pas encore montré."
+
+[[glossary]]
+term = "Markout"
+text = "Ce que vaut un trade quelque temps après : le mouvement du mid depuis, vu de ton côté."
+
+[[glossary]]
+term = "Breakeven"
+aliases = ["Point mort"]
+text = "Le prix à partir duquel garder la position rapporte, coûts compris."
+
+[[glossary]]
+term = "Fly"
+context = "Fly"
+text = "Deux fois le taux du milieu moins les deux autres : dit si le milieu est cher contre ses voisins."
+
+[[glossary]]
+term = "Forward"
+context = "Forward"
+text = "Le taux d'une période future que deux maturités impliquent ensemble."
+
+# The book (CONTEXT.md, "Book").
+
+[[glossary]]
+term = "Line"
+aliases = ["Ligne"]
+context = "Line"
+text = "Un instrument de ton book avec tout ce que tu y as traité : outrights, jambes de packages, enchères, RFQ, prix donnés aux brokers."
+
+[[glossary]]
+term = "Average entry"
+aliases = ["Prix moyen d'entrée"]
+context = "Average entry"
+text = "Le prix moyen de ce qui reste ouvert sur une ligne. Ajouter le déplace, réduire non ; il repart de zéro quand la ligne est à plat ou change de sens."
+
+[[glossary]]
+term = "Realised / Open PnL"
+aliases = ["PnL réalisé", "PnL ouvert"]
+context = "Realised / Open PnL"
+text = "Ce que la partie fermée d'une ligne a gagné contre son prix moyen ; ce que le reste gagnerait au mid. Leur somme est le PnL."
+
+[[glossary]]
+term = "Open risk"
+aliases = ["Risque ouvert"]
+context = "Open risk"
+text = "Le DV01 d'un trade que rien n'a fermé sur sa ligne ni couvert sur une autre."
+
+[[glossary]]
+term = "Slope / Curvature"
+aliases = ["Pente", "Courbure"]
+context = "Slope / Curvature"
+text = "Ce que le book gagne pour +1 bp de spread 2s30s ; pour +1 bp de fly 2s10s30s."
+
+[[glossary]]
+term = "Roll-down"
+aliases = ["Roulement"]
+context = "Roll-down"
+text = "Ce qu'une position gagne parce que sa maturité raccourcit le long d'une courbe immobile, au-delà de son portage : pour un an de 10y, neuf fois l'écart entre le 9y et le 10y."
+
+[[glossary]]
+term = "Chain"
+aliases = ["Chaîne"]
+context = "Chain"
+text = "Plusieurs prix en vie que l'on traite ensemble pour former le prix d'autre chose : chaque maillon enlève le DV01 d'une maturité."
+
+[[glossary]]
+term = "Legging"
+context = "Legging"
+text = "Faire un package jambe après jambe, à l'entrée comme à la sortie."
+
+[[glossary]]
+term = "Leg risk"
+aliases = ["Risque de jambe"]
+context = "Leg risk"
+text = "Ce que l'on porte entre la première jambe d'un package et la dernière : tout le DV01 de ce qui est déjà fait."
+
+
+[[glossary]]
+term = "Linker"
+aliases = ["Obligation indexée"]
+context = "Linker"
+text = "Une obligation d'État dont les coupons et le remboursement suivent un indice de prix : OAT€i, OATi, Bund€i, BTP€i, Bono€i. Elle se cote en prix réel ou en taux réel."
+
+[[glossary]]
+term = "Index ratio"
+aliases = ["Coefficient d'indexation"]
+context = "Index ratio"
+text = "L'indice de référence du jour sur celui du départ de l'obligation : ce par quoi on multiplie ses montants réels. Au remboursement, jamais moins de un."
+
+[[glossary]]
+term = "Real yield"
+aliases = ["Taux réel"]
+context = "Real yield"
+text = "Le rendement d'un linker sur son prix et ses flux réels. Corrigé de la saisonnalité quand on retire l'effet des mois de règlement et d'échéance."
+
+[[glossary]]
+term = "Comparator"
+aliases = ["Nominale de comparaison"]
+context = "Comparator"
+text = "L'obligation nominale du même émetteur et d'échéance proche, contre laquelle on mesure un linker."
+
+[[glossary]]
+term = "Cash breakeven"
+context = "Cash breakeven"
+text = "Le taux de la nominale moins le taux réel du linker. L'acheter, c'est être long de l'indexée et court de la nominale."
+
+[[glossary]]
+term = "Asset swap"
+context = "Asset swap"
+text = "Une obligation dont on échange les flux contre €STR plus une marge ; par ou proceeds disent sur quel nominal."
+
+[[glossary]]
+term = "Z-spread"
+context = "Z-spread"
+text = "Ce qu'on ajoute à chaque taux zéro pour que les flux d'une obligation vaillent son prix."
+
+[[glossary]]
+term = "Iota"
+context = "Iota"
+text = "Le Z-spread d'un linker moins celui de sa nominale de comparaison : le point mort du swap moins le cash breakeven. Positif, l'indexée est bon marché."
+
+[[glossary]]
+term = "Colour"
+aliases = ["Couleur"]
+context = "Colour"
+text = "Ce qu'un broker dit à qui lui demande ce qui se passe sur une maturité (`ask 10y`) : quel côté traite, où, à peu près combien, à combien, s'il y en a encore derrière, si on l'appelle beaucoup. Il ne nomme personne, peut refuser, être vague ou en retard, et chacun a ses habitudes."
+
+[[glossary]]
+term = "Chatter"
+aliases = ["Ce que dit l'écran"]
+context = "Chatter"
+text = "Ce qu'un broker raconte à tous de sa partie de la courbe, à mesure que cela se passe."
+
+[[glossary]]
+term = "Working an order"
+aliases = ["Travailler un ordre"]
+context = "Working an order"
+text = "Se dit d'un prix qui revient au même niveau après avoir traité, plus d'une fois."
+
+[[glossary]]
+term = "Work-up"
+aliases = ["Tour de volume"]
+context = "Work-up"
+text = "Après un trade chez un broker, il fait le tour pour traiter plus au même prix : d'abord les deux côtés, puis les autres, à l'achat ou à la vente. Le volume se croise par ordre d'arrivée."
+
+[[glossary]]
+term = "Locked / Choice"
+aliases = ["Prix bloqué", "Au choix"]
+context = "Locked / Choice"
+text = "Le prix d'un work-up : il ne bouge pas, et chacun peut y acheter ou y vendre."
+
+[[glossary]]
+term = "Turn"
+aliases = ["Ton tour"]
+context = "Turn"
+text = "Dans un work-up, le moment où le broker te demande combien tu veux de plus : `more 25`, `more 25 buy` si tu peux prendre les deux côtés, ou `no`."
+
+[[glossary]]
+term = "In"
+aliases = ["Se glisser dans un work-up"]
+context = "In"
+text = "Dire `in` : demander à être le prochain interrogé dans un work-up."
+
+[[glossary]]
+term = "News wire"
+aliases = ["Fil d'actualité"]
+context = "News wire"
+text = "Les nouvelles publiques du jour, à l'heure où elles étaient publiques, chacune avec sa page ; celles sans page sont inventées pour le jeu, et marquées."
+
+[[glossary]]
+term = "Desk talk"
+context = "Desk talk"
+text = "Une ligne du fil inventée pour le jeu, marquée comme telle."
+
+[[glossary]]
+term = "Instrument sheet"
+aliases = ["Fiche"]
+context = "Instrument sheet"
+text = "La page d'un indice ou d'un instrument : conventions, fixings, saisonnalité, dates."
+
+[[glossary]]
+term = "Beta"
+aliases = ["Bêta"]
+context = "Beta"
+text = "De combien un taux a bougé pour une unité d'autre chose, mesuré sur les variations de la séance, avec son erreur. Peu d'observations : lire l'erreur, pas le chiffre."
+
+[[glossary]]
+term = "Push to talk"
+context = "Push to talk"
+text = "Donner un prix ou un ordre à un broker à la voix : le micro n'est ouvert que tant que la touche est tenue."
+
+[[glossary]]
+term = "Read-back"
+context = "Read-back"
+text = "Ce que le broker dit avoir compris, en texte et à la voix, avant que rien ne parte. Il faut le confirmer en quatre secondes, sinon rien ne part."
+
+[[glossary]]
+term = "Opinion"
+context = "Opinion"
+text = "Ce qu'un dealer ou un client pense que vaut la courbe. Chacun a la sienne et personne ne lit celle d'un autre : aucun niveau n'est le vrai. Cachée pendant la journée."
+
+[[glossary]]
+term = "Courbe d'un courtier"
+context = "Broker's curve"
+text = "Les mids qui collent le mieux aux prix affichés chez lui, outrights et spreads ; sans prix, son dernier niveau, qui suit le composite."
+
+[[glossary]]
+term = "COMPOSITE"
+context = "Composite"
+text = "La moyenne publiée des courbes des courtiers, qui résiste à celui qui s'écarte. Ton PnL y est marqué, sans tes propres prix : afficher un prix ne marque pas ton book."
+
+[[glossary]]
+term = "Dispersion"
+context = "Dispersion"
+text = "L'écart entre les opinions des dealers, en bp. Elle ne se voit qu'au débrief."
