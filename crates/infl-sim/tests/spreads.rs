@@ -2,7 +2,7 @@
 
 mod common;
 
-use infl_core::{Bp8, Command, Event, EventRecord, Party, Side, SimTime, SpreadId};
+use infl_core::{Bp8, Command, Event, Party, Side, SimTime, SpreadId};
 use infl_data::ReplaySource;
 use infl_sim::{Sim, hash_events, replay_commands};
 
@@ -150,7 +150,9 @@ fn the_rv_fund_trades_the_spread_and_not_the_2y() {
 
 // ---------- determinism ----------
 
-fn day(seed: u64, auctions: bool) -> Vec<EventRecord> {
+/// The pinned hashes below are of this platform's floats only.
+#[cfg(target_os = "macos")]
+fn day(seed: u64, auctions: bool) -> Vec<infl_core::EventRecord> {
     let mut sim = session(seed, auctions);
     sim.run_until(at(23, 0, 0), false);
     sim.take_events()
