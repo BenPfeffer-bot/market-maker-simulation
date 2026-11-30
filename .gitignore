@@ -20,19 +20,12 @@ id_ed25519*
 credentials*.json
 secrets.*
 
-# Private notes and instructions are not part of the public tree (tools/public_files.txt): no hidden
-# folder but these two, no document but these.
+# Local tool state (agent worktrees, team reports, other tools' folders): no hidden folder but
+# these. Private notes and instructions stay tracked while the repository is private; the public
+# tree is built by tools/publish_check.sh from tools/public_files.txt (decision 2026-11-29).
 .*/
 !.github/
 !.cargo/
-docs/
-*.md
-!/README.md
-!/PLAN.md
-!/CONTEXT.md
-!/LICENSE*.md
-!/reference/*.md
-!SOURCES.md
 REPORT*.md
 REVIEW*.md
 /tools/move_docs.sh
@@ -81,3 +74,4 @@ Desktop.ini
 *~
 *.orig
 *.rej
+.team/reports/

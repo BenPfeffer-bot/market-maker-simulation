@@ -17,7 +17,7 @@ use crate::view::tape_word;
 const PER_BP: f64 = Bp8::PER_BP as f64;
 
 /// Columns of the runs: header and width in characters.
-const RUN_COLUMNS: [(&str, usize); 8] = [
+const RUN_COLUMNS: [(&str, usize); 9] = [
     ("", 4),
     ("size", 4),
     ("bid", 7),
@@ -26,6 +26,8 @@ const RUN_COLUMNS: [(&str, usize); 8] = [
     ("size", 4),
     ("chg bp", 6),
     ("pos", 5),
+    // When quotes make the market.
+    ("COMPOSITE", 9),
 ];
 
 /// Tenors labelled first on the curve (years).
@@ -148,15 +150,20 @@ fn runs_grid(ui: &mut Ui, v: &Viewer<'_>, quotes: &[Quote]) {
             .flat_map(|a| &a.lines)
             .any(|l| l.instr == instr && l.flashing)
     };
+    let composite = sim.composite_bp();
+    let order: &[usize] = match composite {
+        Some(_) => &[0, 7, 1, 2, 3, 4, 5, 6, 8],
+        None => &[0, 7, 1, 2, 3, 4, 5, 6],
+    };
     Grid::new("runs")
         .striped(true)
-        .num_columns(RUN_COLUMNS.len())
+        .num_columns(order.len())
         .min_col_width(0.0)
         .min_row_height(ROW)
         .spacing([8.0, pal.gap])
         .show(ui, |ui| {
             // The position beside the tenor: it is never out of a narrow panel.
-            for k in [0, 7, 1, 2, 3, 4, 5, 6] {
+            for &k in order {
                 let (h, w) = RUN_COLUMNS[k];
                 ui.label(RichText::new(format!("{h:>w$}")).color(pal.dim));
             }
@@ -200,6 +207,15 @@ fn runs_grid(ui: &mut Ui, v: &Viewer<'_>, quotes: &[Quote]) {
                         _ => t,
                     };
                     ui.label(t);
+                }
+                if let Some(c) = composite {
+                    let w = RUN_COLUMNS[8].1;
+                    let text = format!("{:>w$.3}", c[i]);
+                    let r = ui.label(RichText::new(text).color(pal.strong));
+                    r.widget_info(|| {
+                        let text = format!("{tenor} COMPOSITE {:.3}", c[i]);
+                        WidgetInfo::labeled(Role::Label, true, text)
+                    });
                 }
                 ui.end_row();
             }

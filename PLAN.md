@@ -1,6 +1,6 @@
 # PLAN — EUR Inflation Market-Making Simulator
 
-Project: **market-maker-simulation**. Status: design reference.
+Working title: **Breakeven**. Status: design reference.
 
 Conventions in this document: "BE" = breakeven (ZC swap rate unless stated), "bp8" = one eighth of a basis point (the tick), "IDB" = interdealer broker screen, "HoD" = head of desk. Each design choice lists the rejected alternative as `✗`.
 

@@ -83,12 +83,14 @@ impl RevealedFlow {
     }
 }
 
-/// One entry per agent intent, in event order.
+/// One entry per agent intent but a policy's ([`super::PolicyLine`]: no order follows it), in
+/// event order.
 pub fn reveal(events: &[EventRecord]) -> Vec<RevealedFlow> {
     let rfqs = rfq_ends(events);
     events
         .iter()
         .enumerate()
+        .filter(|(_, r)| super::PolicyLine::of(r).is_none())
         .filter_map(|(k, r)| match &r.event {
             Event::AgentIntent {
                 agent,

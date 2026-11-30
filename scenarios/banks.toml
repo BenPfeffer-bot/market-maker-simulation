@@ -17,6 +17,10 @@
 #              aggressiveness: 0 never takes a stale price nor shades a hedge it expects, 1
 #              always; lean: 0 ignores what it believes of the others' positions, 1 moves its
 #              prices by up to a half-width on it
+# policy       optional: a trained policy file under scenarios/ ("policies/<name>.toml") that its
+#              trader runs instead of its temperament when the session runs with policies
+#              (journal header `policies`); it goes with the temperament when seated under a
+#              real name. Off, or without one, the temperament.
 schema_version = 1
 
 # Invented, for the traders of the real names.

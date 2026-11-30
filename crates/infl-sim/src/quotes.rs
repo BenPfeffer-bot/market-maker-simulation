@@ -37,7 +37,14 @@ pub(crate) struct QuoteMarket {
     trades: Vec<BTreeMap<Tenor, (f64, i64)>>,
     /// A book has changed since the last update.
     changed: bool,
+    /// Over the last [`CLOSE_MS`] of the session, by pillar: the sum of the marks at the end of
+    /// each step, and how many.
+    closing: (Vec<f64>, f64),
 }
+
+/// The books are marked at the close at the average of the composite over that long (D,
+/// reference/assumptions.md): the last seconds alone could be banged.
+pub(crate) const CLOSE_MS: i64 = 30 * SimTime::MINUTE;
 
 /// Where a party posts directly.
 fn usual_broker(who: Party) -> BrokerId {
@@ -124,6 +131,7 @@ impl<S: MarketDataSource> Sim<S> {
             shows: BTreeMap::new(),
             trades: vec![BTreeMap::new(); usize::from(BROKERS)],
             changed: true,
+            closing: (vec![0.0; grid.len()], 0.0),
         });
     }
 
@@ -145,6 +153,33 @@ impl<S: MarketDataSource> Sim<S> {
     pub(crate) fn composite_mark_bp(&self, pillar: usize) -> Option<f64> {
         let quotes = self.quotes.as_ref()?;
         Some(quotes.marks.composite_bp()[pillar])
+    }
+
+    /// The closing mark of a pillar, once the session is over: the average of
+    /// [`Sim::composite_mark_bp`] over the last half hour.
+    pub(crate) fn closing_mark_bp(&self, pillar: usize) -> Option<f64> {
+        let quotes = self.quotes.as_ref().filter(|_| self.ended)?;
+        let (sum, n) = &quotes.closing;
+        (*n > 0.0).then(|| sum[pillar] / n)
+    }
+
+    /// Each dealer's opinion, bp by pillar. For the measures: hidden during a session.
+    #[doc(hidden)]
+    pub fn opinions_bp(&self) -> Vec<(Party, Vec<f64>)> {
+        let dealers = self.agents.dealers.iter();
+        let each = dealers.filter_map(|d| Some((d.party(), d.opinion_bp()?)));
+        each.collect()
+    }
+
+    /// The mean of the dealers' opinions at each pillar, bp. For the debrief and the measures: hidden
+    /// during a session. Empty when there are none.
+    pub fn opinion_mean_bp(&self) -> Vec<f64> {
+        let all: Vec<&Opinion> = self.agents.opinions().collect();
+        let n = all.len() as f64;
+        (0..self.pillars().len())
+            .filter(|_| !all.is_empty())
+            .map(|i| all.iter().map(|o| o.bp(i)).sum::<f64>() / n)
+            .collect()
     }
 
     /// How far apart the dealers' opinions are at each pillar, bp (standard deviation). For the
@@ -220,10 +255,23 @@ impl<S: MarketDataSource> Sim<S> {
 
     /// The curves at the end of a step.
     pub(crate) fn update_quotes(&mut self) {
-        let Some(mut quotes) = self.quotes.take_if(|q| q.changed) else {
+        let Some(mut quotes) = self.quotes.take() else {
             return;
         };
-        quotes.changed = false;
+        if std::mem::take(&mut quotes.changed) {
+            self.reassess(&mut quotes);
+        }
+        if self.started && self.t > self.cfg.end.plus(-CLOSE_MS) {
+            let (sums, n) = &mut quotes.closing;
+            for (sum, bp) in sums.iter_mut().zip(quotes.marks.composite_bp()) {
+                *sum += bp;
+            }
+            *n += 1.0;
+        }
+        self.quotes = Some(quotes);
+    }
+
+    fn reassess(&self, quotes: &mut QuoteMarket) {
         let live = |id: &u64, _: &mut BrokerId| self.order_owner.contains_key(id);
         quotes.opened_by.retain(live);
         let trades = std::mem::take(&mut quotes.trades);
@@ -250,6 +298,5 @@ impl<S: MarketDataSource> Sim<S> {
         let (all, others) = (shown(&|_| true), shown(&|who| who != Party::Player));
         quotes.public.update(self.t, &all);
         quotes.marks.update(self.t, &others);
-        self.quotes = Some(quotes);
     }
 }

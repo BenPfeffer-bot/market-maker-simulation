@@ -74,6 +74,7 @@ pub fn assert_replays(path: &Path, hash: u64) -> usize {
     let cmds = player_commands(&j.events);
     let inputs = Inputs::load(&scenarios(), DAY, &fixings())
         .and_then(|i| i.with_bank(&scenarios(), j.header.bank.as_deref()))
+        .and_then(|i| i.with_policies(&scenarios(), j.header.policies))
         .and_then(|i| i.with_hours(j.header.game.from, j.header.game.to))
         .and_then(|i| i.with_platforms(&scenarios(), j.header.platforms))
         .unwrap();
@@ -83,7 +84,8 @@ pub fn assert_replays(path: &Path, hash: u64) -> usize {
     let mut sim = sim
         .with_spreads(j.header.spreads)
         .with_brokers(j.header.brokers)
-        .with_colour(j.header.colour);
+        .with_colour(j.header.colour)
+        .with_quotes(j.header.quotes);
     let end_t = j.trailer.as_ref().expect("complete journal").end_t;
     let again = replay_commands(&mut sim, &cmds, end_t).unwrap();
     assert_eq!(

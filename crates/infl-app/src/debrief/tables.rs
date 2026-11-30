@@ -341,6 +341,7 @@ pub(super) fn reveal(ui: &mut Ui, v: &mut DebriefView) {
                 .color(pal.dim),
         );
     });
+    policies(ui, d);
     ScrollArea::both()
         .id_salt("reveal")
         .auto_shrink(false)
@@ -391,6 +392,41 @@ pub(super) fn reveal(ui: &mut Ui, v: &mut DebriefView) {
                 }
             });
         });
+}
+
+/// What each bank's trader policy did and why: one fold per bank, above the flows.
+fn policies(ui: &mut Ui, d: &Debrief) {
+    if d.policies.is_empty() {
+        return;
+    }
+    let pal = palette(ui);
+    let title = "TRADER POLICIES: a knob moving into another third of its range, and the \
+                 features that weighed most";
+    ui.label(RichText::new(title).strong());
+    let mut banks: Vec<(&str, &str)> = Vec::new();
+    for l in &d.policies {
+        if !banks.iter().any(|(b, _)| *b == l.bank) {
+            banks.push((&l.bank, &l.policy));
+        }
+    }
+    for (bank, policy) in banks {
+        let mine: Vec<_> = d.policies.iter().filter(|l| l.bank == bank).collect();
+        let n = mine.len();
+        let head = format!("{bank} runs {policy}, {n} change{}", text::plural(n));
+        egui::CollapsingHeader::new(head)
+            .id_salt(("policy", bank))
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt(("policy lines", bank))
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        for l in mine {
+                            ui.label(RichText::new(format!("{}  {}", l.t, l.text)).color(pal.dim));
+                        }
+                    });
+            });
+    }
+    ui.separator();
 }
 
 #[cfg(test)]

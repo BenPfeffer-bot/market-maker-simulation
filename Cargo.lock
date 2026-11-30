@@ -1786,6 +1786,7 @@ dependencies = [
  "infl-risk",
  "infl-scenario",
  "infl-sim",
+ "infl-train",
  "serde",
  "toml 0.8.23",
 ]
@@ -1929,6 +1930,18 @@ dependencies = [
 [[package]]
 name = "infl-stats"
 version = "0.1.0"
+
+[[package]]
+name = "infl-train"
+version = "0.1.0"
+dependencies = [
+ "infl-agents",
+ "infl-core",
+ "infl-data",
+ "infl-risk",
+ "infl-scenario",
+ "infl-sim",
+]
 
 [[package]]
 name = "infl-venue"

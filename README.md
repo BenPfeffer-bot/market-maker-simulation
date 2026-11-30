@@ -1,4 +1,4 @@
-# market-maker-simulation
+# Breakeven
 
 A game of market making in EUR inflation swaps. You are a trader on an inflation desk on one
 real day, 3 March 2026, the day of the euro-area flash HICP for February: you quote clients who

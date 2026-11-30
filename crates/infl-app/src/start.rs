@@ -25,6 +25,12 @@ const LAST: i64 = SimTime::HOUR;
 /// Width of the screen at the normal font size, points.
 const WIDTH: f32 = 700.0;
 
+/// The option of the trader policies, here and in Settings > SESSION.
+pub const POLICIES: &str = "trader policies (the other banks' traders run trained policies)";
+pub const POLICIES_HOVER: &str = "The traders of the banks that banks.toml gives a policy file \
+     set their lean, fade, take margin, width and requote from what they see, instead of their \
+     temperament. The debrief tells what each did and why.";
+
 /// What the screen says of the banks.
 pub const FICTION: &str = "Bank names are public names and nothing else. Their behaviour, limits \
      and flow are fictional, drawn from the seed, and tied to no bank; traders are invented.";
@@ -340,6 +346,17 @@ impl StartScreen {
                     ui.checkbox(&mut self.choices.spreads, "ZC spreads on the screen");
                     let brokers = "prices given to brokers (show, check, repeat, spin)";
                     ui.checkbox(&mut self.saved.session.brokers, brokers);
+                    let quotes = "quote-driven market (experimental)";
+                    ui.checkbox(&mut self.saved.session.quotes, quotes)
+                        .on_hover_text(
+                            "No hidden fair: every dealer has its own opinion, the brokers' curves \
+                             and their COMPOSITE come from what is quoted and traded, and your book \
+                             is marked at the composite without your own prices.",
+                        );
+                    let policies = Checkbox::new(&mut self.saved.session.policies, POLICIES);
+                    ui.add_enabled(self.choices.bank.is_some(), policies)
+                        .on_hover_text(POLICIES_HOVER)
+                        .on_disabled_hover_text("only when you trade for a bank");
                 });
                 ui.end_row();
                 ui.label("Tips");

@@ -213,6 +213,8 @@ fn every_option_at_once_in_every_part_of_the_day_plays_to_the_close_and_replays(
                 prefs: SessionPrefs {
                     brokers: on,
                     platforms: on,
+                    quotes: on,
+                    policies: on,
                 },
                 auctions: true,
                 spreads: on,

@@ -5,6 +5,7 @@ mod brokers;
 mod build;
 mod limits;
 mod lines;
+mod policies;
 mod record;
 mod reveal;
 
@@ -14,5 +15,6 @@ pub use limits::{
     FirstWarning, LimitUse, LimitsReport, PrintRisk, humanise, limit_name, limits_report,
 };
 pub use lines::{Counts, Product, TradeLine, trade_lines};
+pub use policies::{PolicyLine, policy_lines};
 pub use record::{Recording, Sample, Timeline, record};
 pub use reveal::{FlowOutcome, RevealedFlow, reveal};

@@ -41,6 +41,18 @@ const TENOR_BP: f64 = 0.1;
 pub const BRENT_NOISE: f64 = 0.003;
 /// The same of the risk-off score.
 const RISK_NOISE: f64 = 0.1;
+/// What a headline's tags say of breakevens, as a sign (D, reference/assumptions.md): a supply shock to
+/// energy lifts them; a calendar item or a preview of a print says nothing a number will not.
+const HEADLINE_TAGS: [(&str, f64); 4] = [
+    ("oil", 1.0),
+    ("energy", 1.0),
+    ("geopolitics", 1.0),
+    ("calendar", 0.0),
+];
+/// How far a headline moves it, bp, times the Brent beta of the tenor over that of the 1y, times
+/// its own reading; forgotten like the screen.
+const HEADLINE_BP: f64 = 0.25;
+const HEADLINE_READING: std::ops::RangeInclusive<f64> = 0.5..=1.5;
 /// Noise of its reading of a driver's move and of a flow, as a share of it.
 const READING: f64 = 0.2;
 /// Spread of the betas to Brent and to the risk-off score, around those of `MarketParams`.
@@ -49,7 +61,9 @@ const BETA: std::ops::RangeInclusive<f64> = 0.85..=1.15;
 /// how fast one is back, how wide and how willing.
 const PRINT_BETA: std::ops::RangeInclusive<f64> = 0.95..=1.05;
 /// Seconds before it takes public information in, and what it sees on the tape.
-const DELAY_S: std::ops::RangeInclusive<f64> = 1.0..=12.0;
+/// A desk sees the tape and a print within seconds; up to 12 left the slow ones' prices to be
+/// picked by the quick ones.
+const DELAY_S: std::ops::RangeInclusive<f64> = 1.0..=3.0;
 /// How much of `ImpactParams` it makes of a flow.
 const FLOW: std::ops::RangeInclusive<f64> = 0.7..=1.3;
 /// What it makes of a trade it was asked for and that is done, as a share of a trade on the tape:
@@ -83,6 +97,8 @@ enum News {
     Risk(f64),
     /// Headline and core surprises, pp.
     Print(f64, f64),
+    /// A headline, its sign.
+    Headline(f64),
     /// A flow at a pillar, signed EUR/bp.
     Flow(usize, f64),
 }
@@ -132,6 +148,8 @@ pub struct Opinion {
     flows: Vec<Impact>,
     screen: Vec<f64>,
     colour: Vec<f64>,
+    /// What headlines moved it by, forgotten like the screen.
+    headlines: Vec<f64>,
     news: VecDeque<(SimTime, News)>,
     /// RFQs it was asked for: pillar, client's side, size.
     asked: BTreeMap<u64, (usize, Side, i64)>,
@@ -199,6 +217,7 @@ impl Opinion {
             flows: vec![Impact::default(); n],
             screen: vec![0.0; n],
             colour: vec![0.0; n],
+            headlines: vec![0.0; n],
             news: VecDeque::new(),
             asked: BTreeMap::new(),
             t,
@@ -247,6 +266,19 @@ impl Opinion {
                     DriverId::RiskOff => News::Risk(*value),
                 };
                 self.news.push_back((due, news));
+            }
+            Event::Headline(h) => {
+                let tagged = h.tags.iter().filter_map(|tag| {
+                    let known = HEADLINE_TAGS
+                        .iter()
+                        .find(|(name, _)| tag.eq_ignore_ascii_case(name));
+                    known.map(|(_, sign)| *sign)
+                });
+                // The strongest of its tags; one that is not known says nothing.
+                let sign = tagged.fold(0.0, |a: f64, b| if b.abs() > a.abs() { b } else { a });
+                if sign != 0.0 {
+                    self.news.push_back((due, News::Headline(sign)));
+                }
             }
             Event::MacroRelease(p) => {
                 let (h, c) = match p.kind {
@@ -317,8 +349,8 @@ impl Opinion {
         self.assess();
     }
 
-    /// Time passes, and it looks at the composite (bp by pillar).
-    pub fn step(&mut self, t: SimTime, composite_bp: &[f64]) {
+    /// Time passes, and it looks at the composite (bp by pillar). Returns whether it took in news.
+    pub fn step(&mut self, t: SimTime, composite_bp: &[f64]) -> bool {
         let dt_ms = (t.0 - self.t.0) as f64;
         if dt_ms > 0.0 {
             let c = self.character;
@@ -331,15 +363,18 @@ impl Opinion {
                 let gap = beyond.copysign(gap);
                 self.screen[i] = self.screen[i] * keeps + follows * gap;
             }
-            for told in &mut self.colour {
+            for told in self.colour.iter_mut().chain(&mut self.headlines) {
                 *told *= keeps;
             }
             self.t = t;
         }
-        while let Some((_, news)) = self.news.pop_front_if(|(due, _)| *due <= t) {
-            self.take_in(news);
+        let mut news = false;
+        while let Some((_, one)) = self.news.pop_front_if(|(due, _)| *due <= t) {
+            self.take_in(one);
+            news = true;
         }
         self.assess();
+        news
     }
 
     /// Its noisy reading of a move.
@@ -362,6 +397,13 @@ impl Opinion {
                 if moved.abs() >= RISK_NOISE {
                     self.risk_off = z;
                     self.risk_moved += self.character.risk * self.reading() * moved;
+                }
+            }
+            News::Headline(sign) => {
+                let reading = self.rng.random_range(HEADLINE_READING);
+                let front = self.params.brent_beta(1.0);
+                for (moved, line) in self.headlines.iter_mut().zip(&self.lines) {
+                    *moved += sign * reading * HEADLINE_BP * line.brent_beta / front;
                 }
             }
             News::Print(h, c) => {
@@ -390,7 +432,8 @@ impl Opinion {
                 + self.jumps[i]
                 + self.flows[i].total(&self.impact_params, self.t)
                 + self.screen[i]
-                + self.colour[i];
+                + self.colour[i]
+                + self.headlines[i];
         }
     }
 }
@@ -482,6 +525,34 @@ mod tests {
         o.on_event(T0, &tick(80.8));
         still(&mut o, 3);
         assert!((o.bp(0) - 210.412_858).abs() < 1e-5, "{}", o.bp(0));
+    }
+
+    #[test]
+    fn golden_a_headline_moves_it_by_its_tags_a_little_and_for_a_while() {
+        let headline = |tags: &[&str]| {
+            Event::Headline(infl_core::Headline {
+                text: "x".into(),
+                tags: tags.iter().map(|t| t.to_string()).collect(),
+            })
+        };
+        for tags in [&["calendar", "hicp"][..], &["weather"]] {
+            let mut o = plain();
+            o.on_event(T0, &headline(tags));
+            still(&mut o, 1);
+            assert!((o.bp(0) - 210.0).abs() < 1e-12, "{tags:?}");
+        }
+        let mut o = plain();
+        o.on_event(T0, &headline(&["oil", "geopolitics"]));
+        still(&mut o, 0);
+        // 0.25 × its reading (0.5 to 1.5) × 0.414919 / 1.390311 at 10y: 0.0373 to 0.1119 bp.
+        let moved = o.bp(0) - 210.0;
+        assert!((0.0373..=0.1120).contains(&moved), "{moved}");
+        let ratio = (o.bp(1) - 223.0) / moved;
+        let want = (1.4 * (-7.5_f64).exp() + 0.3) / (1.4 * (-2.5_f64).exp() + 0.3);
+        assert!((ratio - want).abs() < 1e-9, "{ratio}");
+        // Without a screen to hold it, it is gone in an hour.
+        o.step(SimTime(3_600_000), &[]);
+        assert!((o.bp(0) - 210.0).abs() < 1e-3, "{}", o.bp(0));
     }
 
     #[test]

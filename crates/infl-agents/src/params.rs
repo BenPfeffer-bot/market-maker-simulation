@@ -45,6 +45,25 @@ pub const HEDGE_CLIP_DV01: f64 = 25_000.0;
 /// Time between two hedges of one dealer in one tenor (design review).
 pub const HEDGE_EVERY_MS: i64 = 10 * 60_000;
 
+/// Flow hedging, the rule of a named bank's dealer instead of the three above (D,
+/// reference/assumptions.md): once a client dealt with it in a tenor, it keeps this share of its
+/// bucket limit there, its neighbours' risk netted by the tenor kernel of the flow impact, and
+/// lays off the rest; it starts once that rest is a hedging clip or more. A flow desk warehouses
+/// some and lays off the bulk. With 10 % (and no netting nor clip) the five banks traded up to
+/// 194 times a day between themselves, against the 100 of `market_sanity.rs`.
+pub const FLOW_KEEP_SHARE: f64 = 0.3;
+/// It starts this long after the client, seconds: long enough for the client's own impact (5 min
+/// decay) to fade and for other clients to offset part of it, at a time nobody can count on.
+pub const FLOW_WAIT_S: std::ops::RangeInclusive<i64> = 600..=1200;
+pub const FLOW_EVERY_S: std::ops::RangeInclusive<i64> = 30..=90;
+/// It crosses a half-width through its own view, the touch of a dealer that holds nothing; beyond
+/// its bucket limit, up to (1 + this x aggressiveness) half-widths, to get back under it. Paying
+/// through as a rule only passes the risk from bank to bank: the whole street holds the same.
+pub const FLOW_PAY: f64 = 2.0;
+/// A flow hedge is a whole number of hedging clips, at most this many; what is left below one
+/// waits for more (fewer, bigger trades: a long-end clip used to be filled by 6mm orders).
+pub const FLOW_CLIPS: i64 = 2;
+
 /// Hedging clip in EUR mm, to the nearest 5mm (at least 5).
 pub fn hedge_clip_mm(pv01: f64) -> i64 {
     ((HEDGE_CLIP_DV01 / pv01 / 5.0).round() as i64).max(1) * 5

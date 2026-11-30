@@ -79,6 +79,50 @@ fn golden_a_two_way_is_the_curve_and_never_the_players_mark() {
 }
 
 #[test]
+fn the_mark_of_the_close_is_the_average_of_the_last_half_hour() {
+    let mut sim = session(42);
+    sim.run_until(at(9, 0, 4), false);
+    for years in [2, 10, 30] {
+        let cmd = Command::Aggress {
+            instr: zc(years),
+            side: Side::Buy,
+            size_mm: 25,
+        };
+        sim.command(cmd).unwrap();
+    }
+    let end = sim.config().end;
+    sim.run_until(end.plus(-30 * SimTime::MINUTE), false);
+    let n = sim.pillars().len();
+    let tenors: Vec<u32> = sim.pillars().iter().map(|t| t.n_years()).collect();
+    let (mut sums, mut steps) = (vec![0.0; n], 0.0);
+    // The last step, seen from a twin that stops short of the end: the mark of now until then.
+    while sim.time() < end.plus(-SimTime::SECOND) {
+        second(&mut sim);
+        for (sum, y) in sums.iter_mut().zip(&tenors) {
+            *sum += sim.mark_bp(zc(*y));
+        }
+        steps += 1.0;
+    }
+    let exit_before = sim.player_exit_pnl();
+    second(&mut sim);
+    assert!(sim.is_over());
+    let last = sim.composite_bp().unwrap().to_vec();
+    for (i, y) in tenors.iter().enumerate() {
+        // The player shows nothing: the mark of the last step is the public composite.
+        let want = (sums[i] + last[i]) / (steps + 1.0);
+        let got = sim.mark_bp(zc(*y));
+        assert!((got - want).abs() < 1e-9, "{y}y: {got}, want {want}");
+    }
+    // What closing would cost is of now, not of the average.
+    let book = sim.player_book();
+    let moved: f64 = (book.positions().iter())
+        .map(|(i, _)| book.dv01(*i) * (sim.mark_bp(*i) - last[sim.pillar_of(*i).unwrap()]))
+        .sum();
+    let at_now = sim.player_pnl() - moved;
+    assert!(sim.player_exit_pnl() <= at_now, "{exit_before}");
+}
+
+#[test]
 fn golden_a_10s30s_bid_moves_the_30y() {
     let mut sim = alone();
     let [ten, thirty] = [10, 30].map(|y| sim.pillar_of(zc(y)).unwrap());

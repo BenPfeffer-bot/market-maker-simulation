@@ -38,6 +38,7 @@ fn debrief(
     let inputs = Inputs::load_recorded(scenarios_dir, &j.header.scenario_id, fixings)?;
     let inputs = inputs
         .with_bank(scenarios_dir, j.header.bank.as_deref())
+        .and_then(|i| i.with_policies(scenarios_dir, j.header.policies))
         .and_then(|i| i.with_hours(j.header.game.from, j.header.game.to))
         .and_then(|i| i.with_platforms(scenarios_dir, j.header.platforms))
         .map_err(|e| e.to_string())?;

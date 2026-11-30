@@ -69,6 +69,11 @@ pub struct Bank {
     pub limits: BankLimits,
     pub flow: FlowMix,
     pub temperament: Temperament,
+    /// A trained policy its trader runs instead of its temperament when the session runs with
+    /// policies: a weights file, relative to the scenarios directory (`policies/<name>.toml`).
+    /// Seated under a real name, it goes with the temperament.
+    #[serde(default)]
+    pub policy: Option<String>,
 }
 
 /// Risk limits of a bank's inflation desk.
@@ -119,6 +124,9 @@ impl Bank {
                 return Err(format!("{code} has no {what}"));
             }
         }
+        if let Some(policy) = &self.policy {
+            check_policy_path(policy).map_err(|why| format!("{code}: policy {why}"))?;
+        }
         let (l, f, t) = (&self.limits, &self.flow, &self.temperament);
         let probability = 0.0..=1.0;
         // A NaN is in no range.
@@ -149,6 +157,20 @@ impl Bank {
         }
         Ok(())
     }
+}
+
+/// A relative path that stays inside the scenarios directory, to a `.toml` file.
+fn check_policy_path(path: &str) -> Result<(), String> {
+    let p = Path::new(path);
+    let inside = p
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if !inside || p.extension().is_none_or(|e| e != "toml") {
+        return Err(format!(
+            "`{path}` is not a .toml file under the scenarios directory"
+        ));
+    }
+    Ok(())
 }
 
 fn check_code(code: &str) -> Result<(), String> {
@@ -269,6 +291,17 @@ pub fn read_banks(scenarios_dir: &Path) -> Result<String, BankError> {
     })
 }
 
+/// The text of a bank's policy file, `path` relative to a scenarios directory (checked when
+/// `banks.toml` was parsed).
+pub fn read_policy(scenarios_dir: &Path, path: &str) -> Result<String, BankError> {
+    check_policy_path(path).map_err(BankError::Invalid)?;
+    let path = scenarios_dir.join(path);
+    std::fs::read_to_string(&path).map_err(|source| BankError::Io {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
 /// The bank of that code (in any case), and the others in order.
 pub fn choose(banks: &[Bank], code: &str) -> Result<(Bank, Vec<Bank>), BankError> {
     let mine = |b: &Bank| b.code.eq_ignore_ascii_case(code);
@@ -301,6 +334,58 @@ mod tests {
     fn refused(from: &str, to: &str, why: &str) {
         let e = edited(from, to).unwrap_err().to_string();
         assert!(e.contains(why), "`{e}` does not say `{why}`");
+    }
+
+    const KDM_TEMPER: &str = "temperament = { width = 1.0, requote_s = 6, reaction_s = 1, aggressiveness = 0.9, lean = 0.7 }";
+
+    #[test]
+    fn a_bank_may_name_a_policy_under_the_scenarios_directory() {
+        let with = format!("{KDM_TEMPER}\npolicy = \"policies/kdm.toml\"");
+        let banks = edited(KDM_TEMPER, &with).unwrap();
+        let kdm = banks.iter().find(|b| b.code == "KDM").unwrap();
+        assert_eq!(kdm.policy.as_deref(), Some("policies/kdm.toml"));
+        for bad in [
+            "../kdm.toml",
+            "/tmp/kdm.toml",
+            "policies/kdm.json",
+            "policies/../../x.toml",
+        ] {
+            refused(
+                KDM_TEMPER,
+                &format!("{KDM_TEMPER}\npolicy = \"{bad}\""),
+                "policy",
+            );
+        }
+    }
+
+    /// Under a real name, the policy goes with the temperament it was trained for.
+    #[test]
+    fn a_seated_bank_keeps_the_policy_of_its_temperament() {
+        let with = format!("{KDM_TEMPER}\npolicy = \"policies/kdm.toml\"");
+        let file = bank_file_from_str(&SHIPPED.replacen(KDM_TEMPER, &with, 1)).unwrap();
+        for seed in 0..20 {
+            for b in file.seated("BNP", seed).unwrap() {
+                let kdm = (b.temperament.requote_s, b.temperament.reaction_s) == (6, 1);
+                assert_eq!(b.policy.is_some(), kdm, "{}", b.code);
+            }
+        }
+    }
+
+    #[test]
+    fn a_policy_file_is_read_from_the_scenarios_directory() {
+        let dir = std::env::temp_dir().join(format!("infl-policy-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("policies")).unwrap();
+        std::fs::write(dir.join("policies/kdm.toml"), "hidden = 1\n").unwrap();
+        assert_eq!(
+            read_policy(&dir, "policies/kdm.toml").unwrap(),
+            "hidden = 1\n"
+        );
+        assert!(matches!(
+            read_policy(&dir, "policies/none.toml"),
+            Err(BankError::Io { .. })
+        ));
+        assert!(read_policy(&dir, "../x.toml").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

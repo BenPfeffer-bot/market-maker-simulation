@@ -41,6 +41,7 @@ mod spreads;
 pub mod talk;
 pub use auctions::{AuctionLine, AuctionView};
 pub use axes::{AxeView, EnquiryView};
+pub use banks::read_policies;
 pub use brokers::{CheckView, PlayerQuestion, ShowView};
 pub use inputs::{Inputs, diverged};
 pub use pacer::Pacer;
@@ -178,6 +179,10 @@ pub struct Sim<S: MarketDataSource> {
     next_interest_id: u64,
     /// The player's bank, then the dealers', in order; none if they have no names.
     banks: Vec<infl_scenario::banks::Bank>,
+    /// The traders of the banks may run a policy instead of their temperament (`banks.rs`).
+    policies: bool,
+    /// The book of each dealer that trades for a bank, kept on the side: no event reads it.
+    bank_books: std::collections::BTreeMap<Party, Book>,
     /// Prices given to brokers and not shown yet.
     brokers: BrokerDesk,
     /// Scheduled prints, around which nothing is checked.
@@ -320,6 +325,8 @@ impl<S: MarketDataSource> Sim<S> {
             next_auction_id: 0,
             next_interest_id: 0,
             banks: Vec::new(),
+            policies: false,
+            bank_books: Default::default(),
             brokers: BrokerDesk::default(),
             prints: Vec::new(),
             talk: talk::Talk::default(),
@@ -404,8 +411,15 @@ impl<S: MarketDataSource> Sim<S> {
     /// the other participants' quotes when two-sided (the player's own orders never mark the
     /// book), else the last one at the end of a step, else the opening level of the
     /// scenario's `[curves]` (public; no previous settle is given for swaps). When quotes make
-    /// the market: the composite of the brokers' curves without the player's live prices.
+    /// the market: the composite of the brokers' curves without the player's live prices; once the
+    /// session is over, its average over the last half hour (the official mark of the close).
     pub fn mark_bp(&self, instr: Instrument) -> f64 {
+        let i = self.pillar_of(instr).expect("tradable instrument");
+        self.closing_mark_bp(i)
+            .unwrap_or_else(|| self.mark_now_bp(instr))
+    }
+    /// The same, of now whatever the time.
+    fn mark_now_bp(&self, instr: Instrument) -> f64 {
         let i = self.pillar_of(instr).expect("tradable instrument");
         if let Some(bp) = self.composite_mark_bp(i) {
             return bp;
@@ -423,7 +437,7 @@ impl<S: MarketDataSource> Sim<S> {
     pub fn player_exit_pnl(&self) -> f64 {
         infl_risk::exit_pnl(
             &self.book,
-            |i| self.mark_bp(i),
+            |i| self.mark_now_bp(i),
             |i, side| self.touch_bp(i, side),
             |from, onto, q| {
                 self.impact_params()
@@ -443,8 +457,17 @@ impl<S: MarketDataSource> Sim<S> {
             Some((_, offer)) => offer.as_bp(),
             None => {
                 let half = idb_width_bp(instr.tenor().n_years()) / 2.0;
-                self.mark_bp(instr) - side.sign() as f64 * half
+                self.mark_now_bp(instr) - side.sign() as f64 * half
             }
+        }
+    }
+
+    /// A trade of `who`: to the player's book, or to its bank's book kept on the side.
+    pub(crate) fn record_trade(&mut self, who: Party, trade: TradeRecord) {
+        if who == Party::Player {
+            self.book.add_trade(trade);
+        } else if let Some(book) = self.bank_books.get_mut(&who) {
+            book.add_trade(trade);
         }
     }
 
@@ -635,8 +658,9 @@ impl<S: MarketDataSource> Sim<S> {
             (passive, aggressor, opposite, leg.roles[1]),
         ] {
             self.agents.on_fill(who, leg.pillar, side, leg.size_mm);
-            if who == Party::Player {
-                self.book.add_trade(TradeRecord {
+            self.record_trade(
+                who,
+                TradeRecord {
                     t: self.t,
                     instr: leg.instr,
                     side,
@@ -654,8 +678,8 @@ impl<S: MarketDataSource> Sim<S> {
                     } else {
                         0.0
                     },
-                });
-            }
+                },
+            );
         }
         new_mm
     }
@@ -972,8 +996,9 @@ impl<S: MarketDataSource> Sim<S> {
                     let dealer_side = rfq.client_side.opposite();
                     self.agents
                         .on_fill(winner, pillar, dealer_side, rfq.size_mm);
-                    if winner == Party::Player {
-                        self.book.add_trade(TradeRecord {
+                    self.record_trade(
+                        winner,
+                        TradeRecord {
                             t: self.t,
                             instr: rfq.instr,
                             side: dealer_side,
@@ -987,8 +1012,8 @@ impl<S: MarketDataSource> Sim<S> {
                             mid_is_fair: pre.mid_is_fair,
                             order_seq: pre.order_seq,
                             impact_dv01: 0.0,
-                        });
-                    }
+                        },
+                    );
                 }
             }
         }

@@ -54,6 +54,11 @@ pub struct Header {
     /// have no such field: off.
     #[serde(default)]
     pub quotes: bool,
+    /// The traders of the named banks whose entry in `banks.toml` names a policy ran it instead
+    /// of their temperament. Journals recorded before policies existed have no such field: off.
+    /// Not written when off, so that those journals stay byte for byte what they were.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub policies: bool,
     /// Fingerprint of the scenario and fixings the session read. It only explains a
     /// divergence; the event stream stays the judge. Journals recorded before it existed
     /// have none.
@@ -103,6 +108,7 @@ impl Header {
             game: Game::default(),
             colour: false,
             quotes: false,
+            policies: false,
         }
     }
 
@@ -139,6 +145,10 @@ impl Header {
         Self { quotes, ..self }
     }
 
+    pub fn with_policies(self, policies: bool) -> Self {
+        Self { policies, ..self }
+    }
+
     pub fn with_inputs(self, fingerprint: impl Into<String>) -> Self {
         Self {
             inputs: Some(fingerprint.into()),
@@ -149,6 +159,10 @@ impl Header {
     pub fn with_game(self, game: Game) -> Self {
         Self { game, ..self }
     }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Default journal location: `runs/<scenario>_seed<seed>_<unix secs><suffix>.jsonl`.
@@ -379,6 +393,7 @@ mod tests {
             },
             colour: true,
             quotes: true,
+            policies: true,
         };
         let mut w = JournalWriter::create(&path, header.clone()).unwrap();
         let recs = vec![
@@ -405,6 +420,20 @@ mod tests {
         assert_eq!(j.events, recs);
         assert_eq!(j.trailer.unwrap().hash, format!("{h:016x}"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_header_recorded_before_policies_reads_as_policies_off_and_off_is_not_written() {
+        let old = r#"{"Header":{"format":1,"scenario_id":"x","seed":1,"engine_version":"0.1.0","banks":true,"bank":"KDM"}}"#;
+        let (j, _) = parse(old.as_bytes()).unwrap();
+        assert!(!j.header.policies && j.header.banks);
+        let off = Header::new("x", 1).with_bank(Some("KDM"));
+        let line = serde_json::to_string(&Line::Header(off.clone())).unwrap();
+        assert!(!line.contains("policies"), "{line}");
+        let on = off.with_policies(true);
+        let line = serde_json::to_string(&Line::Header(on.clone())).unwrap();
+        assert!(line.contains(r#""policies":true"#), "{line}");
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, on);
     }
 
     #[test]

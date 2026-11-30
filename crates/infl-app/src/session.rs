@@ -46,9 +46,6 @@ const COLOUR: bool = true;
 /// And with the broker's ZC spreads.
 const SPREADS: bool = true;
 
-/// And whether quotes make the market (off until its acceptance holds).
-const QUOTES: bool = false;
-
 /// What the player chooses for a session, before it starts: recorded in its journal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -57,6 +54,11 @@ pub struct SessionPrefs {
     pub brokers: bool,
     /// The auctions are platforms, with a board of axes; or the four old ones.
     pub platforms: bool,
+    /// Quotes make the market (experimental): no latent fair, marks at the brokers' composite.
+    pub quotes: bool,
+    /// The other banks' traders run the policy files `banks.toml` names for them; only for a
+    /// player who trades for a bank.
+    pub policies: bool,
 }
 
 impl Default for SessionPrefs {
@@ -64,6 +66,8 @@ impl Default for SessionPrefs {
         Self {
             brokers: true,
             platforms: true,
+            quotes: false,
+            policies: false,
         }
     }
 }
@@ -110,6 +114,11 @@ impl Setup {
     /// Whether its auctions are platforms.
     fn platforms(&self) -> bool {
         self.auctions && self.prefs.platforms
+    }
+
+    /// Whether the other banks' traders run their policies: only with a bank.
+    fn policies(&self) -> bool {
+        self.bank.is_some() && self.prefs.policies
     }
 }
 
@@ -244,11 +253,13 @@ impl Session {
         persona: Persona,
         setup: Setup,
     ) -> Result<Self, String> {
+        let mut setup = setup;
+        setup.prefs.policies = setup.policies();
         let inputs = Inputs::load(dir, id, fixings)?
             .with_bank(dir, setup.bank.as_deref())?
+            .with_policies(dir, setup.prefs.policies)?
             .with_hours(setup.from, setup.to)?;
         // A scenario without them has the old auctions.
-        let mut setup = setup;
         setup.prefs.platforms &= inputs.has_platforms(dir);
         let inputs = inputs.with_platforms(dir, setup.platforms())?;
         let pinned = inputs.fingerprint().to_owned();
@@ -258,7 +269,7 @@ impl Session {
             .with_spreads(setup.spreads)
             .with_brokers(setup.prefs.brokers)
             .with_colour(COLOUR && setup.prefs.brokers)
-            .with_quotes(QUOTES);
+            .with_quotes(setup.prefs.quotes);
         let prints: Vec<SimTime> = scenario.prints.iter().map(|p| p.time).collect();
         let mut pacer =
             Pacer::new(scenario.session_start, &prints).with_auctions(&sim.auction_windows());
@@ -285,7 +296,8 @@ impl Session {
                             .with_brokers(setup.prefs.brokers)
                             .with_colour(COLOUR && setup.prefs.brokers)
                             .with_platforms(setup.platforms())
-                            .with_quotes(QUOTES)
+                            .with_quotes(setup.prefs.quotes)
+                            .with_policies(setup.prefs.policies)
                             .with_inputs(pinned.clone())
                             .with_game(setup.game(pacer.accel())),
                     )
@@ -759,6 +771,7 @@ impl Session {
         let setup = &self.setup;
         let inputs = Inputs::load_recorded(dir, &self.scenario.id, fixings)?
             .with_bank(dir, setup.bank.as_deref())?
+            .with_policies(dir, setup.prefs.policies)?
             .with_hours(setup.from, setup.to)?
             .with_platforms(dir, setup.platforms())?;
         let why = diverged(Some(&self.inputs), inputs.fingerprint());
@@ -769,7 +782,7 @@ impl Session {
             sim.with_spreads(setup.spreads)
                 .with_brokers(setup.prefs.brokers)
                 .with_colour(COLOUR && setup.prefs.brokers)
-                .with_quotes(QUOTES),
+                .with_quotes(setup.prefs.quotes),
             &self.commands,
             self.sim.time(),
         )

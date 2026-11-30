@@ -10,8 +10,8 @@ use infl_risk::{
 };
 
 use super::{
-    BrokerLine, Counts, FlowOutcome, LimitsReport, Product, Recording, RevealedFlow, Sample,
-    TradeLine, broker_lines, limits_report, record, reveal, trade_lines,
+    BrokerLine, Counts, FlowOutcome, LimitsReport, PolicyLine, Product, Recording, RevealedFlow,
+    Sample, TradeLine, broker_lines, limits_report, policy_lines, record, reveal, trade_lines,
 };
 use crate::Sim;
 
@@ -100,6 +100,8 @@ pub struct Debrief {
     pub limits: LimitsReport,
     /// The prices given to brokers, in time order.
     pub brokers: Vec<BrokerLine>,
+    /// What the traders' policies did and why, in time order; none without policies.
+    pub policies: Vec<PolicyLine>,
 }
 
 impl Debrief {
@@ -337,6 +339,7 @@ impl Debrief {
             flows,
             groups: groups.into_values().collect(),
             brokers: broker_lines(&recording.events),
+            policies: policy_lines(&recording.events),
             limits: limits_report(&recording, book.pv01_table(), &sim.limits().cfg),
             recording,
         }

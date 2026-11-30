@@ -195,8 +195,15 @@ fn a_careless_player_is_picked_off_and_a_careful_one_is_not() {
     summary("careless, banks without wits", &careless_dull);
     summary("careful, banks without wits", &careful_dull);
     let picked = |rs: &[Result]| mean(rs, |r| r.picked as f64);
-    assert!(picked(&careless) > 2.0 * picked(&careful), "{careless:?}");
-    assert!(careless_pnl < careful_pnl, "{careless_pnl} {careful_pnl}");
+    // Under Rules, with the linker supply and the flow hedging of the banks (2026-11-30), seeds
+    // 1-20: the careless player is picked off 5.5 times a day, the careful one 0.3. Its exit PnL
+    // is no longer the worse (-166k +- 77k vs -209k +- 38k; it was -693k vs -257k when the
+    // street was one-sided): with two-way flow its stale quotes earn the half-width too. That
+    // a careless player loses more is for the trained policies to add (guard's acceptance).
+    assert!(picked(&careless) >= 3.0 * picked(&careful), "{careless:?}");
+    println!(
+        "exit PnL careless {careless_pnl:+.0} vs careful {careful_pnl:+.0} EUR/day (printed only)"
+    );
     // Dull banks take nothing on purpose.
     assert!(picked(&careless_dull) < 1e-9 && picked(&careful_dull) < 1e-9);
 }

@@ -11,6 +11,7 @@
 //! with wider and smaller prices.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use infl_core::{Bp8, Event, Instrument, Party, Said, Side, SimTime, SpreadId};
 use rand::Rng;
@@ -23,11 +24,15 @@ use crate::belief::Beliefs;
 use crate::budget::Budget;
 use crate::opinion::{Colour, Opinion};
 use crate::params::{
+    FLOW_CLIPS, FLOW_EVERY_S, FLOW_KEEP_SHARE, FLOW_PAY, FLOW_WAIT_S, HEDGE_CLIP_DV01,
     HEDGE_EVERY_MS, HEDGE_THRESHOLD_DV01, PRINT_BACK_S, PRINT_NORMAL_MS, PRINT_PULL_MS,
     PRINT_SIZE_DIVISOR, PRINT_WIDTH, REQUOTE_TOLERANCE_EIGHTHS, RFQ_CAP_DV01, SKEW_BP_PER_DV01,
     hedge_clip_mm, idb_clip_mm, idb_width_bp, rfq_half_bp,
 };
+use infl_market::impact::ImpactParams;
+
 use crate::platform::{AxeSeen, PlatformDesk, PlatformSeen, PlatformTrader};
+use crate::policy::{Knobs, Policy};
 use crate::seen::Screen;
 use crate::spread::{Requote, SpreadView, Spreader};
 use crate::trader::Trader;
@@ -46,6 +51,27 @@ enum Stance {
     Away,
 }
 
+/// Where a named bank's dealer is with the flow hedging of one tenor.
+#[derive(Clone, Copy, Debug)]
+struct Flow {
+    /// A client dealt with it there since it was last within what it keeps.
+    armed: bool,
+    /// It has started to lay that risk off.
+    started: bool,
+    /// It hedges no sooner than this.
+    next: SimTime,
+}
+
+impl Default for Flow {
+    fn default() -> Self {
+        Self {
+            armed: false,
+            started: false,
+            next: SimTime(i64::MIN / 2),
+        }
+    }
+}
+
 /// A competing dealer.
 #[derive(Clone, Debug)]
 pub struct Dealer {
@@ -62,6 +88,10 @@ pub struct Dealer {
     /// The quotes it cut to that: replaced at the next requote.
     shrunk: BTreeSet<(Instrument, Side)>,
     last_hedge: Vec<SimTime>,
+    /// By pillar; only used when it trades for a bank.
+    flow: Vec<Flow>,
+    /// The RFQs it quoted and their pillar, until they end; only when it trades for a bank.
+    quoted: BTreeMap<u64, usize>,
     requote_every_ms: i64,
     /// A resting price moves only when its target is at least this far off (eighths).
     requote_tolerance_eighths: i64,
@@ -113,6 +143,8 @@ impl Dealer {
             budget: Budget::default(),
             shrunk: BTreeSet::new(),
             last_hedge: vec![SimTime(i64::MIN / 2); n_pillars],
+            flow: vec![Flow::default(); n_pillars],
+            quoted: BTreeMap::new(),
             requote_every_ms: 10_000,
             requote_tolerance_eighths: REQUOTE_TOLERANCE_EIGHTHS,
             auction: Auctioneer::new(Party::Dealer(id), n_pillars, auction_rng),
@@ -132,6 +164,11 @@ impl Dealer {
         self.bias_bp = 0.0;
         self.bias_sigma_bp = 0.0;
         self.opinion = Some(opinion);
+    }
+
+    /// Its opinion, bp by pillar; for the measures, hidden during a session.
+    pub fn opinion_bp(&self) -> Option<Vec<f64>> {
+        self.opinion.as_ref().map(|o| o.curve_bp().to_vec())
     }
 
     /// Hidden during a session.
@@ -162,6 +199,12 @@ impl Dealer {
 
     /// Something happened: its trader sees what it can of it.
     pub(crate) fn on_event(&mut self, t: SimTime, event: &Event) {
+        if let Event::RfqDone { rfq_id, winner, .. } = event
+            && let Some(i) = self.quoted.remove(rfq_id)
+            && *winner == self.party()
+        {
+            self.on_client(t, i);
+        }
         if let Some(trader) = &mut self.trader {
             trader.on_event(t, event);
         }
@@ -206,9 +249,23 @@ impl Dealer {
         self.prints.iter().map(|p| p.0).collect()
     }
 
-    /// Its width as a multiple of the typical one.
+    /// Its width as a multiple of the typical one: as its trader's policy last set it.
     fn temper_width(&self) -> f64 {
-        self.bank_seat().map_or(1.0, |s| s.temperament.width)
+        self.trader.as_ref().map_or(1.0, Trader::width)
+    }
+
+    /// Its trader runs `policy` instead of its temperament. False if it has no bank.
+    pub(crate) fn set_policy(&mut self, policy: Arc<dyn Policy>) -> bool {
+        let Some(trader) = &mut self.trader else {
+            return false;
+        };
+        trader.set_policy(policy);
+        true
+    }
+
+    /// What its trader's policy last set, if it has a bank.
+    pub(crate) fn knobs(&self) -> Option<Knobs> {
+        self.trader.as_ref().map(|t| *t.knobs())
     }
 
     /// Its bank allows no more risk on `side` of pillar `i`.
@@ -466,6 +523,97 @@ impl Dealer {
         }
     }
 
+    /// A named bank's dealer won a client's RFQ in pillar `i`: it hedges a while later. What
+    /// other dealers' hedges leave it is not client flow: it hedges that only beyond its limit.
+    fn on_client(&mut self, t: SimTime, i: usize) {
+        let wait = self.rng.random_range(FLOW_WAIT_S) * SimTime::SECOND;
+        let flow = &mut self.flow[i];
+        flow.armed = true;
+        flow.next = flow.next.max(t.plus(wait));
+    }
+
+    /// A named bank's dealer hedges client flow: once a client dealt with it in a tenor, the risk
+    /// it holds there (net of its neighbours') beyond `FLOW_KEEP_SHARE` of its bucket limit,
+    /// `FLOW_WAIT_S` later, clip by clip, on the IDB, a half-width through its own view at most,
+    /// until it is back within that share. Beyond its bucket limit, whatever it came from, up to
+    /// `1 + FLOW_PAY x aggressiveness` half-widths. A price it will not pay leaves it to try
+    /// again at the next step.
+    fn flow_hedge(&mut self, view: &MarketView, out: &mut Vec<Action>) {
+        let Some(seat) = self.bank_seat() else {
+            return;
+        };
+        let keep = FLOW_KEEP_SHARE * seat.bucket_dv01;
+        let (limit_dv01, aggressiveness) = (seat.bucket_dv01, seat.temperament.aggressiveness);
+        let kernel = ImpactParams::default();
+        let all: Vec<f64> = (0..view.pillars.len())
+            .map(|j| self.dv01(view, j))
+            .collect();
+        for (i, tenor) in view.pillars.iter().enumerate() {
+            let dv01 = all[i];
+            // What its neighbours hold offsets part of it, as their moves go together.
+            let net: f64 = (0..all.len())
+                .map(|j| kernel.tenor_weight(view.pillars[j], *tenor) * all[j])
+                .sum();
+            let risk = if net * dv01 > 0.0 {
+                dv01.abs().min(net.abs())
+            } else {
+                0.0
+            };
+            if risk <= keep {
+                self.flow[i].armed = false;
+                self.flow[i].started = false;
+                continue;
+            }
+            // It starts once a whole hedging clip is to be laid off, then goes down to `keep`.
+            let starts = self.flow[i].started || risk > keep + HEDGE_CLIP_DV01;
+            let beyond = dv01.abs() > limit_dv01;
+            if !(self.flow[i].armed && starts || beyond) || view.t < self.flow[i].next {
+                continue;
+            }
+            let pay = if beyond {
+                1.0 + FLOW_PAY * aggressiveness
+            } else {
+                1.0
+            };
+            let need_mm = ((risk - keep) / view.pv01[i]).floor() as i64;
+            if need_mm < 1 {
+                continue;
+            }
+            let mid = self.own_view(view, i);
+            let through = pay * idb_width_bp(tenor.n_years()) / 2.0;
+            let (bid, offer) = view.best[i];
+            let (side, best, limit) = if dv01 > 0.0 {
+                (Side::Sell, bid, ceil_tick(mid - through))
+            } else {
+                (Side::Buy, offer, floor_tick(mid + through))
+            };
+            // Whole hedging clips: what is left below one waits for more.
+            let clip = hedge_clip_mm(view.pv01[i]);
+            let clips = (need_mm / clip).min(FLOW_CLIPS);
+            if clips == 0 || best.is_none_or(|(px, _)| side.prefers(limit, px)) {
+                continue;
+            }
+            let every = self.rng.random_range(FLOW_EVERY_S) * SimTime::SECOND;
+            self.flow[i].next = view.t.plus(every);
+            self.flow[i].started = true;
+            let size_mm = clips * clip;
+            let inv = self.inventory_mm[i];
+            out.push(Action::Intent {
+                agent: self.party(),
+                archetype: "dealer".into(),
+                informed: false,
+                text: format!("hedging {inv:+}mm {tenor} client flow on the IDB"),
+            });
+            out.push(Action::Aggress {
+                by: self.party(),
+                instr: Instrument::HicpZc(*tenor),
+                side,
+                size_mm,
+                limit,
+            });
+        }
+    }
+
     pub fn on_step(&mut self, view: &MarketView, dt_ms: i64, out: &mut Vec<Action>) {
         let dt = dt_ms as f64 / 86_400_000.0;
         let decay = (-self.bias_kappa_per_day * dt).exp();
@@ -474,6 +622,7 @@ impl Dealer {
         let z: f64 = StandardNormal.sample(&mut self.rng);
         self.bias_bp = self.bias_bp * decay + sd * z;
 
+        let seated = self.trader.is_some();
         let stance = self.stance_at(view.t);
         let changed = stance != self.stance;
         self.stance = stance;
@@ -486,7 +635,11 @@ impl Dealer {
             if changed || self.requotes_at(view.t) {
                 self.requote(view, changed, out);
             }
-            self.hedge(view, out);
+            if seated {
+                self.flow_hedge(view, out);
+            } else {
+                self.hedge(view, out);
+            }
         }
 
         let own: Vec<f64> = (0..view.pillars.len())
@@ -703,7 +856,12 @@ impl Dealer {
 
     /// Staggered requotes: dealer i requotes when t ≡ i seconds (mod period).
     fn requotes_at(&self, t: SimTime) -> bool {
-        (t.0 / 1000 - i64::from(self.id)).rem_euclid(self.requote_every_ms / 1000) == 0
+        // A seated trader's period is the one its policy last set.
+        let every = self
+            .trader
+            .as_ref()
+            .map_or(self.requote_every_ms, Trader::requote_ms);
+        (t.0 / 1000 - i64::from(self.id)).rem_euclid(every / 1000) == 0
     }
 
     pub fn on_spread_ack(&mut self, spread: SpreadId, side: Side, order_id: u64, px: Bp8) {
@@ -754,6 +912,9 @@ impl Dealer {
             Side::Buy => floor_tick(px),
             Side::Sell => ceil_tick(px),
         };
+        if self.trader.is_some() {
+            self.quoted.insert(rfq_id, i);
+        }
         out.push(Action::QuoteRfq {
             rfq_id,
             by: self.party(),

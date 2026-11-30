@@ -1,0 +1,20 @@
+[package]
+name = "infl-train"
+description = "Offline training of the banks' trader policies by evolution strategies."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Standard library only for third-party code (spec of trader-policies).
+[dependencies]
+infl-agents = { workspace = true }
+infl-core = { workspace = true }
+infl-data = { workspace = true }
+infl-risk = { workspace = true }
+infl-scenario = { workspace = true }
+infl-sim = { workspace = true }

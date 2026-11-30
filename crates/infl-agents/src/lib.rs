@@ -14,6 +14,7 @@ pub mod dealer;
 pub mod opinion;
 pub mod params;
 pub mod platform;
+pub mod policy;
 pub mod seen;
 pub mod spread;
 pub mod trader;
@@ -293,17 +294,16 @@ impl Agents {
                 let all = std::iter::once(Party::Player).chain((1..=n).map(Party::Dealer));
                 let others: Vec<Party> = all.filter(|p| *p != me).collect();
                 let grid = grid.clone();
-                d.seat(Trader::new(
-                    me,
-                    &others,
-                    seat.clone(),
-                    grid,
-                    bank::BELIEF,
-                    open,
-                ));
+                let trader = Trader::new(me, &others, seat.clone(), grid, bank::BELIEF, open);
+                d.seat(trader.with_prints(&releases));
                 d
             })
             .collect();
+        // Linker asset-swap supply, only with named banks: after the other clients, with its
+        // own stream, so theirs are unchanged.
+        let id = self.clients.iter().map(|c| c.id()).max().unwrap_or(0) + 1;
+        let rng = ChaCha8Rng::seed_from_u64(stream_seed(seed, "client/supply"));
+        self.clients.push(Client::supply(id, rng));
         for c in &mut self.clients {
             let dealers = (1u8..).zip(banks);
             let asks = dealers.map(|(i, (_, flow))| (Party::Dealer(i), flow.of(c.archetype)));
@@ -373,6 +373,18 @@ impl Agents {
             d.on_screen(screen, &mut out);
         }
         out
+    }
+
+    /// The trader of the bank of dealer `who` runs `policy` instead of its temperament. False if
+    /// `who` has no bank.
+    pub fn set_policy(&mut self, who: Party, policy: std::sync::Arc<dyn policy::Policy>) -> bool {
+        self.dealer_mut(who).is_some_and(|d| d.set_policy(policy))
+    }
+
+    /// What the policy of the trader of `who` last set, if it has a bank.
+    pub fn knobs(&self, who: Party) -> Option<policy::Knobs> {
+        let dealer = self.dealers.iter().find(|d| d.party() == who)?;
+        dealer.knobs()
     }
 
     /// What the trader of a bank believes; never shown during a session.

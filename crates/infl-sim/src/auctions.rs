@@ -151,7 +151,13 @@ impl<S: MarketDataSource> Sim<S> {
                 .books
                 .iter()
                 .zip(self.market.pillars())
-                .map(|(b, t)| (Instrument::HicpZc(*t), b.mid_excluding_bp8(Party::Player)))
+                .enumerate()
+                .map(|(i, (b, t))| {
+                    // When quotes make the market, the composite without the player's prices.
+                    let composite = self.composite_mark_bp(i).map(|bp| bp * 8.0);
+                    let mid = composite.or_else(|| b.mid_excluding_bp8(Party::Player));
+                    (Instrument::HicpZc(*t), mid)
+                })
                 .collect(),
             // Not modelled yet.
             Segment::Nominals | Segment::Fixings | Segment::IlBonds => Vec::new(),
@@ -222,8 +228,9 @@ impl<S: MarketDataSource> Sim<S> {
             ] {
                 self.agents
                     .on_auction_fill(who, pillar, side, c.size_mm, self.t);
-                if who == Party::Player {
-                    self.book.add_trade(TradeRecord {
+                self.record_trade(
+                    who,
+                    TradeRecord {
                         t: self.t,
                         instr,
                         side,
@@ -237,7 +244,9 @@ impl<S: MarketDataSource> Sim<S> {
                         mid_is_fair: pre.mid_is_fair,
                         order_seq: pre.order_seq,
                         impact_dv01: 0.0,
-                    });
+                    },
+                );
+                if who == Party::Player {
                     self.flows[pillar].silent_trade(side.sign() * c.size_mm);
                 }
             }

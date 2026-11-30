@@ -52,6 +52,7 @@ fn load(
     let id = &j.header.scenario_id;
     let inputs = Inputs::load_recorded(dir, id, fixings)
         .and_then(|i| i.with_bank(dir, j.header.bank.as_deref()))
+        .and_then(|i| i.with_policies(dir, j.header.policies))
         .and_then(|i| i.with_hours(j.header.game.from, j.header.game.to))
         .and_then(|i| i.with_platforms(dir, j.header.platforms))
         .map_err(|e| at(&e))?;
@@ -180,7 +181,39 @@ fn render(s: &Scenario, seed: u64, d: &Debrief, view: &View) -> String {
     trades(&mut out, d, view.legs);
     brokers(&mut out, d, view.all_brokers);
     flows(&mut out, d, view);
+    policies(&mut out, d);
     out
+}
+
+/// What each bank's trader policy did and why, by bank; nothing without policies.
+fn policies(out: &mut String, d: &Debrief) {
+    if d.policies.is_empty() {
+        return;
+    }
+    line(out, String::new());
+    line(
+        out,
+        "TRADER POLICIES (hidden during the day): a knob moving into another third of its range, \
+         and the features that weighed most"
+            .into(),
+    );
+    let mut banks: Vec<(&str, &str)> = Vec::new();
+    for l in &d.policies {
+        if !banks.iter().any(|(b, _)| *b == l.bank) {
+            banks.push((&l.bank, &l.policy));
+        }
+    }
+    for (bank, policy) in banks {
+        let mine: Vec<_> = d.policies.iter().filter(|l| l.bank == bank).collect();
+        let n = mine.len();
+        line(
+            out,
+            format!("  {bank} runs {policy}, {n} change{}", plural(n)),
+        );
+        for l in mine {
+            line(out, format!("    {}  {}", l.t, l.text));
+        }
+    }
 }
 
 /// The composite and what the dealers thought, when quotes made the market.

@@ -156,8 +156,10 @@ impl Spreader {
                     order_id: *order_id,
                 });
             }
-            // Small for want of budget: to be replaced at its next requote.
-            if size_mm < clip {
+            // Small for want of budget, or trading on entry with a quote of the other side: to
+            // be replaced at its next requote.
+            let trades = against(side, seen.best).is_some_and(|best| !side.prefers(px, best));
+            if size_mm < clip || trades {
                 self.shrunk.insert((id, side));
             } else {
                 self.shrunk.remove(&(id, side));
@@ -230,7 +232,9 @@ impl Spreader {
         self.resting.insert((spread, side), (order_id, px));
     }
 
-    /// Its orders but `filled` show at most what is left of its budget.
+    /// Its orders but `filled` show at most what is left of its budget. `filled`, if one of
+    /// its spread orders and still resting, is what is left of its clip: like a cut quote, it
+    /// is replaced at the next requote.
     pub fn shrink(
         &mut self,
         filled: u64,
@@ -240,8 +244,12 @@ impl Spreader {
     ) {
         let by = self.by;
         for ((spread, side), (order_id, px)) in &self.resting {
+            if *order_id == filled {
+                self.shrunk.insert((*spread, *side));
+                continue;
+            }
             let most = budget.spread_mm(*spread, *side);
-            if *order_id == filled || size_mm(*order_id) <= most {
+            if size_mm(*order_id) <= most {
                 continue;
             }
             self.shrunk.insert((*spread, *side));
@@ -806,6 +814,50 @@ mod tests {
             posts(&step(&mut d, 20, &s)),
             [("5s10s".into(), Side::Sell, 85, 20)]
         );
+        assert!(step(&mut d, 30, &s).is_empty());
+    }
+
+    #[test]
+    fn a_partly_filled_quote_is_whole_again_at_the_next_requote() {
+        let mut d = dealer(&[], 4);
+        let s = [seen("5s10s")];
+        assert_eq!(two_way(&mut d, s[0]), (75, 85));
+        // 5mm of its 5s10s offer (the second post) are lifted: 15mm rest. 20 of 25mm of each
+        // leg are left, a whole clip of the spread, so its bid stays as it is.
+        let legs = id("5s10s").legs(Side::Sell).map(|(i, side)| (i, side, 5));
+        let size = |order_id| if order_id == order(0, 1) { 15 } else { 20 };
+        let mut out = Vec::new();
+        d.on_passive_fill(order(0, 1), &legs, size, &mut out);
+        assert!(out.is_empty(), "{out:?}");
+        for t in 1..10 {
+            assert!(step(&mut d, t, &s).is_empty(), "{t}");
+        }
+        // At its target, but 15 of 20mm: replaced at the requote, from the new budget.
+        let out = step(&mut d, 10, &s);
+        assert_eq!(cancels(&out), 1);
+        assert_eq!(posts(&out), [("5s10s".into(), Side::Sell, 85, 20)]);
+        assert!(step(&mut d, 20, &s).is_empty());
+    }
+
+    #[test]
+    fn a_quote_that_trades_on_entry_is_replaced_at_the_next_requote() {
+        // Another dealer offers 5s10s at 75, its own bid: posted there, it trades on entry and
+        // what is left rests (rev-f, seed 52003: 19 of 20mm for 899 s).
+        let mut d = dealer(&[], 4);
+        let s = [SpreadSeen {
+            best: (None, Some(Bp8(75))),
+            ..seen("5s10s")
+        }];
+        assert_eq!(posts(&step(&mut d, 0, &s)).len(), 2);
+        for t in 1..10 {
+            assert!(step(&mut d, t, &s).is_empty(), "{t}");
+        }
+        let out = step(&mut d, 10, &s);
+        assert_eq!(cancels(&out), 1);
+        assert_eq!(posts(&out), [("5s10s".into(), Side::Buy, 75, 20)]);
+        // Once the offer is gone, it stays.
+        let s = [seen("5s10s")];
+        step(&mut d, 20, &s);
         assert!(step(&mut d, 30, &s).is_empty());
     }
 

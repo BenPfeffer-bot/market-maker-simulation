@@ -303,3 +303,52 @@ fn mids_do_not_depend_on_the_order_of_the_quotes() {
     };
     assert_eq!(bits(&board(&REF, &quotes)), bits(&board(&REF, &reversed)));
 }
+
+// The second case of `properties.proptest-regressions`, by hand. Bounds only: 2y bid 149.875;
+// offers 20y 150.125, 30y 152.0970, 2s5s 64.8719, 20s30s 2.6621, 5y5y 160.8188; and a bid at
+// 9.7699 for the 5s10s30s fly. A curve at 150 / 214.747 / 187.321 / 150 / 150 / 150 (2, 5, 10,
+// 15, 20, 30y) is inside all of them: the board is not crossed.
+//
+// The fly says 2·z10 − z5 − z30 ≥ 9.7699 and the forward 5y5y ≈ 2·z10 − z5 (to a few hundredths
+// of a bp of convexity at these levels) ≤ 160.8188, so z30 ≤ 160.8188 − 9.7699 ≈ 151.05: the 30y
+// must leave its offer of 152.097, where the reference (168) pushes it. An offer that holds a
+// tenor down never holds it up: once others need it lower, it is no bound any more.
+#[test]
+fn golden_a_one_sided_fly_is_a_hard_bound_with_an_offer_that_does_not_bind() {
+    let offer = |bp: f64| Quote {
+        bid: None,
+        offer: at(bp),
+    };
+    let b = board(
+        &[
+            (2, 140.0),
+            (5, 207.746_942_144_778_4),
+            (10, 185.320_937_709_086_42),
+            (15, 153.0),
+            (20, 158.0),
+            (30, 168.0),
+        ],
+        &[
+            ("2y", bid(149.875)),
+            ("20y", offer(150.125)),
+            ("30y", offer(152.096_978_445_569_25)),
+            ("2s5s", offer(64.871_942_144_778_39)),
+            ("20s30s", offer(2.662_133_785_428_389_3)),
+            ("5s10s30s", bid(9.769_933_273_394_457)),
+            ("5y5y", offer(160.818_801_124_254_07)),
+        ],
+    );
+    let mids = b.mids();
+    let level = |name: &str| mids.level(p(name)).unwrap();
+    // Every quote holds, to the 0.02 bp of the property.
+    assert!(
+        level("5s10s30s") > 9.769_933 - 0.02,
+        "fly {}",
+        level("5s10s30s")
+    );
+    assert!(level("5y5y") < 160.818_801 + 0.02, "5y5y {}", level("5y5y"));
+    assert!(level("2y") > 149.875 - 0.02 && level("20y") < 150.125 + 0.02);
+    assert!(level("2s5s") < 64.871_942 + 0.02 && level("20s30s") < 2.662_134 + 0.02);
+    // The 30y left its offer, below the 151.05 that the fly and the forward leave it.
+    assert!(level("30y") < 151.06, "30y {}", level("30y"));
+}

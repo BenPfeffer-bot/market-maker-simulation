@@ -2,6 +2,7 @@
 #![allow(dead_code)] // each test file uses its own part
 
 pub mod bot;
+pub mod policies;
 
 use std::path::Path;
 
@@ -20,9 +21,9 @@ fn root() -> &'static Path {
 const FIXINGS: &str = "data/fixings/hicpxt_ea_i15.csv";
 
 /// The player's bank in the test binaries named `*_banks`, which run the tests of another file
-/// with the named banks.
+/// with the named banks, and in those named `policies_*`, which add the traders' policies.
 fn bank() -> Option<&'static str> {
-    let with_banks = env!("CARGO_CRATE_NAME").contains("_banks");
+    let with_banks = env!("CARGO_CRATE_NAME").contains("_banks") || policies::on();
     with_banks.then_some("ORS")
 }
 
@@ -44,7 +45,11 @@ pub fn session(seed: u64, auctions: bool) -> Sim<ReplaySource> {
     };
     let text = std::fs::read_to_string(root().join("scenarios/banks.toml")).unwrap();
     let banks = infl_scenario::banks::banks_from_str(&text).unwrap();
-    sim.with_banks(&banks, bank).unwrap()
+    let sim = sim.with_banks(&banks, bank).unwrap();
+    if policies::on() {
+        return policies::apply(sim);
+    }
+    sim
 }
 
 fn anonymous_session(seed: u64, auctions: bool) -> Sim<ReplaySource> {

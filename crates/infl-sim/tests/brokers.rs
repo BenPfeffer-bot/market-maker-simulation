@@ -54,13 +54,15 @@ fn without_brokers_there_is_no_broker_event_and_the_day_is_the_same_as_ever() {
 }
 
 /// Hashes of the headless day with brokers on (and auctions), taken when they were written, and
-/// again when checks came to need a clip and were capped (2026-11-25). The floats are those of the desk's platform (see determinism.rs).
+/// again when checks came to need a clip and were capped (2026-11-25), and when a partly filled
+/// spread quote came back whole at the next requote (2026-11-29). The floats are those of the
+/// desk's platform (see determinism.rs).
 #[cfg(target_os = "macos")]
 #[test]
 fn with_brokers_the_streams_are_the_pinned_ones() {
     for (seed, spreads, hash) in [
         (42, false, 0xcb08_6bc9_781b_6c8f_u64),
-        (42, true, 0xc4a7_aa2b_e1dd_d636_u64),
+        (42, true, 0xc26e_7875_da38_9077_u64),
         (7, true, 0x77c2_13f8_1d72_37ec_u64),
     ] {
         let got = hash_events(&day(seed, true, spreads));

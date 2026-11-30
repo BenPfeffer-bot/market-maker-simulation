@@ -289,10 +289,20 @@ impl<S: MarketDataSource> Sim<S> {
         }
     }
 
-    /// Freezes the mids of the screen, without the player's own orders.
+    /// Freezes the mids of the screen, without the player's own orders; when quotes make the market,
+    /// the composite without the player's prices (of a spread, that of its long leg less that of its
+    /// short one).
     fn open_platform(&mut self, k: usize) {
         let me = Party::Player;
+        let composite = |t: infl_core::Tenor| {
+            let bp = self.composite_mark_bp(self.pillar_of(infl_core::Instrument::HicpZc(t))?)?;
+            Some(bp * 8.0)
+        };
         let mid = |line: &PlatformLine| match line {
+            PlatformLine::Outright(i) if self.quotes.is_some() => composite(i.tenor()),
+            PlatformLine::Spread(s) if self.quotes.is_some() => {
+                Some(composite(s.long())? - composite(s.short())?)
+            }
             PlatformLine::Outright(i) => self.books[self.pillar_of(*i)?].mid_excluding_bp8(me),
             PlatformLine::Spread(s) => self.spread_book(*s)?.mid_excluding_bp8(me),
         };
@@ -553,25 +563,27 @@ impl<S: MarketDataSource> Sim<S> {
                     continue;
                 };
                 self.agents.on_fill(who, pillar, side, mm);
-                if who != Party::Player {
-                    continue;
+                self.record_trade(
+                    who,
+                    TradeRecord {
+                        t: self.t,
+                        instr,
+                        side,
+                        px: pxs[n],
+                        size_mm: mm,
+                        counterparty,
+                        venue,
+                        role: TradeRole::Auction,
+                        mid_bp: pre[n].mid_bp,
+                        fair_bp: pre[n].fair_bp,
+                        mid_is_fair: pre[n].mid_is_fair,
+                        order_seq: pre[n].order_seq,
+                        impact_dv01: 0.0,
+                    },
+                );
+                if who == Party::Player {
+                    self.flows[pillar].silent_trade(side.sign() * mm);
                 }
-                self.book.add_trade(TradeRecord {
-                    t: self.t,
-                    instr,
-                    side,
-                    px: pxs[n],
-                    size_mm: mm,
-                    counterparty,
-                    venue,
-                    role: TradeRole::Auction,
-                    mid_bp: pre[n].mid_bp,
-                    fair_bp: pre[n].fair_bp,
-                    mid_is_fair: pre[n].mid_is_fair,
-                    order_seq: pre[n].order_seq,
-                    impact_dv01: 0.0,
-                });
-                self.flows[pillar].silent_trade(side.sign() * mm);
             }
         }
     }

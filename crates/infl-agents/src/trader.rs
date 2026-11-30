@@ -13,15 +13,22 @@
 //! - it **takes** a price that is stale against the rest of the screen, inside its limits. With
 //!   no two-sided rest (around a print, or with nobody else there) nothing is stale.
 //!
+//! How far, how hard, how readily, how wide and how fast are its [`Knobs`], set at each step by
+//! its [`Policy`] from [`Features`] of what it sees and believes: its temperament ([`Rules`]) by
+//! default, or a frozen trained policy when the session runs with policies.
+//!
 //! The dealer quotes as before around its own view, which bounds the tilts.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
+use std::sync::Arc;
 
 use infl_core::{Bp8, Event, Party, Side, SimTime};
 
 use crate::bank::{SCREEN_SHARE, Seat};
 use crate::belief::{BUCKETS, Beliefs, Grid, Params, Target};
 use crate::params::{idb_clip_mm, idb_width_bp};
+use crate::policy::{FEATURE_NAMES, Features, Knobs, N_FEATURES, Policy, Rules, feature};
 use crate::seen::{Eye, Price, Screen, Seen};
 use crate::{Action, ceil_tick, floor_tick};
 
@@ -40,8 +47,39 @@ const FADE_MIN_DV01: f64 = 25_000.0;
 const FADE: f64 = 0.5;
 /// Time between two such trades in one tenor.
 const PICK_EVERY_MS: i64 = 30 * SimTime::SECOND;
+/// After a stale price that turned out to be another dealer's, it leaves that tenor's stale
+/// prices alone this long (D, reference/assumptions.md): dealers do not pick each other off all
+/// day; it learns whose a price was only once it traded, so in that time it leaves a stale price
+/// of the player's there too (the other banks may still take it). At 2 min it hardly bound: 102
+/// dealer trades on a day of `market_sanity_banks`, 70 at 10 min.
+const DEALER_PICK_EVERY_MS: i64 = 10 * 60 * SimTime::SECOND;
 /// It may fill that share of its bucket limit with them.
 const PICK_SHARE: f64 = 0.5;
+/// The window over which it measures how far the mid of the screen moved ([`feature::MOVE`]).
+pub const MOVE_WINDOW_MS: i64 = 5 * 60 * SimTime::SECOND;
+/// How many of the strongest features a policy line gives as its reason.
+const REASONS: usize = 3;
+
+/// The policy a trader runs, and whether it is its temperament.
+#[derive(Clone)]
+struct Chosen {
+    policy: Arc<dyn Policy>,
+    rules: bool,
+}
+
+impl fmt::Debug for Chosen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.policy.name())
+    }
+}
+
+/// Where the mid of the screen of others was at the start of the window, and how far it moved
+/// over the last one, by pillar.
+#[derive(Clone, Copy, Debug, Default)]
+struct Mark {
+    at: Option<(SimTime, f64)>,
+    moved_bp: Option<f64>,
+}
 
 /// The best (bid, offer) on the screen of others, and since when.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,8 +109,19 @@ pub struct Trader {
     /// When it takes the stale price it sees, by pillar and its own side.
     take_at: BTreeMap<(usize, Side), SimTime>,
     last_pick: Vec<SimTime>,
+    /// By pillar: it takes no stale price before this, after one of a dealer.
+    dealer_wait: Vec<SimTime>,
     /// By pillar, its own opinion in bp, when quotes make the market (empty otherwise).
     own_bp: Vec<f64>,
+    policy: Chosen,
+    /// What its policy last set.
+    knobs: Knobs,
+    /// The scheduled prints, public.
+    prints: Vec<SimTime>,
+    /// By pillar.
+    marks: Vec<Mark>,
+    /// Of a trained policy, the band each global knob was last told in (take, width, requote).
+    bands: Option<[usize; 3]>,
 }
 
 impl Trader {
@@ -86,6 +135,7 @@ impl Trader {
         open: SimTime,
     ) -> Self {
         let n = grid.lines.len();
+        let rules = Rules::new(&seat.temperament);
         Self {
             me,
             seat,
@@ -98,8 +148,53 @@ impl Trader {
             told: BTreeSet::new(),
             take_at: BTreeMap::new(),
             last_pick: vec![SimTime(i64::MIN / 2); n],
+            dealer_wait: vec![SimTime(i64::MIN / 2); n],
             own_bp: Vec::new(),
+            knobs: rules.knobs(&Features::default()),
+            policy: Chosen {
+                policy: Arc::new(rules),
+                rules: true,
+            },
+            prints: Vec::new(),
+            marks: vec![Mark::default(); n],
+            bands: None,
         }
+    }
+
+    /// The scheduled prints, public: how long to the next one is a feature.
+    pub fn with_prints(mut self, prints: &[SimTime]) -> Self {
+        self.prints = prints.to_vec();
+        self.prints.sort();
+        self
+    }
+
+    /// It runs `policy` from now on instead of its temperament.
+    pub fn set_policy(&mut self, policy: Arc<dyn Policy>) {
+        self.policy = Chosen {
+            policy,
+            rules: false,
+        };
+        self.bands = None;
+    }
+
+    /// The name of the policy it runs: `rules` for its temperament.
+    pub fn policy_name(&self) -> &str {
+        self.policy.policy.name()
+    }
+
+    /// What its policy last set.
+    pub fn knobs(&self) -> &Knobs {
+        &self.knobs
+    }
+
+    /// Its width as a multiple of the typical one, as its policy last set it.
+    pub fn width(&self) -> f64 {
+        self.knobs.width
+    }
+
+    /// Its requote period, ms, as its policy last set it.
+    pub fn requote_ms(&self) -> i64 {
+        self.knobs.requote_ms()
     }
 
     /// Its own opinion now: a price that is stale against the rest of the screen must be so
@@ -120,8 +215,29 @@ impl Trader {
     /// Something happened: it may not see it.
     pub fn on_event(&mut self, t: SimTime, event: &Event) {
         if let Some(seen) = self.eye.see(event) {
+            self.on_own(t, &seen);
             let due = t.plus(self.seat.temperament.reaction_ms);
             self.fresh.push_back((due, seen));
+        }
+    }
+
+    /// Its own trade at the instant it took a stale price, with another dealer: it was one.
+    fn on_own(&mut self, t: SimTime, seen: &Seen) {
+        let Seen::Own {
+            with: Some(Party::Dealer(_)),
+            legs,
+            ..
+        } = seen
+        else {
+            return;
+        };
+        for leg in legs {
+            let mut lines = self.grid.lines.iter();
+            if let Some(i) = lines.position(|l| l.instr == leg.instr)
+                && self.last_pick[i] == t
+            {
+                self.dealer_wait[i] = t.plus(DEALER_PICK_EVERY_MS);
+            }
         }
     }
 
@@ -140,6 +256,12 @@ impl Trader {
         }
         for i in 0..screen.lines.len() {
             self.read(screen, i);
+            self.mark(screen, i);
+        }
+        let features = self.features(screen, inventory_mm);
+        self.knobs = self.policy.policy.knobs(&features);
+        if !self.policy.rules {
+            self.explain(&features, out);
         }
         if requotes {
             self.decide(screen.t, out);
@@ -188,6 +310,153 @@ impl Trader {
         self.tilts.get(pillar).copied().unwrap_or_default()
     }
 
+    /// Where the mid of the screen of others is, and how far it moved over the last window.
+    fn mark(&mut self, screen: &Screen, i: usize) {
+        let line = &screen.lines[i];
+        let Some((bid, offer)) = line.bid.zip(line.offer) else {
+            return;
+        };
+        let mid = (bid.px.as_bp() + offer.px.as_bp()) / 2.0;
+        let Some(mark) = self.marks.get_mut(i) else {
+            return;
+        };
+        match mark.at {
+            Some((since, was)) if screen.t.0 - since.0 >= MOVE_WINDOW_MS => {
+                mark.moved_bp = Some((mid - was).abs());
+                mark.at = Some((screen.t, mid));
+            }
+            Some(_) => {}
+            None => mark.at = Some((screen.t, mid)),
+        }
+    }
+
+    /// What its policy reads: what it believes, holds and sees (`policy::feature`).
+    fn features(&self, screen: &Screen, inventory_mm: &[i64]) -> Features {
+        let mut f = [0.0; N_FEATURES];
+        let t = screen.t;
+        let bucket_limit = self.seat.bucket_dv01.max(1.0);
+        let clamp = |x: f64| x.clamp(-1.0, 1.0);
+        for bucket in 0..BUCKETS {
+            for (target, pos, sure) in [
+                (Target::Market, feature::MARKET_POS, feature::MARKET_SURE),
+                (
+                    Target::Named(Party::Player),
+                    feature::PLAYER_POS,
+                    feature::PLAYER_SURE,
+                ),
+            ] {
+                if let Some(g) = self.beliefs.at(target, bucket, t) {
+                    let below = g.chance_below(0.0);
+                    let side = if g.mean < 0.0 { below } else { 1.0 - below };
+                    f[pos + bucket] = clamp(g.mean / bucket_limit);
+                    f[sure + bucket] = (2.0 * side - 1.0).clamp(0.0, 1.0);
+                }
+            }
+        }
+        let mut total = 0.0;
+        for (mm, line) in inventory_mm.iter().zip(&self.grid.lines) {
+            let dv01 = *mm as f64 * line.pv01;
+            total += dv01;
+            for (k, w) in &line.weights {
+                if let Some(x) = f.get_mut(feature::OWN_POS + k).filter(|_| *k < BUCKETS) {
+                    *x += w * dv01 / bucket_limit;
+                }
+            }
+        }
+        for x in &mut f[feature::OWN_POS..feature::OWN_POS + BUCKETS] {
+            *x = clamp(*x);
+        }
+        f[feature::OWN_TOTAL] = clamp(total / self.seat.total_dv01.max(1.0));
+        // Only of the pillars on the screen.
+        let half = |i: usize| idb_width_bp(screen.lines[i].instr.tenor().n_years()) / 2.0;
+        let moves: Vec<f64> = self
+            .marks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i < screen.lines.len())
+            .filter_map(|(i, m)| m.moved_bp.map(|bp| bp / half(i)))
+            .collect();
+        if !moves.is_empty() {
+            f[feature::MOVE] = (moves.iter().sum::<f64>() / moves.len() as f64).tanh();
+        }
+        let next = self.prints.iter().find(|p| **p > t);
+        f[feature::TO_PRINT] = next.map_or(1.0, |p| {
+            ((p.0 - t.0) as f64 / (3_600.0 * SimTime::SECOND as f64)).clamp(0.0, 1.0)
+        });
+        let (mut stalest, mut widths) = (None::<f64>, Vec::new());
+        for (i, line) in screen.lines.iter().enumerate() {
+            let half = half(i);
+            for (side, price) in [(Side::Buy, line.offer), (Side::Sell, line.bid)] {
+                let Some((price, (bid, offer))) = price.and_then(|p| p.rest.map(|r| (p, r))) else {
+                    continue;
+                };
+                let mid = (bid.as_bp() + offer.as_bp()) / 2.0;
+                let better = side.sign() as f64 * (mid - price.px.as_bp()) / half;
+                stalest = Some(stalest.map_or(better, |s| s.max(better)));
+            }
+            if let Some((bid, offer)) = line.bid.zip(line.offer) {
+                widths.push((offer.px.as_bp() - bid.px.as_bp()) / (2.0 * half) - 1.0);
+            }
+        }
+        f[feature::STALE] = stalest.map_or(-1.0, clamp);
+        if !widths.is_empty() {
+            f[feature::WIDTH] = clamp(widths.iter().sum::<f64>() / widths.len() as f64);
+        }
+        Features(f)
+    }
+
+    /// A trained policy tells the debrief when its take margin, width or requote period moves
+    /// to another third of its range, and the strongest features behind it.
+    fn explain(&mut self, features: &Features, out: &mut Vec<Action>) {
+        use crate::policy::{REQUOTE_RANGE, TAKE_RANGE, WIDTH_RANGE};
+        let k = self.knobs;
+        let band =
+            |x: f64, (lo, hi): (f64, f64)| (3.0 * (x - lo) / (hi - lo)).clamp(0.0, 2.0) as usize;
+        let now = [
+            band(k.take_margin, TAKE_RANGE),
+            band(k.width, WIDTH_RANGE),
+            band(k.requote, REQUOTE_RANGE),
+        ];
+        let Some(was) = self.bands.replace(now) else {
+            return;
+        };
+        const LEVEL: [&str; 3] = ["low", "mid", "high"];
+        let what = [
+            format!(
+                "takes stale prices {:.2} half-width better than the rest of the screen ({})",
+                k.take_margin, LEVEL[now[0]]
+            ),
+            format!(
+                "quotes {:.2} times the typical width ({})",
+                k.width, LEVEL[now[1]]
+            ),
+            format!(
+                "requotes every {} s ({})",
+                k.requote_ms() / 1000,
+                LEVEL[now[2]]
+            ),
+        ];
+        let mut strongest: Vec<(usize, f64)> = features.0.iter().copied().enumerate().collect();
+        strongest.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()).then(a.0.cmp(&b.0)));
+        let reasons: Vec<String> = strongest
+            .iter()
+            .take(REASONS)
+            .filter(|(_, x)| x.abs() > 1e-6)
+            .map(|(i, x)| format!("{} {x:+.2}", FEATURE_NAMES[*i]))
+            .collect();
+        let why = if reasons.is_empty() {
+            "nothing stands out".to_owned()
+        } else {
+            reasons.join(", ")
+        };
+        for (i, text) in what.into_iter().enumerate() {
+            if now[i] != was[i] {
+                let name = self.policy.policy.name().to_owned();
+                out.push(self.says(format!("policy {name}: {text}; {why}")));
+            }
+        }
+    }
+
     fn says(&self, text: String) -> Action {
         Action::Intent {
             agent: self.me,
@@ -200,20 +469,21 @@ impl Trader {
     /// Reads its beliefs at a requote: how far it tilts its prices. What it believes of the
     /// player and of the market is told to the debrief when it starts to act on it.
     fn decide(&mut self, t: SimTime, out: &mut Vec<Action>) {
-        let mood = self.seat.temperament;
+        let knobs = self.knobs;
         // By bucket, in half-widths: the lean, what it adds to its bid, to its offer.
         let mut lean = [0.0f64; BUCKETS];
         let mut fade = [[0.0f64; 2]; BUCKETS];
         let targets: Vec<Target> = self.beliefs.targets().collect();
         for bucket in 0..BUCKETS {
             let market = Target::Market;
-            if let Some(mean) = self.convinced(market, bucket, t, LEAN_MIN_DV01, mood.lean, out) {
+            let mood = knobs.lean[bucket];
+            if let Some(mean) = self.convinced(market, bucket, t, LEAN_MIN_DV01, mood, out) {
                 let full = (mean.abs() / LEAN_FULL_DV01).min(1.0);
                 // Short: they will have to buy.
-                lean[bucket] = -mean.signum() * mood.lean * full;
+                lean[bucket] = -mean.signum() * mood * full;
             }
             for target in targets.iter().copied().filter(|t| *t != market) {
-                let mood = mood.aggressiveness;
+                let mood = knobs.fade[bucket];
                 if let Some(mean) = self.convinced(target, bucket, t, FADE_MIN_DV01, mood, out) {
                     // Short: they will lift its offer.
                     let hit = usize::from(mean < 0.0);
@@ -308,6 +578,7 @@ impl Trader {
     /// it.
     fn pick(&mut self, screen: &Screen, inventory_mm: &[i64], out: &mut Vec<Action>) {
         let mood = self.seat.temperament;
+        // A temperament that never takes is not made to by a policy.
         if mood.aggressiveness <= 0.0 {
             return;
         }
@@ -318,7 +589,7 @@ impl Trader {
             .collect();
         for (i, line) in screen.lines.iter().enumerate() {
             let years = line.instr.tenor().n_years();
-            let margin = idb_width_bp(years) / 2.0 * (1.0 - 0.5 * mood.aggressiveness);
+            let margin = idb_width_bp(years) / 2.0 * self.knobs.take_margin;
             for side in [Side::Buy, Side::Sell] {
                 let price = match side {
                     Side::Buy => line.offer,
@@ -330,7 +601,9 @@ impl Trader {
                     self.take_at.remove(&(i, side));
                     continue;
                 };
-                if screen.t.0 - self.last_pick[i].0 < PICK_EVERY_MS {
+                if screen.t.0 - self.last_pick[i].0 < PICK_EVERY_MS
+                    || screen.t < self.dealer_wait[i]
+                {
                     continue;
                 }
                 let at = *self
@@ -758,6 +1031,43 @@ mod tests {
             n += picks(&mut tr, 100 * k + 2, 20, 1604, 0).len();
         }
         assert_eq!(n, 0);
+    }
+
+    /// As `picks`, every take filled at once against `with`.
+    fn picks_filled(tr: &mut Trader, from: i64, n: i64, offer: i64, with: Party) -> Vec<i64> {
+        let mut at = Vec::new();
+        for t in from..from + n {
+            let got = picks(tr, t, 1, offer, 0);
+            for (_, a) in &got {
+                if let Action::Aggress { side, size_mm, .. } = a {
+                    at.push(t);
+                    let event = Event::IdbTrade {
+                        trade_id: t as u64,
+                        instr: ten(),
+                        aggressor: Party::Dealer(1),
+                        aggressor_side: *side,
+                        passive: with,
+                        passive_order: 1,
+                        px: Bp8(offer),
+                        size_mm: *size_mm,
+                    };
+                    tr.on_event(SimTime(t * 1000), &event);
+                }
+            }
+        }
+        at
+    }
+
+    /// Once it took a stale price and found another dealer behind it, it leaves that tenor's
+    /// stale prices alone for 10 minutes (D); one of the player's, never: 30 s between two takes
+    /// as before. It never sees whose a price is before it trades.
+    #[test]
+    fn golden_after_a_dealer_s_stale_price_it_waits_ten_minutes() {
+        let dealer = picks_filled(&mut sure(1.0, 0.0), 100, 620, 1598, Party::Dealer(2));
+        // 102, then 102 + 600 = 702, and its reaction, 2 s: 704.
+        assert_eq!(dealer, [102, 704]);
+        let player = picks_filled(&mut sure(1.0, 0.0), 100, 140, 1598, Party::Player);
+        assert_eq!(player, [102, 134, 166, 198, 230]);
     }
 
     #[test]

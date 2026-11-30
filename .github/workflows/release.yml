@@ -31,7 +31,9 @@ jobs:
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           [ "$TAG" = "v$version" ] || { echo "tag $TAG, workspace version $version"; exit 1; }
+      # Only once the repository is public (see ci.yml, publish-check).
       - name: Public rules (the private denylist is not here)
+        if: ${{ !github.event.repository.private }}
         run: tools/publish_check.sh --public-rules-only "$RUNNER_TEMP/public"
 
   build:

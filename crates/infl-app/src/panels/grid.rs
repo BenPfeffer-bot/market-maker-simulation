@@ -34,10 +34,15 @@ pub enum Column {
     OfferQty,
     Change,
     Dv01,
+    /// When quotes make the market: the brokers' composite, and each broker's own curve.
+    Composite,
+    Broker1,
+    Broker2,
+    Broker3,
 }
 
 impl Column {
-    pub const ALL: [Column; 8] = [
+    pub const ALL: [Column; 12] = [
         Column::MyOrder,
         Column::BidQty,
         Column::Bid,
@@ -46,7 +51,22 @@ impl Column {
         Column::OfferQty,
         Column::Change,
         Column::Dv01,
+        Column::Composite,
+        Column::Broker1,
+        Column::Broker2,
+        Column::Broker3,
     ];
+
+    /// Of the curves of a quote-driven market; none otherwise.
+    fn curve(self) -> Option<usize> {
+        match self {
+            Column::Composite => Some(0),
+            Column::Broker1 => Some(1),
+            Column::Broker2 => Some(2),
+            Column::Broker3 => Some(3),
+            _ => None,
+        }
+    }
 
     fn head(self) -> &'static str {
         match self {
@@ -57,6 +77,10 @@ impl Column {
             Column::Offer => "offer",
             Column::Change => "chg bp",
             Column::Dv01 => "DV01 EUR/mm",
+            Column::Composite => "COMPOSITE",
+            Column::Broker1 => "BRK1",
+            Column::Broker2 => "BRK2",
+            Column::Broker3 => "BRK3",
         }
     }
 
@@ -78,6 +102,7 @@ impl Column {
             Column::Bid | Column::Offer => 7,
             Column::Mid => 8,
             Column::Change | Column::Dv01 => 5,
+            Column::Composite | Column::Broker1 | Column::Broker2 | Column::Broker3 => 8,
         }
     }
 
@@ -91,6 +116,7 @@ impl Column {
             Column::OfferQty => l.prices[1].qty.clone(),
             Column::Change => dash(l.change.map(change_text)),
             Column::Dv01 => l.dv01.map(|d| format!("{d:.0}")).unwrap_or_default(),
+            c => c.curve().map(|k| l.curves[k].clone()).unwrap_or_default(),
         }
     }
 }
@@ -131,8 +157,9 @@ pub struct GridView {
 }
 
 impl GridView {
-    fn columns(&self) -> Vec<Column> {
-        let shown = |c: &Column| !self.hidden.contains(c);
+    /// Those it shows; the curves only when `quotes` make the market.
+    fn columns(&self, quotes: bool) -> Vec<Column> {
+        let shown = |c: &Column| !self.hidden.contains(c) && (quotes || c.curve().is_none());
         Column::ALL.into_iter().filter(shown).collect()
     }
 }
@@ -162,6 +189,25 @@ struct Line {
     dv01: Option<f64>,
     /// An auction is on with interest in it.
     flashing: bool,
+    /// The composite and each broker's curve, when quotes make the market; empty otherwise.
+    curves: [String; 4],
+}
+
+/// The composite and the brokers' curves at a level `of` the outrights' (bp): an outright's, or a
+/// spread's, with that many decimals.
+fn curves(s: &Session, of: impl Fn(&dyn Fn(usize) -> Option<f64>) -> Option<f64>) -> [String; 4] {
+    let sim = s.sim();
+    let Some(composite) = sim.composite_bp() else {
+        return Default::default();
+    };
+    let text = |bp: Option<f64>| dash(bp.map(|bp| format!("{bp:.3}")));
+    let broker = |b: u8| text(of(&|i| sim.broker_curve_bp(BrokerId(b), i)));
+    [
+        text(of(&|i| composite.get(i).copied())),
+        broker(1),
+        broker(2),
+        broker(3),
+    ]
 }
 
 impl Line {
@@ -242,6 +288,7 @@ fn outrights(s: &Session) -> Vec<Line> {
             change: q.change_bp(),
             dv01: Some(table.get(*tenor)),
             flashing: lines.any(|l| l.instr == instr && l.flashing),
+            curves: curves(s, |at| at(i)),
             name,
         }
     });
@@ -268,6 +315,10 @@ fn spreads(s: &Session, quote: &impl Fn(u32) -> Option<Quote>) -> Vec<Line> {
             change: def.price(quote).change_bp,
             dv01: Some(table.get(id.long())),
             flashing: false,
+            curves: curves(s, |at| {
+                let leg = |t: Tenor| at(sim.pillar_of(Instrument::HicpZc(t))?);
+                Some(leg(id.long())? - leg(id.short())?)
+            }),
             name,
         })
     });
@@ -295,6 +346,7 @@ fn implied(defs: &[SpreadDef], quote: &impl Fn(u32) -> Option<Quote>) -> Vec<Lin
                 change: p.change_bp,
                 dv01: None,
                 flashing: false,
+                curves: Default::default(),
             }
         })
         .collect()
@@ -351,7 +403,7 @@ pub fn grid(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut GridView, pane: Id) {
                  spread. Implied: from the outrights, not tradable.",
             );
     });
-    let columns = view.columns();
+    let columns = view.columns(v.session.sim().composite_bp().is_some());
     let groups: Vec<(Group, Vec<Line>)> = Group::ALL
         .into_iter()
         .map(|g| match view.collapsed.contains(&g) {
@@ -506,6 +558,15 @@ fn draw(
                     let text = RichText::new(dash(l.change.map(change_text)));
                     let text = text.color(change_colour(pal, l.change));
                     ui.add(Label::new(text).truncate());
+                }
+                Column::Composite | Column::Broker1 | Column::Broker2 | Column::Broker3 => {
+                    let c = *c;
+                    let text = c.text(l);
+                    let r = ui.add(Label::new(RichText::new(&text).color(pal.dim)).truncate());
+                    r.widget_info(|| {
+                        let text = format!("{} {} {text}", l.name, c.head());
+                        WidgetInfo::labeled(Role::Label, true, text)
+                    });
                 }
                 Column::Dv01 => {
                     if let Some(d) = l.dv01 {

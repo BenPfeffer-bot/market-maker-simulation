@@ -20,6 +20,7 @@ mod platforms;
 mod play;
 mod run;
 mod scenario;
+mod train;
 
 /// Headless runner for the EUR inflation market-making simulator.
 #[derive(Debug, Parser)]
@@ -62,6 +63,8 @@ enum Command {
     },
     /// Play a scenario day in the terminal (type `help` once started).
     Play(PlayArgs),
+    /// Train the trader of a named bank offline and write its weights with their provenance.
+    Train(train::TrainArgs),
     /// Play a scenario day with a tutor (in French): brief, lessons, goals, review. The
     /// session is the one `play` would give for the same commands.
     Guide {
@@ -360,6 +363,7 @@ fn main() -> ExitCode {
             !no_brokers,
         ),
         Some(Command::Play(args)) => play::play(&args, None),
+        Some(Command::Train(args)) => train::train(&args),
         Some(Command::Guide { args, lesson }) => play::play(&args, Some(lesson.as_deref())),
         Some(Command::Debrief {
             journal,

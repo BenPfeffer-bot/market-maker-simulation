@@ -424,6 +424,7 @@ mod tests {
             no_brokers: false,
             colour: false,
             quotes: false,
+            policies: false,
         }
     }
 

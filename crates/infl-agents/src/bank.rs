@@ -14,10 +14,13 @@ use crate::params::RFQ_CAP_DV01;
 /// deeper screen would cost less to move than it pays (the auction pump of `exploits.rs`).
 pub(crate) const SCREEN_SHARE: f64 = 0.6;
 
-/// How sure a trader can be of the others' positions (fitted, `belief_calibration.rs`).
+/// How sure a trader can be of the others' positions (fitted, `belief_calibration.rs`; the sum's
+/// 15-30y refitted with the linker supply: 42/145/235k covered 78-83 %).
 pub(crate) const BELIEF: Params = Params {
     named_sd: [2_000.0, 3_000.0, 5_000.0, 4_000.0, 10_000.0, 25_000.0],
-    market_sd: [12_000.0, 42_000.0, 68_000.0, 42_000.0, 145_000.0, 235_000.0],
+    market_sd: [
+        12_000.0, 42_000.0, 68_000.0, 100_000.0, 200_000.0, 300_000.0,
+    ],
     half_life_ms: 24.0 * 3_600_000.0,
     client_aggressor: 0.8,
     quote_sd: 3_000_000.0,
@@ -73,6 +76,8 @@ impl FlowMix {
             Archetype::MacroHf => self.macro_hf,
             Archetype::RvHf => self.rv_hf,
             Archetype::Corporate => self.corporate,
+            // Linker asset-swap supply goes to the banks that see the pension funds (D).
+            Archetype::Supply => self.ldi,
         }
     }
 }
@@ -521,5 +526,282 @@ mod tests {
         for (kind, p) in kinds {
             assert!((mix.of(kind) - p).abs() < 1e-12);
         }
+    }
+
+    // ---------- flow hedging ----------
+    //
+    // The seat of these tests: bucket limit 100k EUR/bp, so it keeps 30k in a tenor and starts
+    // to hedge once it holds a hedging clip (25k) more, 55k. 500 EUR/bp per mm; 10y half-width
+    // 0.5 bp: at fair 200, 200.5 bp = 1604 eighths, 199.5 = 1596.
+
+    /// Hedges the dealer sends at second `t`, fair 200 bp, the 10y screen at (`bid`, `offer`)
+    /// eighths, 200mm shown: (side, size, limit).
+    fn flow_hedges(d: &mut Dealer, t: i64, bid: i64, offer: i64) -> Vec<(Side, i64, Bp8)> {
+        flow_hedges_shown(d, t, bid, offer, 200)
+    }
+
+    /// The same, the best prices showing `shown` mm.
+    fn flow_hedges_shown(
+        d: &mut Dealer,
+        t: i64,
+        bid: i64,
+        offer: i64,
+        shown: i64,
+    ) -> Vec<(Side, i64, Bp8)> {
+        let pillars = pillars();
+        let top = (Some((Bp8(bid), shown)), Some((Bp8(offer), shown)));
+        let view = MarketView {
+            t: SimTime(t * 1000),
+            pillars: &pillars,
+            fair_bp: &[200.0; 2],
+            open_bp: &[200.0; 2],
+            best: &[(None, None), top],
+            pv01: &[PV01; 2],
+            brent: None,
+            auction: None,
+            spreads: &[],
+        };
+        let mut out = Vec::new();
+        d.on_step(&view, 1000, &mut out);
+        out.iter()
+            .filter_map(|a| match a {
+                Action::Aggress {
+                    instr,
+                    side,
+                    size_mm,
+                    limit,
+                    ..
+                } if *instr == zc(1) => Some((*side, *size_mm, *limit)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The seconds in `from..to` at which it hedges the 10y.
+    fn hedge_times(d: &mut Dealer, from: i64, to: i64, bid: i64, offer: i64) -> Vec<i64> {
+        (from..to)
+            .filter(|t| !flow_hedges(d, *t, bid, offer).is_empty())
+            .collect()
+    }
+
+    /// Its first hedges of the 10y in `1..to`.
+    fn first_hedge(d: &mut Dealer, to: i64, bid: i64, offer: i64) -> Option<(Side, i64, Bp8)> {
+        first_hedge_from(d, 1, to, bid, offer)
+    }
+
+    fn first_hedge_from(
+        d: &mut Dealer,
+        from: i64,
+        to: i64,
+        bid: i64,
+        offer: i64,
+    ) -> Option<(Side, i64, Bp8)> {
+        (from..to).find_map(|t| flow_hedges(d, t, bid, offer).first().copied())
+    }
+
+    /// It wins a client's trade of `mm` 10y at second `t`, the client on `client_side`.
+    fn wins_a_client(d: &mut Dealer, t: i64, client_side: Side, mm: i64) {
+        let pillars = pillars();
+        let view = MarketView {
+            t: SimTime(t * 1000),
+            pillars: &pillars,
+            fair_bp: &[200.0; 2],
+            open_bp: &[200.0; 2],
+            best: &[(None, None); 2],
+            pv01: &[PV01; 2],
+            brent: None,
+            auction: None,
+            spreads: &[],
+        };
+        let quoted = (1_000 * t as u64..1_000 * t as u64 + 200).find(|id| {
+            let mut out = Vec::new();
+            d.on_rfq(&view, *id, zc(1), client_side, mm, 0, &mut out);
+            matches!(out[0], Action::QuoteRfq { .. })
+        });
+        let done = Event::RfqDone {
+            rfq_id: quoted.expect("it quotes"),
+            winner: Party::Dealer(0),
+            px: Bp8(1600),
+            cover: None,
+        };
+        d.on_event(SimTime(t * 1000), &done);
+        d.on_fill(1, client_side.opposite(), mm);
+    }
+
+    /// Short `mm` x 500 EUR/bp of 10y after a client's buy at second 0.
+    fn short_after_a_client(aggressiveness: f64, mm: i64) -> Dealer {
+        let mut s = seat();
+        s.temperament.aggressiveness = aggressiveness;
+        let mut d = dealer(s);
+        flow_hedges(&mut d, 0, 1596, 1604);
+        wins_a_client(&mut d, 0, Side::Buy, mm);
+        d
+    }
+
+    #[test]
+    fn golden_a_flow_hedge_lays_off_what_it_does_not_keep_ten_to_twenty_minutes_later() {
+        // Short 120mm = 60k, above 55k: 60k - 30k = 30k = 60mm to lay off, in whole hedging
+        // clips of 25k / 500 = 50mm: it buys 50mm, a half-width through its view: 1604.
+        let mut d = short_after_a_client(0.0, 120);
+        let at = hedge_times(&mut d, 1, 1_300, 1596, 1604);
+        // Not at once: 600 to 1200 s after the client, so that other clients may offset it.
+        assert!((600..=1_200).contains(&at[0]), "{at:?}");
+        let mut e = short_after_a_client(0.0, 120);
+        assert_eq!(
+            first_hedge(&mut e, 1_300, 1596, 1604),
+            Some((Side::Buy, 50, Bp8(1604)))
+        );
+        // Long after a client's sale, it sells, at 1596.
+        let mut l = dealer(seat());
+        flow_hedges(&mut l, 0, 1596, 1604);
+        wins_a_client(&mut l, 0, Side::Sell, 120);
+        assert_eq!(
+            first_hedge(&mut l, 1_300, 1596, 1604),
+            Some((Side::Sell, 50, Bp8(1596)))
+        );
+    }
+
+    #[test]
+    fn golden_it_pays_through_its_view_only_to_get_back_under_its_bucket_limit() {
+        // Inside its limit, whatever its temper: 1604, not 1605.
+        let mut d = short_after_a_client(1.0, 120);
+        assert_eq!(
+            first_hedge(&mut d, 1_300, 1592, 1604),
+            Some((Side::Buy, 50, Bp8(1604)))
+        );
+        let mut d = short_after_a_client(1.0, 120);
+        assert!(hedge_times(&mut d, 1, 1_300, 1592, 1605).is_empty());
+        // Short 110k, beyond its 100k (another dealer's hedge filled it for 100mm): (1 + 2 x
+        // 0.5) = 2 half-widths, 201 bp = 1608; 110k - 30k = 160mm, at most 2 clips, 100mm.
+        let beyond = || {
+            let mut d = short_after_a_client(0.5, 120);
+            d.on_fill(1, Side::Sell, 100);
+            d
+        };
+        assert_eq!(
+            first_hedge(&mut beyond(), 1_300, 1592, 1608),
+            Some((Side::Buy, 100, Bp8(1608)))
+        );
+        assert!(hedge_times(&mut beyond(), 1, 1_300, 1592, 1609).is_empty());
+    }
+
+    #[test]
+    fn golden_its_neighbours_offset_part_of_a_tenor() {
+        // Long 200mm of 5y (100k), short 160mm of 10y (80k) from a client. The 5y moves with
+        // the 10y with weight exp(-ln(2)^2 / (2 x 0.35^2)) = 0.140735: it holds -80k + 14.07k =
+        // -65.93k of 10y risk, 35.93k = 71mm to lay off: one clip, 50mm, and 21mm left for later.
+        // Alone it would have had 100mm, two clips.
+        let mut d = dealer(seat());
+        flow_hedges(&mut d, 0, 1596, 1604);
+        d.on_fill(0, Side::Buy, 200);
+        wins_a_client(&mut d, 0, Side::Buy, 160);
+        assert_eq!(
+            first_hedge(&mut d, 1_300, 1596, 1604),
+            Some((Side::Buy, 50, Bp8(1604)))
+        );
+        let mut alone = dealer(seat());
+        flow_hedges(&mut alone, 0, 1596, 1604);
+        wins_a_client(&mut alone, 0, Side::Buy, 160);
+        let first = first_hedge(&mut alone, 1_300, 1596, 1604);
+        assert_eq!(first, Some((Side::Buy, 100, Bp8(1604))));
+    }
+
+    #[test]
+    fn it_hedges_whole_clips_whatever_the_best_price_shows() {
+        // 60mm to lay off, 25mm on the offer: a clip of 50mm all the same, within its limit.
+        let mut d = short_after_a_client(0.0, 120);
+        let all: Vec<_> = (1..1_300)
+            .flat_map(|t| flow_hedges_shown(&mut d, t, 1596, 1604, 25))
+            .collect();
+        assert_eq!(all[0], (Side::Buy, 50, Bp8(1604)));
+    }
+
+    #[test]
+    fn what_is_left_below_a_clip_waits_for_more() {
+        // After its 50mm, 10mm (5k) left above what it keeps: no hedge until a clip is due.
+        let mut d = short_after_a_client(0.0, 120);
+        let first = hedge_times(&mut d, 1, 1_300, 1596, 1604)[0];
+        d.on_fill(1, Side::Buy, 50);
+        assert!(hedge_times(&mut d, first + 1, first + 3_000, 1596, 1604).is_empty());
+        // Another client: 10mm + 45mm = 55mm, one clip.
+        wins_a_client(&mut d, first + 3_000, Side::Buy, 45);
+        let next = first_hedge_from(&mut d, first + 3_001, first + 4_300, 1596, 1604);
+        assert_eq!(next, Some((Side::Buy, 50, Bp8(1604))));
+    }
+
+    #[test]
+    fn it_keeps_a_small_risk_and_starts_only_beyond_a_clip_more() {
+        // 25k: within what it keeps; 50k: 20k more, less than a clip.
+        for mm in [50, 100] {
+            let mut d = short_after_a_client(1.0, mm);
+            assert!(hedge_times(&mut d, 1, 3_000, 1596, 1600).is_empty(), "{mm}");
+        }
+        // Another client takes it to 60k: it hedges.
+        let mut d = short_after_a_client(0.0, 100);
+        wins_a_client(&mut d, 10, Side::Buy, 20);
+        assert!(!hedge_times(&mut d, 11, 1_300, 1596, 1604).is_empty());
+    }
+
+    #[test]
+    fn it_hedges_again_half_a_minute_to_a_minute_and_a_half_later_while_it_holds() {
+        for mm in [120, 160, 200] {
+            let mut d = short_after_a_client(0.0, mm);
+            // Its hedges do not fill here: it goes on.
+            let at = hedge_times(&mut d, 1, 3_000, 1596, 1604);
+            assert!(at.len() > 5, "{at:?}");
+            for w in at.windows(2) {
+                assert!((30..=90).contains(&(w[1] - w[0])), "{at:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_price_it_refuses_leaves_it_to_hedge_as_soon_as_the_screen_comes_back() {
+        let mut d = short_after_a_client(0.0, 120);
+        assert!(hedge_times(&mut d, 1, 1_300, 1596, 1605).is_empty());
+        assert_eq!(hedge_times(&mut d, 1_300, 1_301, 1596, 1604), [1_300]);
+    }
+
+    #[test]
+    fn more_client_risk_makes_it_wait_again() {
+        let mut d = short_after_a_client(0.0, 120);
+        let first = hedge_times(&mut d, 1, 1_300, 1596, 1604)[0];
+        let mut e = short_after_a_client(0.0, 120);
+        hedge_times(&mut e, 1, first + 1, 1596, 1604);
+        wins_a_client(&mut e, first + 1, Side::Buy, 20);
+        let next = hedge_times(&mut e, first + 1, first + 1_400, 1596, 1604)[0];
+        assert!(
+            (first + 601..=first + 1_201).contains(&next),
+            "{first} {next}"
+        );
+    }
+
+    #[test]
+    fn what_other_dealers_hedges_leave_it_is_hedged_only_beyond_its_limit() {
+        // Short 80k from a passive fill, no client: it shows it, it does not hit anyone.
+        let mut d = dealer(seat());
+        flow_hedges(&mut d, 0, 1596, 1604);
+        d.on_fill(1, Side::Sell, 160);
+        assert!(hedge_times(&mut d, 1, 3_000, 1596, 1604).is_empty());
+    }
+
+    #[test]
+    fn once_back_within_what_it_keeps_it_waits_for_the_next_client() {
+        let mut d = short_after_a_client(0.0, 120);
+        let first = hedge_times(&mut d, 1, 1_300, 1596, 1604)[0];
+        d.on_fill(1, Side::Buy, 60); // its hedge filled: 30k left
+        flow_hedges(&mut d, first + 1, 1596, 1604);
+        d.on_fill(1, Side::Sell, 100); // passive again, 80k: not a client
+        assert!(hedge_times(&mut d, first + 2, first + 3_000, 1596, 1604).is_empty());
+    }
+
+    #[test]
+    fn a_dealer_without_a_bank_hedges_as_before() {
+        // The anonymous dealers keep the rule of `dealer.rs`: nothing under 70k EUR/bp.
+        let rng = |s| ChaCha8Rng::seed_from_u64(s);
+        let mut d = Dealer::new(0, 2, rng(1), rng(2), &[], &mut rng(3), rng(4));
+        flow_hedges(&mut d, 0, 1596, 1604);
+        d.on_fill(1, Side::Sell, 120);
+        assert!(hedge_times(&mut d, 1, 3_000, 1596, 1604).is_empty());
     }
 }

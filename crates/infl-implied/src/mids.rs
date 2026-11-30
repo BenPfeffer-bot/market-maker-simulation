@@ -69,9 +69,12 @@ const SMOOTH: f64 = 1e-5;
 const LEVEL: f64 = 1e-4;
 /// Weight of knowing nothing of a tenor.
 const UNKNOWN: f64 = 1e-7;
-/// Of the steps of the active bounds, and of the forwards.
-const STEPS: usize = 200;
+/// Of the steps of the active bounds, and of the forwards. Over 2,000 cases of the properties
+/// (138,657 solves) a solve took 7.5 steps on average and 213 at most: 1,000 leaves a margin.
+const STEPS: usize = 1_000;
 const DONE: f64 = 1e-10;
+/// Of the golden section of a step: 0.618^60 of it, a few 1e-13.
+const SECTIONS: usize = 60;
 
 /// One equation: weights by position of the tenor, value of the weighted moves, weight.
 type Row = (Vec<(usize, f64)>, f64, f64);
@@ -90,14 +93,15 @@ pub(crate) fn solve(
     for _ in 0..STEPS {
         let rows = live.rows(&tenors, &from, &moves);
         let best = least_squares(&tenors, &rows, &live.touched(&tenors));
-        // The bounds may change on the way there: no further than where the fit stops being
-        // better, so that it never goes round in circles.
+        // The bounds may change on the way there: the step goes as far as the fit is best on the
+        // way, found by golden section (the fit is convex along it, to the curvature of the
+        // forwards). Halving until the fit is better stops far short of the first bound crossed or
+        // let go, as the step of the bounds that hold may be hundreds of bp: it then crawls and
+        // never reaches the bounds (a property found a fly bid crossed by half a bp).
         let fits = |moves: &[f64]| live.misfit(&tenors, &from, moves);
-        let (now, mut share, mut next) = (fits(&moves), 1.0, best.clone());
-        while fits(&next) >= now && share > 1e-9 {
-            share /= 2.0;
-            next = blend(&moves, &best, share);
-        }
+        let now = fits(&moves);
+        let share = best_share(|share| fits(&blend(&moves, &best, share)));
+        let next = blend(&moves, &best, share);
         let change = moves.iter().zip(&next).map(|(a, b)| (a - b).abs());
         let change = change.fold(0.0, f64::max);
         if fits(&next) >= now {
@@ -285,6 +289,28 @@ fn mean_weights(touched: &[bool]) -> Vec<(usize, f64)> {
     let on: Vec<usize> = (0..touched.len()).filter(|i| touched[*i] || all).collect();
     let share = 1.0 / on.len().max(1) as f64;
     on.into_iter().map(|i| (i, share)).collect()
+}
+
+/// The share of the way, from 0 to 1, where `fit` is least: golden section, on a function convex
+/// along the way; the whole way if it is no worse.
+fn best_share(fit: impl Fn(f64) -> f64) -> f64 {
+    let ratio = (5f64.sqrt() - 1.0) / 2.0;
+    let (mut lo, mut hi) = (0.0, 1.0);
+    let (mut a, mut b) = (hi - ratio * (hi - lo), lo + ratio * (hi - lo));
+    let (mut fa, mut fb) = (fit(a), fit(b));
+    for _ in 0..SECTIONS {
+        if fa <= fb {
+            (hi, b, fb) = (b, a, fa);
+            a = hi - ratio * (hi - lo);
+            fa = fit(a);
+        } else {
+            (lo, a, fa) = (a, b, fb);
+            b = lo + ratio * (hi - lo);
+            fb = fit(b);
+        }
+    }
+    let inside = (lo + hi) / 2.0;
+    if fit(1.0) <= fit(inside) { 1.0 } else { inside }
 }
 
 fn blend(a: &[f64], b: &[f64], share: f64) -> Vec<f64> {

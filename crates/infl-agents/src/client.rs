@@ -21,7 +21,21 @@ pub enum Archetype {
     RvHf,
     /// Corporate/utility with inflation-linked revenue: sells (pays) inflation, rare, large.
     Corporate,
+    /// Linker asset-swap supply: investors who buy linkers on asset swap pay long-end inflation
+    /// (15-30y) to the dealers. Only with named banks; a stand-in until the linkers of M9 (D).
+    Supply,
 }
+
+/// Supply: RFQs per hour on a typical day (D, reference/assumptions.md). With the sizes and
+/// tenors below, about 0.8 x 11.5 h x 117k = 1.08M EUR/bp a day, against the 0.9M the LDI and
+/// insurer clients buy in 15-30y over the trainer's variant days (`hedging_diag.rs`).
+pub const SUPPLY_PER_HOUR: f64 = 0.8;
+/// Supply: how much more or less comes on a day, a multiple drawn once (D): some days the
+/// street gets no relief, some days more than it needs.
+pub const SUPPLY_DAY: std::ops::RangeInclusive<f64> = 0.3..=1.7;
+/// Supply: more of it when long-end breakevens are rich, up more than this since the open, bp.
+pub const SUPPLY_RICH_BP: f64 = 1.0;
+pub const SUPPLY_RICH_BOOST: f64 = 1.3;
 
 impl Archetype {
     pub fn name(self) -> &'static str {
@@ -31,6 +45,7 @@ impl Archetype {
             Archetype::MacroHf => "macro HF",
             Archetype::RvHf => "RV HF",
             Archetype::Corporate => "corporate payer",
+            Archetype::Supply => "linker ASW supply",
         }
     }
 }
@@ -48,6 +63,8 @@ pub struct Client {
     asks: Vec<(Party, f64)>,
     /// What it thinks the curve is worth, when quotes make the market.
     opinion: Option<Opinion>,
+    /// Multiple of its typical arrival rate, for the day.
+    intensity: f64,
 }
 
 /// Size of a spread, EUR mm of its long leg, whose short leg is worth `short_mm`.
@@ -86,6 +103,17 @@ impl Client {
             brent_hist: Vec::new(),
             asks: crate::bank::default_asks(),
             opinion: None,
+            intensity: 1.0,
+        }
+    }
+
+    /// The linker asset-swap supply of a day with named banks, `rng` its own stream: how much
+    /// comes that day is its first draw.
+    pub fn supply(id: u16, mut rng: ChaCha8Rng) -> Self {
+        let intensity = rng.random_range(SUPPLY_DAY);
+        Self {
+            intensity,
+            ..Self::new(id, Archetype::Supply, false, Vec::new(), rng)
         }
     }
 
@@ -126,6 +154,10 @@ impl Client {
 
     pub fn party(&self) -> Party {
         Party::Client(self.id)
+    }
+
+    pub(crate) fn id(&self) -> u16 {
+        self.id
     }
 
     fn pick<T: Copy>(&mut self, items: &[(T, f64)]) -> T {
@@ -298,6 +330,30 @@ impl Client {
                     },
                 ))
             }
+            Archetype::Supply => {
+                let rich = moved_30y > SUPPLY_RICH_BP;
+                let years = self.pick(&[(15, 0.1), (20, 0.3), (25, 0.2), (30, 0.4)]);
+                let size_mm = self.pick(&[(25, 0.3), (50, 0.4), (100, 0.3)]);
+                let boost = if rich { SUPPLY_RICH_BOOST } else { 1.0 };
+                let why = if rich {
+                    "linker asset swaps, more of them with long-end breakevens rich"
+                } else {
+                    "linker asset swaps: pays inflation against the linkers it bought"
+                };
+                Some((
+                    SUPPLY_PER_HOUR * self.intensity * boost,
+                    Plan {
+                        years,
+                        side: Side::Sell,
+                        size_mm,
+                        tolerance_bp: 1.0,
+                        deadline_s: 45,
+                        via_idb: false,
+                        informed: false,
+                        why: why.into(),
+                    },
+                ))
+            }
             Archetype::Corporate => {
                 let years = self.pick(&[(5, 0.3), (7, 0.3), (10, 0.4)]);
                 let size_mm = self.pick(&[(50, 0.5), (100, 0.5)]);
@@ -429,5 +485,79 @@ impl Client {
             panel,
             limit,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use infl_core::Tenor;
+    use rand::SeedableRng;
+
+    fn pillars() -> Vec<Tenor> {
+        [2, 10, 15, 20, 25, 30]
+            .map(|y| Tenor::years(y).unwrap())
+            .to_vec()
+    }
+
+    /// Its plan at the open, the 30y `moved` bp above it.
+    fn plan(c: &mut Client, moved: f64) -> (f64, Plan) {
+        let pillars = pillars();
+        let open = [200.0; 6];
+        let mut fair = open;
+        fair[5] += moved;
+        let view = MarketView {
+            t: SimTime(0),
+            pillars: &pillars,
+            fair_bp: &fair,
+            open_bp: &open,
+            best: &[(None, None); 6],
+            pv01: &[100.0; 6],
+            brent: None,
+            auction: None,
+            spreads: &[],
+        };
+        c.decide(&view).unwrap()
+    }
+
+    #[test]
+    fn supply_pays_long_end_inflation_in_the_usual_sizes() {
+        let mut c = Client::supply(9, ChaCha8Rng::seed_from_u64(1));
+        for _ in 0..500 {
+            let (_, p) = plan(&mut c, 0.0);
+            assert_eq!(p.side, Side::Sell);
+            assert!([15, 20, 25, 30].contains(&p.years), "{}", p.years);
+            assert!([25, 50, 100].contains(&p.size_mm), "{}", p.size_mm);
+            assert!(!p.via_idb && !p.informed);
+        }
+    }
+
+    #[test]
+    fn golden_supply_rate() {
+        // 0.8 an hour times the day's multiple, 1.3 times that with the 30y 1 bp or more above
+        // its open.
+        for seed in 0..50 {
+            let mut c = Client::supply(9, ChaCha8Rng::seed_from_u64(seed));
+            let k = c.intensity;
+            assert!((0.3..=1.7).contains(&k), "{k}");
+            assert!((plan(&mut c, 0.0).0 - 0.8 * k).abs() < 1e-12);
+            assert!((plan(&mut c, 1.0).0 - 0.8 * k).abs() < 1e-12);
+            assert!((plan(&mut c, 1.01).0 - 1.04 * k).abs() < 1e-12);
+        }
+        // Days differ.
+        let k = |s| Client::supply(9, ChaCha8Rng::seed_from_u64(s)).intensity;
+        assert!((k(1) - k(2)).abs() > 1e-6);
+    }
+
+    #[test]
+    fn other_clients_keep_a_typical_day() {
+        let c = Client::new(
+            1,
+            Archetype::Ldi,
+            false,
+            Vec::new(),
+            ChaCha8Rng::seed_from_u64(1),
+        );
+        assert!((c.intensity - 1.0).abs() < 1e-12);
     }
 }

@@ -30,6 +30,12 @@
 //! Brent betas (`COHERENCE_FROM=30001`), 30101 to 30200 for a table, and 30201 to 30300 for the final
 //! one, after trades were made to count over implied levels, as the design says. Anything else is
 //! looked at on seeds 1 to 20.
+//!
+//! Second round, same rule and same bounds: 41001 to 41050 for the neighbours, 41101 to 41150 for
+//! the dealer trades with banks, 41201 to 41250 for the volatility (bound: the realised volatility
+//! of the 10y at least 85% of the latent fair's on the same seeds), 42001 to 42100 for the final
+//! table; 42101 to 42200 for it again, after (a) and (c) were taken back (the requotes on news
+//! made the market chase a sweep: the absurd offer paid millions). At most two attempts per target.
 
 pub mod common;
 

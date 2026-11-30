@@ -35,6 +35,7 @@ infl-guide = { path = "crates/infl-guide" }
 infl-book = { path = "crates/infl-book" }
 infl-implied = { path = "crates/infl-implied" }
 infl-stats = { path = "crates/infl-stats" }
+infl-train = { path = "crates/infl-train" }
 clap = { version = "4.5", features = ["derive"] }
 chrono = { version = "0.4.41", default-features = false, features = ["std"] }
 serde = { version = "1.0.219", features = ["derive"] }

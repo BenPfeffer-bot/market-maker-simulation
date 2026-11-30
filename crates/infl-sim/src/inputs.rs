@@ -1,5 +1,6 @@
 //! What a session reads from disk, and its fingerprint for the journal header.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use infl_core::SimTime;
@@ -25,6 +26,8 @@ pub struct Inputs {
     hours: [Option<SimTime>; 2],
     /// The auction platforms, if there are some instead of the auctions.
     platforms: Option<Vec<PlatformSpec>>,
+    /// With policies on, the texts of the policy files the banks name, by path.
+    policies: Option<BTreeMap<String, String>>,
 }
 
 impl Inputs {
@@ -44,6 +47,7 @@ impl Inputs {
             banks: None,
             hours: [None; 2],
             platforms: None,
+            policies: None,
         })
     }
 
@@ -59,6 +63,30 @@ impl Inputs {
         file.seated(code, 0).map_err(|e| e.to_string())?;
         self.fingerprint = sha256(&[&self.fingerprint, &text]);
         self.banks = Some((file, code.to_owned()));
+        Ok(self)
+    }
+
+    /// With `on`, the traders of the banks whose entry in `banks.toml` names a policy file
+    /// (under `dir`) run it, and the fingerprint covers those files. Off: nothing is read and
+    /// nothing changes. After [`Inputs::with_bank`]; without banks there is nothing to run.
+    /// A missing or malformed file is an error naming the bank and the path.
+    pub fn with_policies(mut self, dir: &Path, on: bool) -> Result<Self, String> {
+        if !on {
+            self.policies = None;
+            return Ok(self);
+        }
+        let texts = match &self.banks {
+            Some((file, _)) => crate::read_policies(dir, &file.banks)?,
+            None => BTreeMap::new(),
+        };
+        let mut parts: Vec<&str> = vec![&self.fingerprint];
+        for (path, text) in &texts {
+            parts.extend([path.as_str(), text.as_str()]);
+        }
+        if !texts.is_empty() {
+            self.fingerprint = sha256(&parts);
+        }
+        self.policies = Some(texts);
         Ok(self)
     }
 
@@ -139,6 +167,10 @@ impl Inputs {
                 let banks = file.seated(code, seed).map_err(|e| e.to_string())?;
                 sim.with_banks(&banks, code)?
             }
+            None => sim,
+        };
+        let sim = match &self.policies {
+            Some(texts) => sim.with_policies(true).with_policy_texts(texts)?,
             None => sim,
         };
         let [from, to] = self.hours;

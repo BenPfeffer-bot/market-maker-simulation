@@ -70,6 +70,9 @@ pub struct PlayArgs {
     /// Trade for a bank of banks.toml, by code, against the five others.
     #[arg(long, value_name = "CODE")]
     pub bank: Option<String>,
+    /// The other banks' traders run the policy files that banks.toml names for them.
+    #[arg(long, requires = "bank")]
+    pub policies: bool,
     /// With the four old auctions instead of the platforms and the board of axes.
     #[arg(long)]
     pub no_platforms: bool,
@@ -800,7 +803,8 @@ pub(crate) fn open(args: &PlayArgs, guided: Option<Option<&str>>) -> AnyResult<D
         _ => None,
     };
     let inputs = Inputs::load(&args.scenarios_dir, &args.scenario, &args.fixings)?
-        .with_bank(&args.scenarios_dir, args.bank.as_deref())?;
+        .with_bank(&args.scenarios_dir, args.bank.as_deref())?
+        .with_policies(&args.scenarios_dir, args.policies)?;
     // A scenario without them has the old auctions.
     let there = inputs.has_platforms(&args.scenarios_dir);
     let platforms = auctions && !args.no_platforms && there;
@@ -817,6 +821,7 @@ pub(crate) fn open(args: &PlayArgs, guided: Option<Option<&str>>) -> AnyResult<D
         .with_colour(args.colour && brokers)
         .with_platforms(platforms)
         .with_quotes(args.quotes)
+        .with_policies(args.policies)
         .with_inputs(pinned);
     let sim = sim.with_spreads(spreads).with_brokers(brokers);
     let sim = sim
@@ -925,6 +930,7 @@ pub fn replay(path: &Path, dir: &Path, fixings: &Path) -> AnyResult<()> {
     };
     let inputs = Inputs::load_recorded(dir, &j.header.scenario_id, fixings)?
         .with_bank(dir, j.header.bank.as_deref())?
+        .with_policies(dir, j.header.policies)?
         .with_hours(j.header.game.from, j.header.game.to)?
         .with_platforms(dir, j.header.platforms)?;
     let why = diverged(j.header.inputs.as_deref(), inputs.fingerprint());

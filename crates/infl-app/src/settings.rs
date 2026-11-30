@@ -213,6 +213,18 @@ impl DeskApp {
         if !others.is_empty() {
             ui.label(format!("against {}", others.join(", ")));
         }
+        let bank = s.sim().bank(infl_core::Party::Player).is_some();
+        let policies = egui::Checkbox::new(&mut self.next_session.policies, crate::start::POLICIES);
+        ui.add_enabled(bank, policies)
+            .on_hover_text(crate::start::POLICIES_HOVER)
+            .on_disabled_hover_text("only when you trade for a bank: choose one at a new game");
+        let now = self.session.prefs().policies;
+        ui.label(format!("this session is {} trader policies", on(now)));
+        if self.next_session.policies != now {
+            let next = on(self.next_session.policies);
+            ui.label(format!("the next session will be {next} trader policies"));
+        }
+        let s = &self.session;
         let (from, to) = (s.scenario().session_start, s.scenario().session_end);
         ui.label(format!("from {from} to {to}, seed {}", s.seed()));
         ui.label("Another game: `new game`, after the close.");
@@ -222,6 +234,14 @@ impl DeskApp {
         if self.next_session.platforms != now {
             let next = on(self.next_session.platforms);
             ui.label(format!("the next session will be {next} platforms"));
+        }
+        let text = "quote-driven market (experimental)";
+        ui.checkbox(&mut self.next_session.quotes, text);
+        let now = self.session.prefs().quotes;
+        ui.label(format!("this session is {} it", on(now)));
+        if self.next_session.quotes != now {
+            let next = on(self.next_session.quotes);
+            ui.label(format!("the next session will be {next} it"));
         }
     }
 

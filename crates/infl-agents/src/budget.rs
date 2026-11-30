@@ -97,6 +97,11 @@ mod tests {
 
     /// 5y 480, 10y 920, 30y 2,434 EUR/bp per mm; 5s10s and 10s30s listed.
     fn budget(divisor: i64, spreads: &[&str]) -> Budget {
+        budget_at(&[480.0, 920.0, 2_434.0], divisor, spreads)
+    }
+
+    /// The same at the PV01s `pv01` of the 5y, 10y and 30y, EUR/bp per mm.
+    fn budget_at(pv01: &[f64; 3], divisor: i64, spreads: &[&str]) -> Budget {
         let pillars = [5, 10, 30].map(|y| Tenor::years(y).unwrap());
         let spreads: Vec<SpreadId> = spreads.iter().map(|s| s.parse().unwrap()).collect();
         let view = MarketView {
@@ -105,7 +110,7 @@ mod tests {
             fair_bp: &[0.0; 3],
             open_bp: &[0.0; 3],
             best: &[(None, None); 3],
-            pv01: &[480.0, 920.0, 2_434.0],
+            pv01,
             brent: None,
             auction: None,
             spreads: &spreads,
@@ -180,5 +185,21 @@ mod tests {
         // 24,340 − 23,000 = 1,340: 1mm of 10y or of 5s10s, none of 10s30s.
         assert_eq!(left(1, 25), (1, 1, 0));
         assert_eq!(left(25, 1), left(1, 25));
+    }
+
+    #[test]
+    fn golden_a_whole_number_of_mm_left_is_shown_whole() {
+        // 10y at 900.1 EUR/bp per mm, no spread: one clip of 25mm is 22,502.5 EUR/bp. 4mm sold
+        // use 3,600.4: 18,902.1 left, 21mm exactly. In doubles 18,902.1 / 900.1 is
+        // 20.999999999999996, which floors to 20 without `EPS_MM` (1e-6 mm).
+        let mut b = budget_at(&[480.0, 900.1, 2_434.0], 1, &[]);
+        b.fill(zc(10), Sell, 4);
+        let left = b.left(zc(10), Sell).unwrap();
+        assert!((left / 900.1 - 21.0).abs() < 1e-9 && (left / 900.1).floor() < 21.0);
+        assert_eq!(b.outright_mm(zc(10), Sell), 21);
+        // One more: 18,002.0 left, 20mm. A part of a mm is not rounded up: 25.4mm show 25
+        // (`golden_what_is_left_after_a_fill`).
+        b.fill(zc(10), Sell, 1);
+        assert_eq!(b.outright_mm(zc(10), Sell), 20);
     }
 }

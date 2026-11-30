@@ -41,7 +41,11 @@ impl Bot {
     /// Level of the reference day at a pillar: its latent fair, or its composite.
     fn reference_bp(&self, i: usize) -> f64 {
         match self.no_flow.composite_bp() {
-            Some(composite) => composite[i],
+            // At the close, the official mark of that day.
+            Some(_) => {
+                let tenor = self.no_flow.pillars()[i];
+                self.no_flow.mark_bp(Instrument::HicpZc(tenor))
+            }
             None => self.no_flow.market().fair_bp(i),
         }
     }
@@ -59,6 +63,16 @@ impl Bot {
     /// With spreads and brokers.
     pub fn with_spreads_and_brokers(seed: u64) -> Self {
         Self::make(seed, |sim| sim.with_spreads(true).with_brokers(true))
+    }
+
+    /// The session `make` builds; when quotes make the market, judged against another one it builds,
+    /// without the player.
+    pub fn of(seed: u64, make: impl Fn(u64) -> Sim<ReplaySource>) -> Self {
+        let mut bot = Self::on(seed, make(seed));
+        if super::with_quotes() {
+            bot.no_flow = make(seed);
+        }
+        bot
     }
 
     pub fn on(seed: u64, sim: Sim<ReplaySource>) -> Self {

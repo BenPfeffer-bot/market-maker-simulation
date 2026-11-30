@@ -37,15 +37,12 @@ jobs:
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Formatting
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The test profile of Cargo.toml is optimised. Tests that need a GPU, a sound card, a voice
-      # model, a key or the network are #[ignore]d with their reason, and so are the long runs;
-      # pictures are only rendered with INFL_PICTURES set.
-      - name: Tests
-        run: cargo test --workspace --locked
+      # The same script as `./check.sh` locally: fmt, clippy -D warnings, tests. The test profile
+      # of Cargo.toml is optimised. Tests that need a GPU, a sound card, a voice model, a key or the
+      # network are #[ignore]d with their reason, and so are the long runs; pictures are only
+      # rendered with INFL_PICTURES set.
+      - name: fmt, clippy, tests
+        run: ./check.sh
 
   windows:
     name: build (windows)
@@ -63,6 +60,9 @@ jobs:
 
   publish-check:
     name: public tree
+    # Only once the repository is public: while it is private it tracks the owner's notes and
+    # instructions, which the public rules refuse (decision 2026-11-29).
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
