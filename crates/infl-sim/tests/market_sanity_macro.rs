@@ -4,7 +4,7 @@
 #[path = "market_sanity.rs"]
 mod base;
 
-/// The name the spec gives this suite: twenty seeded days within the bounds of `market_sanity.rs`.
+/// Twenty seeded days within the bounds of `market_sanity.rs`.
 #[test]
 fn macro_days_stay_inside_sanity_bounds() {
     assert!(base::common::with_macro());

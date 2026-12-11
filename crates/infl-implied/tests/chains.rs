@@ -88,7 +88,7 @@ fn gives(b: &Board, target: &str, side: Side, bp: f64, want: &[(&str, Side, f64,
     c
 }
 
-// The example of the brief: a bid for 10s30s at 13 and a bid for 10y at 210 imply a 30y bid of
+// An example: a bid for 10s30s at 13 and a bid for 10y at 210 imply a 30y bid of
 // 223. Who sells 30y there sells the spread at 13 (sells 30y, buys 10y) and sells the 10y it
 // got at 210: 13 + 210.
 #[test]

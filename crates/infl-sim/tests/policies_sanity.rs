@@ -1,5 +1,5 @@
 //! `market_sanity.rs` and `agent_sanity.rs` with the named banks and the traders' policies on,
-//! same seeds, same bounds (P5 of the trader-policies spec). The base files run unchanged: in a
+//! same seeds, same bounds. The base files run unchanged: in a
 //! binary named `policies_*`, `common::session` turns the policies on (`common/policies.rs`).
 //!
 //! The weights: `common::policies::weights()`, the trained files once `banks.toml` names them,

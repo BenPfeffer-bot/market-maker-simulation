@@ -265,7 +265,7 @@ impl Debrief {
                         Some((long.size_mm, both(markouts(short), markouts(long))))
                     })
                     .collect(),
-                // No client trades a fly (design of M7).
+                // No client trades a fly.
                 Some((Product::Fly(_), ..)) | None => Vec::new(),
             };
             for k in keys {

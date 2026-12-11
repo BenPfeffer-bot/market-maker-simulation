@@ -377,7 +377,7 @@ status = "synthetic"
 
 #[test]
 fn a_fr_cpi_surprise_moves_the_fr_curve_by_its_own_jump() {
-    // FR CPI +0.6 pp at 2y (spec §2.2): the FR curve takes flash_jump_bp(2, 0.6, 0) = 100·0.7·0.6/2
+    // FR CPI +0.6 pp at 2y: the FR curve takes flash_jump_bp(2, 0.6, 0) = 100·0.7·0.6/2
     // = 21 bp, the EA curve β_FR^CPI·0.6 = 0.194·0.6 = 0.1164 pp, 100·0.7·0.1164/2 = 4.074 bp; the
     // FR–EA spread takes the rest, 21 − 4.074 = 16.926 bp.
     let dir = common::macro_scenarios("fr_cpi", FR_CPI);

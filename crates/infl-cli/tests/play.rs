@@ -138,7 +138,7 @@ fn the_title_of_the_day_is_not_told_before_the_prints() {
 }
 
 /// A fixing and a roll traded: the debrief passes its check (the attribution sums to the PnL of
-/// the swaps, the rate lines' apart, review B2) and says what the rate lines made.
+/// the swaps, the rate lines' apart) and says what the rate lines made.
 #[test]
 fn a_day_with_a_fixing_and_a_roll_debriefs() {
     let input = "w 1m\nlift mar26 25\nlift roll10y 25\nw 1m\nquit\n";

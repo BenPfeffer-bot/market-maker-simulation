@@ -198,7 +198,7 @@ fn nothing_moves_when_a_question_comes_and_goes() {
     assert_eq!(places(&h), asked);
 }
 
-/// At every size, font and pace, in the status line too (review, M3).
+/// At every size, font and pace, in the status line too.
 #[test]
 fn the_dock_keeps_its_place_at_every_size_and_pace() {
     let places = |h: &Desk| -> Vec<Rect> {
@@ -241,7 +241,7 @@ fn the_dock_keeps_its_place_at_every_size_and_pace() {
     assert!(moved.is_empty(), "{moved:?}");
 }
 
-/// The instrument, the side and the price of what its buttons answer (review, M2).
+/// The instrument, the side and the price of what its buttons answer.
 #[test]
 fn the_price_is_whole_while_a_button_works() {
     for asked in [checked, told] {
@@ -416,7 +416,7 @@ fn a_paused_desk_says_how_to_answer() {
 }
 
 /// The rows of the player's orders, in the blotter and in the IDB panel, stay in sight and can be
-/// clicked while the card about a check is up (review, M1).
+/// clicked while the card about a check is up.
 #[test]
 fn a_tip_never_covers_an_order_of_the_player() {
     let mut cards = 0;

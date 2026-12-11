@@ -1,0 +1,34 @@
+# Scenario: Thursday 10 December 2026, a day with no scheduled euro-area print. Its opening
+# HICPxT curve and its Bund nominal curve come from the snapshots of the curves repository
+# (scenarios/2026-12-10/snapshots/, pinned in provenance.toml). Times are CET (UTC+1).
+
+schema_version = 1
+id = "2026-12-10"
+date = "2026-12-10"
+title = "Snapshot curves of 9 December 2026, quiet day"
+utc_offset_hours = 1
+default_seed = 42
+
+[session]
+start = "07:00"
+end = "18:30"
+step_ms = 1000
+snapshot_every_s = 60
+
+[curves]
+# Opening HICPxT ZC mids, percent. SYNTHETIC: no public ZCIS quote exists. 1y, 2y, 5y, 10y are
+# the snapshot's synthetic curve of the 9 Dec close (Bund€i cash breakevens, no iota, with
+# HICPxT seasonality; 1y and 2y flat from the shortest Bund€i, `extrap` = 1); 3y, 4y, 7y linear
+# between them; 12y to 30y the 10y plus the 3 March curve less its own 10y. SOURCES.md.
+inflation = [
+  ["1y", 2.103], ["2y", 2.103], ["3y", 2.096], ["4y", 2.088], ["5y", 2.080],
+  ["7y", 2.082], ["10y", 2.086], ["12y", 2.116], ["15y", 2.156], ["20y", 2.206],
+  ["25y", 2.226], ["30y", 2.236],
+]
+# €STR zero rates, percent, continuous, ACT/365F. DERIVED: the snapshot's Bund zero curve of
+# the 9 Dec close (Bundesbank Svensson, continuous) less the synthetic Bund z-spread of 3 March
+# (bonds.toml: 0 bp to 2y, 8 at 5y, 20 at 10y, 45 at 30y).
+discount = [
+  ["1y", 2.986], ["2y", 3.016], ["3y", 2.962], ["5y", 2.908], ["7y", 2.945],
+  ["10y", 3.041], ["15y", 3.187], ["20y", 3.245], ["30y", 3.243],
+]

@@ -62,7 +62,7 @@ pub struct SessionPrefs {
     /// The other banks' traders run the policy files `banks.toml` names for them; only for a
     /// player who trades for a bank.
     pub policies: bool,
-    /// The broker quotes ZC flies (off by default until the desk agrees, design of M7).
+    /// The broker quotes ZC flies (off by default until the desk agrees).
     pub flies: bool,
     /// The FRCPI market: FR ZC swaps and the FR–EA spread (M8).
     pub frcpi: bool,

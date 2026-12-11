@@ -164,7 +164,7 @@ impl Inputs {
     }
 
     /// With `on`, the nominals have books of their own and a breakeven's comparator is dealt
-    /// at its book's mid (nominal book design); needs the bonds, read from the same files.
+    /// at its book's mid; needs the bonds, read from the same files.
     pub fn with_nominals(mut self, on: bool) -> Result<Self, String> {
         if on && self.bonds.is_none() {
             return Err("the nominal book needs the bonds".into());
@@ -173,7 +173,7 @@ impl Inputs {
         Ok(self)
     }
 
-    /// With `on`, each linker has an iota book (iotas spec §1); needs the bonds.
+    /// With `on`, each linker has an iota book; needs the bonds.
     pub fn with_iotas(mut self, on: bool) -> Result<Self, String> {
         if on && self.bonds.is_none() {
             return Err("the iotas need the bonds".into());
@@ -182,7 +182,7 @@ impl Inputs {
         Ok(self)
     }
 
-    /// With `on`, the bonds of a family have switches (iotas spec §4), the nominals' with the
+    /// With `on`, the bonds of a family have switches, the nominals' with the
     /// nominal book; needs the bonds.
     pub fn with_switches(mut self, on: bool) -> Result<Self, String> {
         if on && self.bonds.is_none() {
@@ -192,14 +192,14 @@ impl Inputs {
         Ok(self)
     }
 
-    /// With `on`, the next twelve HICPxT prints have books (iotas spec §2), priced on the same
+    /// With `on`, the next twelve HICPxT prints have books, priced on the same
     /// fixings as the swaps.
     pub fn with_fixing_swaps(mut self, on: bool) -> Self {
         self.fixing_swaps = on;
         self
     }
 
-    /// With `on`, each pillar has a ZC roll book (iotas spec §3), priced on the same curve.
+    /// With `on`, each pillar has a ZC roll book, priced on the same curve.
     pub fn with_rolls(mut self, on: bool) -> Self {
         self.rolls = on;
         self

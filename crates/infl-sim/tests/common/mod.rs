@@ -171,7 +171,7 @@ fn without_prints(text: &str) -> String {
     out
 }
 
-/// The synthetic day of macro prints of the macro suites (spec §4).
+/// The synthetic day of macro prints of the macro suites.
 pub const MACRO_SYNTHETIC: &str = include_str!("../fixtures/macro_synthetic.toml");
 
 /// Whether this test binary, named `*_macro*`, plays the synthetic day of macro prints with the

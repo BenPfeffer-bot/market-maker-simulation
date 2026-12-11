@@ -51,7 +51,7 @@ const MAX_INVENTORY_SIZES: i64 = 5;
 const SEASONAL_YEARS: u32 = 10;
 
 /// Width (bp of real yield) and screen size (mm of face) of a linker's screens and of its
-/// breakeven's (D, bonds design §4).
+/// breakeven's (D).
 fn screen_terms(issuer: Issuer, years: f64) -> (f64, i64) {
     match issuer {
         Issuer::Germany => (1.5, 10),
@@ -61,7 +61,7 @@ fn screen_terms(issuer: Issuer, years: f64) -> (f64, i64) {
     }
 }
 
-/// Half the fixed width at which the comparator is dealt, bp (D, bonds design §3).
+/// Half the fixed width at which the comparator is dealt, bp (D).
 fn nominal_half_bp(issuer: Issuer) -> f64 {
     match issuer {
         Issuer::Germany => 0.25,
@@ -257,7 +257,7 @@ impl BondDesk {
     }
 
     /// Each nominal of the universe gets a screen of its own, quoted at the comparator's fixed
-    /// width and the size of its issuer (D, nominal book design §3).
+    /// width and the size of its issuer (D).
     fn add_nominal_screens(&mut self) {
         for (i, b) in self.terms.iter().enumerate() {
             if b.indexation.is_some() {
@@ -301,11 +301,11 @@ impl BondDesk {
         match book {
             BondBook::Linker => q.annual_yield * 1e4,
             BondBook::Breakeven => q.linker.as_ref().map_or(0.0, |l| l.breakeven * 1e4),
-            // What the iota books (D, iotas spec §1, Ben's A): the cash breakeven less the ZC
+            // What the iota books (D): the cash breakeven less the ZC
             // breakeven read on the two pillars around the maturity at their marks, so that its
             // legs at their mids are the breakeven's screen. The sheet's yield iota (PLAN.md C6:
             // swap breakeven matched with seasonality) differs by a few bp: quoting it while
-            // booking this was an arbitrage (review B1).
+            // booking this was an arbitrage.
             BondBook::Iota => {
                 let be = q.linker.as_ref().map_or(0.0, |l| l.breakeven * 1e4);
                 iota_quote_bp(be, &self.screens[k].iota, &self.zc_marks_bp)
@@ -628,7 +628,7 @@ impl<S: MarketDataSource> Sim<S> {
     }
 
     /// With `on`, the nominals have books of their own and a breakeven's comparator is dealt
-    /// at its book's mid (nominal book design); needs the bonds. Off leaves the session as it
+    /// at its book's mid; needs the bonds. Off leaves the session as it
     /// was. To be called before the session starts.
     pub fn with_nominals(mut self, on: bool) -> Result<Self, String> {
         assert!(!self.started, "the session has started");
@@ -1205,7 +1205,7 @@ impl<S: MarketDataSource> Sim<S> {
                     roles: [TradeRole::SpreadAggressive, TradeRole::SpreadPassive],
                     pre,
                 };
-                // Crossed on a platform, an auction's fill on both sides, no flow (review C2).
+                // Crossed on a platform, an auction's fill on both sides, no flow.
                 if on_platform {
                     let other = Leg {
                         side: side.opposite(),

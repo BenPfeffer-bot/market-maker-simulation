@@ -119,7 +119,7 @@ fn opening_curve(scenario: &Scenario, fixings: &FixingSeries) -> Option<Inflatio
 pub const MOVES_TITLE: &str =
     "MACRO PRINTS: surprise, the model's jump, the screen's move over 5 min, what you held";
 
-/// What one print did, with `macro` on (spec §2.6): its surprise, the jump the engine applies, the
+/// What one print did, with `macro` on: its surprise, the jump the engine applies, the
 /// screen's move and what the player held. Prints of one second share the screen column.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrintMove {

@@ -1,5 +1,5 @@
 # A synthetic day of macro prints on top of the 3 March 2026 scenario, for the tests of the header
-# flag `macro` (spec §4, U4-U6). Every figure is made up: consensus levels are round, plausible
+# flag `macro`. Every figure is made up: consensus levels are round, plausible
 # placeholders, and every actual is drawn per seed (status = "synthetic"), so surprises have mean
 # zero. The day brings its own EA flash (the tests drop scenario.toml's): drawn per seed, it makes
 # the national flashes, drawn given it, unbiased news about it; with the published 1.9 in every

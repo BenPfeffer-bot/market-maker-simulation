@@ -529,7 +529,7 @@ fn the_blotter_filters_the_fr_lines_and_the_bonds() {
     assert!(!texts.iter().any(|t| t == "BUY 10 fr10y"), "{texts:?}");
 }
 
-/// A fixing's resting order is in the blotter and cancels from it; a fill is said (review C3).
+/// A fixing's resting order is in the blotter and cancels from it; a fill is said.
 #[test]
 fn a_fixing_order_is_in_the_blotter_and_its_fill_is_said() {
     let setup = Setup {

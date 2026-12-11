@@ -1,4 +1,4 @@
-//! The traders' policies of the `policies_*` test binaries (P5 of the trader-policies spec):
+//! The traders' policies of the `policies_*` test binaries:
 //! `super::session` there is the banks' day, the player at ORS, with policies on, so the base
 //! files (`market_sanity.rs`, `agent_sanity.rs`, `exploits.rs`) loaded with `#[path]` run their
 //! tests, bounds and seeds unchanged against it, and so does `bot.rs`.

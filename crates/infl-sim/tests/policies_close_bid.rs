@@ -1,5 +1,5 @@
 //! A player's bid too close to the offer is taken by a named bank at least as fast with the
-//! traders' policies on as with Rules (P5 of the trader-policies spec, amended 2026-11-30).
+//! traders' policies on as with Rules.
 //!
 //! On each of twenty seeds, from 09:00 (two hours before the 11:00 flash), the player waits for
 //! a calm minute on the 10y (the mid of the screen of others moved at most a tick over the last

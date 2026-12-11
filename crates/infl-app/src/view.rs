@@ -736,7 +736,7 @@ impl DeskView {
                     self.bond_fills.push(fill);
                 }
             }
-            // A fixing or a roll is said (review C3); the grid's `yours` holds the position.
+            // A fixing or a roll is said; the grid's `yours` holds the position.
             Event::RateTrade {
                 line,
                 aggressor,

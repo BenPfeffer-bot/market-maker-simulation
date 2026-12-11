@@ -481,3 +481,72 @@ fn a_fr_ea_spread_move_reaches_the_frcpi_linkers_only() {
     }
     assert!(frcpi > 0, "the universe has an OATi");
 }
+
+/// The day of 10 December 2026 prices on the snapshots it vendors (scenarios/2026-12-10): its
+/// Bunds within 2 bp of the Bund zero curve of the 9 Dec close (made annual), its Bund€i
+/// within 4 bp of the Bund€i breakevens (coupon and interpolation apart),
+/// with FRCPIxT fixings that stop in January 2026 as in the repository (no OATi that day).
+#[test]
+fn the_snapshot_day_prices_on_its_snapshots() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios/2026-12-10");
+    let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
+    let s = Scenario::from_strs(&read("scenario.toml"), &read("drivers.csv")).unwrap();
+    let rows = read("snapshots/bund_curve_observations.csv")
+        + &read("snapshots/breakeven_observations.csv");
+    let snap = |id: &str| -> f64 {
+        let row = rows
+            .lines()
+            .find(|l| l.starts_with(&format!("{id},")))
+            .unwrap();
+        row.split(',').nth(2).unwrap().parse::<f64>().unwrap() / 100.0
+    };
+    let fr = FixingSeries::from_csv_str(FRCPIXT)
+        .unwrap()
+        .known_by_m_plus_2(s.date);
+    let (last, _) = fr.last().unwrap();
+    let inputs = SheetInputs {
+        trade_date: s.date,
+        discount: s.discount_open.clone(),
+        swaps: s.inflation_open.clone(),
+        hicpxt: index_data(HICPXT, s.date),
+        frcpixt: IndexData {
+            seasonality: Seasonality::estimate(&fr, last, 10).unwrap(),
+            fixings: fr,
+        },
+    };
+    let sheet = BondMarket::new(bonds::parse(&read("bonds.toml")).unwrap(), inputs)
+        .unwrap()
+        .open()
+        .unwrap();
+    let bund = |years: f64| {
+        let pts =
+            [1, 2, 3, 5, 7, 10, 15, 20, 30].map(|t| (f64::from(t), snap(&format!("bund_zc_{t}y"))));
+        // Continuous zero rate to annual compounding, as the bond yields are quoted.
+        level(&pts, years).exp_m1()
+    };
+    // Seasonally adjusted on both sides; flat below 5y, as the snapshot's 1y and 2y.
+    let be = |years: f64| {
+        level(
+            &[(5.0, snap("be_zc_de_5y")), (10.0, snap("be_zc_de_10y"))],
+            years,
+        )
+    };
+    let mut seen = (0, 0);
+    for q in sheet.quotes.iter().filter(|q| q.issuer == Issuer::Germany) {
+        match &q.linker {
+            None => {
+                seen.0 += 1;
+                // 0.6 bp at most today; leaving the Bund z-spread in the €STR curve adds 3.5 bp
+                // on DBR30.
+                assert!(close(q.annual_yield, bund(q.years), 0.0002), "{q:?}");
+            }
+            Some(l) => {
+                seen.1 += 1;
+                let be = be(q.years);
+                // 2.5 bp at most today (DBRI30, below the 5y the snapshot holds flat).
+                assert!(close(l.adjusted_breakeven, be, 0.0004), "{q:?} vs {be}");
+            }
+        }
+    }
+    assert!(seen.0 > 0 && seen.1 > 0, "{seen:?}");
+}

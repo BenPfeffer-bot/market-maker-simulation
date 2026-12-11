@@ -17,7 +17,7 @@ pub const N_FEATURES: usize = 4 * BUCKETS + BUCKETS + 5;
 /// Number of knobs a [`Mlp`] outputs: lean and fade by bucket, then take margin, width, requote.
 pub const N_KNOBS: usize = 2 * BUCKETS + 3;
 /// Largest hidden layer a weights file may declare: the trainer uses 8 to 16; a bound keeps a
-/// corrupt file from asking for a huge allocation (review L2, 2026-11-30).
+/// corrupt file from asking for a huge allocation.
 pub const MAX_HIDDEN: usize = 256;
 
 /// Where each feature sits in [`Features`]. Every one is something the trader sees on the screen
@@ -123,7 +123,7 @@ pub struct Knobs {
 /// The requote period that [`Knobs::requote`] multiplies: an unseated dealer's, ms.
 pub const REQUOTE_UNIT_MS: i64 = 10_000;
 
-/// Ranges of the knobs a [`Mlp`] outputs (design doc).
+/// Ranges of the knobs a [`Mlp`] outputs.
 pub const LEAN_RANGE: (f64, f64) = (0.0, 1.0);
 pub const FADE_RANGE: (f64, f64) = (0.0, 1.0);
 pub const TAKE_RANGE: (f64, f64) = (0.5, 1.5);
@@ -601,7 +601,7 @@ mod tests {
         let p: Vec<f64> = (0..Mlp::n_params(4))
             .map(|i| awkward[i % awkward.len()] * (1.0 + i as f64 / 7.0))
             .collect();
-        // Quotes and a backslash still round-trip; a name is one word (review M1).
+        // Quotes and a backslash still round-trip; a name is one word.
         let mlp = Mlp::from_params(4, &p).named("KDM-\"es\"\\2026");
         let text = mlp.to_toml();
         let back = Mlp::from_toml(&text).unwrap();
@@ -635,7 +635,7 @@ mod tests {
 
     #[test]
     fn an_absurd_hidden_size_is_refused_before_allocating() {
-        // Review L2: `hidden = 10^18` used to panic with "capacity overflow".
+        // `hidden = 10^18` used to panic with "capacity overflow".
         let text = Mlp::from_params(2, &vec![0.0; Mlp::n_params(2)]).to_toml();
         let huge = text.replace("hidden = 2", "hidden = 1000000000000000000");
         assert!(Mlp::from_toml(&huge).unwrap_err().contains("`hidden`"));
@@ -643,7 +643,7 @@ mod tests {
 
     #[test]
     fn a_policy_name_must_be_one_word() {
-        // Review M1: the debrief reads "<bank> policy <name>: ..." and drops names with spaces.
+        // The debrief reads "<bank> policy <name>: ..." and drops names with spaces.
         let text = Mlp::from_params(1, &vec![0.0; Mlp::n_params(1)])
             .named("kdm-es-s1")
             .to_toml();

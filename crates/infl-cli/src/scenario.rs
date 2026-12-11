@@ -1,9 +1,9 @@
-//! `infl-cli scenario validate`.
+//! `infl-cli scenario validate` and `infl-cli scenario import`.
 
 use std::path::{Path, PathBuf};
 
 use infl_scenario::calendar::MacroCalendar;
-use infl_scenario::{Scenario, macro_prints, provenance};
+use infl_scenario::{Scenario, macro_prints, provenance, snapshot};
 
 use crate::{AnyResult, read};
 
@@ -35,6 +35,21 @@ pub fn validate(id: Option<&str>, dir: &Path) -> AnyResult<()> {
     }
 }
 
+/// Vendors the rows `series` of the snapshot `from/file` into the scenario `dir`.
+pub fn import(dir: &Path, from: &Path, file: &str, series: &[String]) -> AnyResult<()> {
+    let s = Scenario::load(dir)?;
+    let sources = read(&from.join("SOURCES.toml"))?;
+    let path = from.join(file);
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let series: Vec<&str> = series.iter().map(String::as_str).collect();
+    let (csv, up) = snapshot::import(&sources, file, &bytes, &series, snapshot::open(&s))?;
+    let vendored = format!("snapshots/{file}");
+    std::fs::create_dir_all(dir.join("snapshots"))?;
+    std::fs::write(dir.join(&vendored), &csv)?;
+    print!("{}", snapshot::entry(&vendored, &up, &csv));
+    Ok(())
+}
+
 fn subdirectories(dir: &Path) -> AnyResult<Vec<PathBuf>> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
@@ -61,7 +76,10 @@ fn problems(dir: &Path, name: &str) -> Vec<String> {
     }
     out.extend(macro_prints::check_day(dir, &s));
     match read(&dir.join("provenance.toml")) {
-        Ok(text) => out.extend(provenance::check(&s, &text)),
+        Ok(text) => {
+            out.extend(provenance::check(&s, &text));
+            out.extend(snapshot::check(dir, &text, &s));
+        }
         Err(e) => out.push(e.to_string()),
     }
     out

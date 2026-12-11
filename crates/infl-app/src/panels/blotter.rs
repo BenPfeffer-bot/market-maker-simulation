@@ -329,7 +329,7 @@ pub fn order_rows(s: &Session) -> Vec<Row> {
         let px = Cell::number(spread_px(o.px), o.px.0 as f64);
         row(o.id, line.to_string(), 1e9 + k as f64, side, px, o.size_mm)
     });
-    // The fixings and the rolls (review C3), after the bonds.
+    // The fixings and the rolls, after the bonds.
     let rates = s.sim().player_rate_orders().into_iter().enumerate();
     let rates = rates.map(|(k, (line, o))| {
         let px = Cell::number(spread_px(o.px), o.px.0 as f64);

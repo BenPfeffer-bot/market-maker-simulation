@@ -13,7 +13,7 @@ use infl_journal::{Header, JournalWriter};
 use infl_sim::debrief::Debrief;
 use infl_sim::hash_events;
 
-/// Attribution tolerance (design doc), EUR.
+/// Attribution tolerance, EUR.
 const TOL: f64 = 1e-6;
 
 fn assert_sums(d: &Debrief, pnl: f64) {

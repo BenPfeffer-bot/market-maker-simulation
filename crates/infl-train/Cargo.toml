@@ -10,7 +10,7 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# Standard library only for third-party code (spec of trader-policies).
+# Standard library only for third-party code.
 [dependencies]
 infl-agents = { workspace = true }
 infl-core = { workspace = true }

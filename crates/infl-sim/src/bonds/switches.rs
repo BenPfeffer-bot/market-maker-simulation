@@ -1,4 +1,4 @@
-//! Switches and flies of bonds (`switches`, iotas spec §4): a book per pair (a fly: per three)
+//! Switches and flies of bonds (`switches`): a book per pair (a fly: per three)
 //! of bonds of one issuer on one index, maturities consecutive, in bp of yield (real or nominal)
 //! or of cash breakeven. Its fills book its bonds at cash prices, DV01-neutral at their mids
 //! ([`switch_leg_px`], [`switch_faces`]); a breakeven switch books each breakeven as its screen
@@ -173,7 +173,7 @@ impl BondDesk {
 }
 
 impl<S: MarketDataSource> Sim<S> {
-    /// With `on`, the bonds of a family have switches (iotas spec §4); needs the bonds, and
+    /// With `on`, the bonds of a family have switches; needs the bonds, and
     /// the nominal switches the nominal book, set before. Off leaves the session as it was. To
     /// be called before the session starts.
     pub fn with_switches(mut self, on: bool) -> Result<Self, String> {

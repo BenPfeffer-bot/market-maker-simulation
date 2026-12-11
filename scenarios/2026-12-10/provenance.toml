@@ -1,0 +1,55 @@
+# Provenance of every number of this scenario, checked by `infl-cli scenario validate`
+# (rules: crates/infl-scenario/src/provenance.rs and, for [[snapshot]], snapshot.rs). The
+# story is in SOURCES.md. Figures of the 9 Dec close are known at midnight Berlin, before the
+# 07:00 open.
+
+[[item]]
+path = "curves.inflation"
+status = "synthetic"
+method = "No public ZCIS quote exists. 1y, 2y, 5y, 10y: zc_synth_hicpxt_* of snapshots/hicpxt_zc_synth_curve.csv (9 Dec 2026 close; Bund€i cash breakevens, iota 0, HICPxT seasonality; 1y and 2y flat from the shortest Bund€i). 3y, 4y, 7y linear between them. 12y to 30y: the 10y plus the 3 March 2026 curve less its 10y."
+
+[[item]]
+path = "curves.discount"
+status = "derived"
+source = "Bundesbank Svensson zero curve, as bund_zc_* of snapshots/bund_curve_observations.csv (the curves repository at 7df1337)"
+published_at = "2026-12-10T00:00+01:00"
+retrieved = "2026-12-11"
+raw_sha256 = "87f9710d23bb11bc26a910990993400af3a15924b117803ea5a596ba778ef3ac"
+method = "EUR STR zero rate = Bund zero rate (9 Dec 2026 close, continuous) less the synthetic Bund z-spread of 3 March 2026 (0 bp to 2y, 8 at 5y, 20 at 10y, 45 at 30y, linear)."
+
+[[item]]
+path = "drivers.brent[06:00-18:30]"
+status = "synthetic"
+method = "No Brent figure of December 2026 read: flat at 77.74, the previous settlement of the 3 March scenario; the seeded bridge moves it."
+
+[[snapshot]]
+file = "snapshots/hicpxt_zc_synth_curve.csv"
+repo = "curves repository"
+commit = "7df1337ca5a65546ed608e3f2ed9ce935b2fb531"
+path = "hicpxt_zc_synth_curve.csv"
+sha256 = "099f0a7cf9aa3994fd004d1d98b350fbed823c5977a24344ef8860f1282c67a0"
+rows_sha256 = "df1ce40f1e3549378e8d3ef40fe846997d8618c55e55c2ed36c39e23edd5e9d1"
+
+[[snapshot]]
+file = "snapshots/breakeven_observations.csv"
+repo = "curves repository"
+commit = "7df1337ca5a65546ed608e3f2ed9ce935b2fb531"
+path = "breakeven_observations.csv"
+sha256 = "ac422eb61edfe94eda46086448c8a502e9951bc27f555801ce18d0d3d211b9e2"
+rows_sha256 = "d408880a1bdaad42bfd58866ebfd29603fc3862caf35fc70e163d9dee0c47f1b"
+
+[[snapshot]]
+file = "snapshots/bund_curve_observations.csv"
+repo = "curves repository"
+commit = "7df1337ca5a65546ed608e3f2ed9ce935b2fb531"
+path = "bund_curve_observations.csv"
+sha256 = "9b125fcb2e407c1feeca9d4a19fa1dbac0ba994051cc46db3b23d01f4dbc6199"
+rows_sha256 = "7957db3eabdbf015fdfeed42196104f4bd87ecaf731458e9f744c8123ce67be7"
+
+[[snapshot]]
+file = "snapshots/egb_spreads_observations.csv"
+repo = "curves repository"
+commit = "7df1337ca5a65546ed608e3f2ed9ce935b2fb531"
+path = "egb_spreads_observations.csv"
+sha256 = "c7105b5a41ce8095c3f70c6472fb35917d979efe54f8e1babfd865afb994b15e"
+rows_sha256 = "6d0ca0f9b5c3e0a8dc872480c3d4586fbce43ff42af0ebd93392d37fb6d2e2bc"

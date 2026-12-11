@@ -256,7 +256,7 @@ impl<S: MarketDataSource> Sim<S> {
     }
 
     /// The player's interests on the platforms in session, but the one `except` would replace
-    /// (platform, line): line, side, EUR mm. The bond and rate limits count them (review C1).
+    /// (platform, line): line, side, EUR mm. The bond and rate limits count them.
     pub(crate) fn player_interests(
         &self,
         except: Option<(u64, PlatformLine)>,

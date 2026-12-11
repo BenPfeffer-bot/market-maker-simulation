@@ -1,0 +1,3 @@
+series_id,ref_period,value,available_at,source_key,vintage,sha256
+be_zc_de_5y,2026-12-09,2.080082124833998,2026-12-09 23:00:00+00:00,hicp_breakeven_de,2026-12-11,ce7b0b596bf8f1eeca9bde85f09d1280cef83de99cb67b06ef3ca266641bc619
+be_zc_de_10y,2026-12-09,2.0859379783703087,2026-12-09 23:00:00+00:00,hicp_breakeven_de,2026-12-11,ce7b0b596bf8f1eeca9bde85f09d1280cef83de99cb67b06ef3ca266641bc619

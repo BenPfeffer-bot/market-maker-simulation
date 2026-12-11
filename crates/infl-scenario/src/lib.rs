@@ -15,6 +15,7 @@
 //!                   [`macro_prints`])
 //!   series.toml     optional published history of the calendar's series, display only (see
 //!                   [`series`])
+//!   snapshots/      optional rows vendored from a curves snapshot (see [`snapshot`])
 //!   SOURCES.md      provenance of every number
 //! ```
 
@@ -29,6 +30,7 @@ pub mod platforms;
 pub mod provenance;
 pub mod series;
 pub mod shipped;
+pub mod snapshot;
 
 use std::collections::BTreeMap;
 use std::path::Path;

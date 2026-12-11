@@ -7,7 +7,7 @@
 //!   over a day the trader keeps its temperament, and only what it sees can move its knobs. It
 //!   also pays `activity_lambda · s²` for trading less than Rules (`Mode::activity_penalty`).
 //! - `Bias`: the output biases only, `w2` staying zero: a constant temperament, tuned (the
-//!   control of `State`, the approach C of the design).
+//!   control of `State`).
 
 use infl_agents::belief::BUCKETS;
 use infl_agents::policy::{

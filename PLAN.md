@@ -338,7 +338,7 @@ scenarios/2026-03-03/
   SOURCES.md        # the human story and the calibration choices
 ```
 
-`infl-cli scenario validate <id|--all>` checks the files and that every number has its item. Fixings are one shared file, `data/fixings/hicpxt_ea_i15.csv`, cut at what was known on the scenario date by the table of release dates; `infl-cli fetch hicpxt` writes dated vintages under `data/vintages/hicpxt_ea/`, which nothing reads yet. Not built: `curves_open.toml`, a per-scenario `fixings.csv`.
+`infl-cli scenario validate <id|--all>` checks the files and that every number has its item. A day may vendor rows of the curves repository's snapshots under `snapshots/` (`infl-cli scenario import`, which refuses a file whose SHA-256 is not the one of the repository's `SOURCES.toml` and keeps only rows available at the open); `[[snapshot]]` entries of `provenance.toml` pin each file (repo, commit, path, SHA-256) and validate re-hashes the rows (first: `scenarios/2026-12-10`). Fixings are one shared file, `data/fixings/hicpxt_ea_i15.csv`, cut at what was known on the scenario date by the table of release dates; `infl-cli fetch hicpxt` writes dated vintages under `data/vintages/hicpxt_ea/`, which nothing reads yet. Not built: `curves_open.toml`, a per-scenario `fixings.csv`.
 
 The journal header pins the inputs: the SHA-256 of `scenario.toml`, `drivers.csv` and the fixings visible at the scenario date. It is not in the event stream; when a re-run diverges it says whether the inputs or the engine changed, and equal streams always win. A played scenario is immutable: better data is a new id (`2026-03-03b`).
 

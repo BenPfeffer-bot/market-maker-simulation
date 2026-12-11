@@ -67,6 +67,9 @@ struct Item {
 struct File {
     #[serde(default)]
     item: Vec<Item>,
+    /// Vendored snapshot files, checked by [`crate::snapshot::check`].
+    #[serde(default, rename = "snapshot")]
+    _snapshot: Vec<toml::Table>,
 }
 
 /// When a figure is used, hence the latest it may have been published.

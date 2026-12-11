@@ -672,8 +672,8 @@ fn a_linker_platform_lists_the_linkers_and_their_breakevens_and_books_them_in_ca
     assert!(e.contains("face"), "{e}");
 }
 
-/// The face limit counts the player's interests with its screen orders, either way round
-/// (review C1); an interest that replaces its own is not counted twice.
+/// The face limit counts the player's interests with its screen orders, either way round;
+/// an interest that replaces its own is not counted twice.
 #[test]
 fn a_bond_interest_counts_in_the_face_limit() {
     let mut sim = with_bonds_at(at(11, 45, 0));
@@ -791,7 +791,7 @@ fn with_the_iotas_a_linker_platform_lists_them_and_books_their_swaps() {
     };
     assert_eq!(count(&sim.take_events(), iota), 1);
     assert!(sim.player_book().positions().iter().any(|(_, mm)| *mm < 0));
-    // Its swaps are an auction's fills, whichever side the player is on (review C2).
+    // Its swaps are an auction's fills, whichever side the player is on.
     let auction = |sim: &Session| {
         let trades = sim.player_book().trades().iter();
         let swaps: Vec<_> = trades
@@ -849,7 +849,7 @@ fn with_the_switches_a_linker_platform_lists_them_and_books_their_bonds() {
     assert!(face("OATEI36") == 10 && face("OATEI29") < 0);
 }
 
-/// The 500mm of a rate line count the player's interests with its book orders (review C1).
+/// The 500mm of a rate line count the player's interests with its book orders.
 #[test]
 fn a_rate_interest_counts_in_the_line_limit() {
     let dir = root().join("scenarios");

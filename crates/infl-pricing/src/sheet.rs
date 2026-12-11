@@ -264,7 +264,13 @@ impl BondMarket {
     ) -> Result<BondQuote, PricingError> {
         let (curve, data) = match x.index {
             LinkerIndex::HicpXt => (&curves.hicpxt, &self.inputs.hicpxt),
-            LinkerIndex::FrCpiXt => (&curves.frcpixt, &self.inputs.frcpixt),
+            LinkerIndex::FrCpiXt => (
+                curves
+                    .frcpixt
+                    .as_ref()
+                    .ok_or_else(|| missing(t, "FRCPIxT curve"))?,
+                &self.inputs.frcpixt,
+            ),
         };
         let flows = Cashflows::new(t, self.settle)?;
         let years = flows.years_to_maturity();
@@ -344,7 +350,8 @@ struct Priced {
 struct Curves {
     discount: DiscountCurve,
     hicpxt: InflationCurve,
-    frcpixt: InflationCurve,
+    /// Only when an FRCPIxT linker is listed: a day may have no FRCPIxT fixing at its base.
+    frcpixt: Option<InflationCurve>,
     /// Move of the iotas since the opening.
     iota_move: SpreadCurve,
     /// Settlement the carry runs to, and the rate it is financed at.
@@ -398,7 +405,17 @@ impl Curves {
         let growth = discount.df(market.settle) / discount.df(horizon);
         Ok(Self {
             hicpxt: build(swaps.to_vec(), &inputs.hicpxt)?,
-            frcpixt: build(french.collect(), &inputs.frcpixt)?,
+            frcpixt: market
+                .setup
+                .bonds
+                .iter()
+                .any(|b| {
+                    b.indexation
+                        .as_ref()
+                        .is_some_and(|x| x.index == LinkerIndex::FrCpiXt)
+                })
+                .then(|| build(french.collect(), &inputs.frcpixt))
+                .transpose()?,
             iota_move,
             horizon,
             repo: (growth - 1.0) / period + BP * levels.repo_spread_bp,

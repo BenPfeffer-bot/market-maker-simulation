@@ -7,7 +7,7 @@ use infl_core::{Bp8, CpiIndex, Instrument, Party, Side, SimTime, Tenor};
 use infl_curves::{CurveError, DiscountCurve, FixingSeries, InflationCurve, Seasonality};
 use infl_pricing::{Direction, FrZcis, PricingError, Zcis};
 
-/// Risk buckets in years (PLAN_PROMPT.md).
+/// Risk buckets in years.
 pub const BUCKETS: [u32; 6] = [2, 5, 10, 15, 20, 30];
 
 /// Splits a tenor's risk over the two neighbouring buckets, linearly in years.

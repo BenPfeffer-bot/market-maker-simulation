@@ -804,7 +804,7 @@ mod tests {
         assert_eq!(titled, lessons);
     }
 
-    /// The lesson of spec §6, in its order, told on the desk without a command of the terminal.
+    /// The lesson, in its order, told on the desk without a command of the terminal.
     #[test]
     fn every_macro_step_has_its_text() {
         let c = Content::for_desk();

@@ -171,6 +171,24 @@ enum ScenarioAction {
         #[arg(long, default_value_os_t = shipped("scenarios"))]
         scenarios_dir: PathBuf,
     },
+    /// Vendor rows of a curves snapshot into a scenario: checks the file's SHA-256 against its
+    /// SOURCES.toml, keeps per series the latest row known at the open, writes
+    /// <id>/snapshots/<file> and prints its [[snapshot]] entry for provenance.toml. The entry's
+    /// repo is the upstream's: write it as "curves repository" before publishing.
+    Import {
+        id: String,
+        /// The snapshots directory, holding SOURCES.toml and the file.
+        #[arg(long)]
+        from: PathBuf,
+        /// The file, e.g. bund_curve_observations.csv.
+        #[arg(long)]
+        file: String,
+        /// Series to keep, comma-separated.
+        #[arg(long, value_delimiter = ',', required = true)]
+        series: Vec<String>,
+        #[arg(long, default_value_os_t = shipped("scenarios"))]
+        scenarios_dir: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -578,6 +596,16 @@ fn main() -> ExitCode {
                     scenarios_dir,
                 },
         }) => scenario::validate(id.as_deref(), &scenarios_dir),
+        Some(Command::Scenario {
+            action:
+                ScenarioAction::Import {
+                    id,
+                    from,
+                    file,
+                    series,
+                    scenarios_dir,
+                },
+        }) => scenario::import(&scenarios_dir.join(id), &from, &file, &series),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

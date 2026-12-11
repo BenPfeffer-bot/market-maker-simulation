@@ -1,7 +1,7 @@
 //! Trading government bonds: which bond, which book, cash prices, and the conventions of the
 //! linker and cash breakeven screens.
 //!
-//! Conventions ((D) placeholders awaiting the desk, bonds design §2 and §7):
+//! Conventions ((D) placeholders awaiting the desk):
 //! - a linker is quoted in real yield and a cash breakeven in bp, both on the quarter of a bp
 //!   (two eighths of [`Bp8`]) (D);
 //! - a linker book is a book of yield where **buying the bond is selling yield**: its bid yield
@@ -114,7 +114,7 @@ pub fn comparator_mm(face_mm: i64, dv01_linker: f64, dv01_comparator: f64) -> i6
     ((face_mm as f64 * dv01_linker / dv01_comparator).round() as i64).max(1)
 }
 
-/// A switch of two bonds of one family, or a fly of three (`switches`, iotas spec §4): bonds
+/// A switch of two bonds of one family, or a fly of three (`switches`): bonds
 /// of one issuer on one index, maturities consecutive. Its price is the long less the short
 /// (a fly's twice the belly less the wings), bp of real yield, of nominal yield or (`book`
 /// [`BondBook::Breakeven`]) of cash breakeven. Buying it buys the long (the belly) and sells the
@@ -215,7 +215,7 @@ pub fn breakeven_leg_yields(linker_mid_bp8: f64, px: Bp8) -> (Bp8, Bp8) {
 }
 
 /// Yields of the (linker, comparator) legs of a breakeven done at `px` when the comparator has a
-/// book (`nominals`, D, nominal book design §6): the comparator at its book's mid in eighths to
+/// book (`nominals`, D): the comparator at its book's mid in eighths to
 /// the nearest quarter, the linker at that less the breakeven, exactly.
 pub fn breakeven_leg_yields_on_comparator(comparator_mid_bp8: f64, px: Bp8) -> (Bp8, Bp8) {
     let comparator = nearest_quarter(comparator_mid_bp8);
@@ -250,7 +250,7 @@ pub fn implied_breakeven_bp(
 }
 
 /// Weights of the ZC pillars a maturity of `years` is read on, linearly in years between the two
-/// around it, the nearest outside (D, nominal book design and iotas spec §1): `pillars` in
+/// around it, the nearest outside (D): `pillars` in
 /// years, increasing. Each weight is (pillar index, weight), the weights summing to one.
 pub fn iota_weights(years: f64, pillars: &[f64]) -> Vec<(usize, f64)> {
     let last = pillars.len() - 1;
@@ -266,14 +266,14 @@ pub fn iota_weights(years: f64, pillars: &[f64]) -> Vec<(usize, f64)> {
     vec![(hi - 1, 1.0 - w), (hi, w)]
 }
 
-/// The iota quoted, bp (D, iotas spec §1, review B1): the cash breakeven `cash_be_bp` less
+/// The iota quoted, bp (D): the cash breakeven `cash_be_bp` less
 /// the ZC breakeven read with `weights` ([`iota_weights`]) on the pillars' marks `marks_bp`,
 /// what [`iota_leg_prices`] books at.
 pub fn iota_quote_bp(cash_be_bp: f64, weights: &[(usize, f64)], marks_bp: &[f64]) -> f64 {
     cash_be_bp - weights.iter().map(|&(p, w)| w * marks_bp[p]).sum::<f64>()
 }
 
-/// Prices of the legs of an iota done at `px` (D, iotas spec §1): each ZC swap at its screen
+/// Prices of the legs of an iota done at `px` (D): each ZC swap at its screen
 /// mid in eighths to the nearest eighth, the cash breakeven at the ZC breakeven read on the
 /// unrounded mids (`(weight, mid)` of each pillar) to the nearest eighth plus the iota.
 pub fn iota_leg_prices(swaps: &[(f64, f64)], px: Bp8) -> (Vec<Bp8>, Bp8) {

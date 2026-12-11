@@ -57,14 +57,14 @@ impl Default for MacroParams {
             beta_es: 0.164,     // (D) joint OLS
             beta_fr_cpi: 0.194, // (D) joint OLS, INSEE CPI in place of FR HICP
             z_clip: 4.0,
-            eia_brent_pct_per_sd: -0.4, // (D) spec §2.2, EIA event study pending
+            eia_brent_pct_per_sd: -0.4, // (D) EIA event study pending
         }
     }
 }
 
 impl MacroParams {
     /// Standard deviation of a kind's surprise (actual − consensus), in its unit. (D) placeholders
-    /// until ≥ 24 public press-reported releases per kind (spec §3).
+    /// until ≥ 24 public press-reported releases per kind.
     pub fn sd(&self, kind: PrintKind) -> f64 {
         use PrintKind::*;
         match kind {

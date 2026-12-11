@@ -93,7 +93,7 @@ fn a_json_column_holds_json_text_even_for_its_strings() {
 
 #[test]
 fn an_export_never_mixes_with_files_already_in_its_directory() {
-    // Review L3: writing into a directory that already held another export kept its other
+    // Writing into a directory that already held another export kept its other
     // tables, so two days could be read as one.
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../infl-cli/tests/fixtures/before_inputs.jsonl");

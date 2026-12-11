@@ -242,7 +242,7 @@ fn link(flow: &mut RevealedFlow, after: &[EventRecord], rfqs: &BTreeMap<u64, Rfq
                 trade_ids,
                 avg_px_bp,
             },
-            // No client trades a fly: none is revealed (design of M7).
+            // No client trades a fly: none is revealed.
             Product::Spread(_) | Product::Fly(_) => FlowOutcome::Spread {
                 trade_ids,
                 avg_px_bp,

@@ -105,7 +105,7 @@ while (my $f = <$c>) {
   my $name = $part[-1];
   if (grep { /\A\./ && !/\A\.(github|cargo)\z/ } @part[0 .. $#part - 1]) { $fail->("private-folder"); next }
   if (grep { /\Adocs\z/i } @part[0 .. $#part - 1]) { $fail->("docs-folder"); next }
-  if ($name =~ /\A([C]LAUDE|[A]GENTS|PLAN_PROMPT)\.md\z/i || $name =~ /\A(REPORT|REVIEW)[^\/]*\.md\z/i) { $fail->("private-document"); next }
+  if ($name =~ /\A([C]LAUDE|[A]GENTS|[P]LAN_PROMPT)\.md\z/i || $name =~ /\A(REPORT|REVIEW)[^\/]*\.md\z/i) { $fail->("private-document"); next }
   if (($name =~ /\A\.env/i && $f ne ".env.example") || $name =~ /\.(pem|key|p8|p12|pfx|jks|keystore)\z/i || $name =~ /\Aid_(rsa|ed25519|ecdsa)/) { $fail->("secret-file"); next }
   if (-l "$src/$f") { $fail->("symlink"); next }
   if (!-f "$src/$f") { $fail->("not-a-file"); next }
@@ -183,7 +183,12 @@ fi
 # Who wrote it, and what is not public and is mentioned.
 rule attribution -Ei '[c]o-authored-by|[g]enerated (with|by|using) \[?([c]laude|[c]opilot|[c]hatgpt|[g]pt|[g]emini|[c]odex|[c]ursor|an? (ai|llm))|noreply@[a]nthropic'
 rule assistant-name -Ei '[c]laude|[a]nthropic|[c]opilot|[c]hatgpt|[o]penai|[c]odex'
-rule private-mention -E '(^|[^A-Za-z0-9_./-])[d]ocs/[a-z]|\.\./[d]ocs/|[.]scratch/|[s]uperpowers/|[Cc]ouncil [s]eat|[Oo]rchestrator, 20'
+rule private-mention -E '(^|[^A-Za-z0-9_./-])[d]ocs/[a-z]|\.\./[d]ocs/|[.]scratch/|[.]team/|[s]uperpowers/|[Cc]ouncil [s]eat|[Oo]rchestrator, 20'
+# Named pointers to the private notes: the brief, sections of a spec or a design, the specs by
+# their topic, their file names; review labels (not Q<n>, the open questions of PLAN.md), and a
+# comment that starts with a bare section (`§ 2(3)` of a public text has its space).
+rule private-mention -Ei '[p]lan_prompt|(^|[^a-z])([s]pec|[d]esign),? §|([s]pec|[d]esign) (doc|of m[0-9])([^a-z]|$)|(^|[^a-z])(iotas|bonds|nominal[- ]book|trader[- ]policies|macro|m[0-9]+[a-z-]*) ([s]pec|[d]esign)([^a-z]|$)|[a-z0-9]-([d]esign|[s]pec)\.md'
+rule private-mention -E '(^|[^A-Za-z])[Rr]eview(ed in|,)? [A-PR-Z][0-9]|(^|[^A-Za-z0-9])[A-PR-Z][0-9]+ of the [r]eview|(^|//[/!]?|#)[[:space:]]*§[0-9]'
 
 # The private words, in the texts and in the names of the files, in the bytes and as text.
 if [ "$public_only" = 0 ]; then

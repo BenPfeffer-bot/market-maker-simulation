@@ -39,7 +39,7 @@ The joint betas are therefore an understatement for a lone print and the consist
 day; (D).
 
 - Each univariate β_c is 2 to 4 times the country's weight: national rates share energy and base effects, so a
-  country's move says much about the others, as the spec's sanity check expects ("weight plus
+  country's move says much about the others, as a sanity check expects ("weight plus
   common shocks").
 - The proxy overstates the response to a **surprise**: monthly changes hold base effects every
   forecaster saw coming, which are common to all countries. Surprises (actual − consensus) would be
@@ -48,5 +48,5 @@ day; (D).
   IT 0.23 vs 0.16, ES 0.16 vs 0.12), sums to 0.92 against the four countries' 0.75 of the basket
   because they also stand for the rest of the euro area.
 - Leaving 2022 out: univariate, DE, FR and IT move by less than one se, ES rises by 1.5 (0.37 to 0.44); joint, every beta moves by less than 1.6 se and the sum by 0.001.
-- FR CPI (the FR swaps' index, spec §2.2) uses the y/y of the FRCPIxT index of
+- FR CPI (the FR swaps' index) uses the y/y of the FRCPIxT index of
   `data/fixings/frcpixt_fr_i15.csv`, unrounded: the published CPI includes tobacco, so this is a proxy.

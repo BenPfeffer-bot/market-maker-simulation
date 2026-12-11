@@ -100,15 +100,15 @@ pub struct Header {
     /// byte for byte what they were.
     #[serde(default, skip_serializing_if = "is_false")]
     pub iotas: bool,
-    /// The fixings had books (`fixings`, iotas spec §2); journals written before they existed
+    /// The fixings had books (`fixings`); journals written before they existed
     /// have no such field: off. Not written when off.
     #[serde(default, skip_serializing_if = "is_false")]
     pub fixings: bool,
-    /// The pillars had roll books (`rolls`, iotas spec §3); off in older journals, not written
+    /// The pillars had roll books (`rolls`); off in older journals, not written
     /// when off.
     #[serde(default, skip_serializing_if = "is_false")]
     pub rolls: bool,
-    /// The bonds of a family had switches (`switches`, needs `bonds`, iotas spec §4); off in
+    /// The bonds of a family had switches (`switches`, needs `bonds`); off in
     /// older journals, not written when off.
     #[serde(default, skip_serializing_if = "is_false")]
     pub switches: bool,

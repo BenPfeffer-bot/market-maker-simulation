@@ -1,0 +1,80 @@
+# Auction platforms of the day: synthetic, every time, name and broker is a placeholder (D),
+# see reference/assumptions.md. Times are CET. Ten a day, a usual number for this market, where
+# most are IL bonds, swaps and nominals: four swap platforms, two of linkers, two of nominals,
+# one of fixings and one of rolls here.
+#
+# invite_min, window_min   the invitation is sent that long before, the window lasts that long
+# kind                     swaps_dark (nothing is shown), swaps_flash (a line with interest
+#                          flashes), il_bonds, nominals, fixings or rolls (all flash). A
+#                          platform lists every line of the session its
+#                          kind holds (decision of 2026-12-09): a swap one the pillars, the
+#                          listed spreads and flies and the FR lines, a linker one each linker
+#                          and its cash breakeven (with bonds on; off, it is not held), a
+#                          nominals one each nominal and each cash breakeven (with the nominal
+#                          book on; off, it is not held), a fixings one the next twelve
+#                          HICPxT prints (with fixings on; off, it is not held), a rolls
+#                          one the roll of each pillar (with rolls on; off, it is not held).
+# broker                   1 to 3
+schema_version = 1
+invite_min = 5
+window_min = 5
+
+[[platform]]
+name = "Swaps"
+kind = "swaps_flash"
+broker = 1
+open = "07:45"
+
+[[platform]]
+name = "Swaps"
+kind = "swaps_dark"
+broker = 2
+open = "08:30"
+
+[[platform]]
+name = "Fixings"
+kind = "fixings"
+broker = 1
+open = "09:30"
+
+[[platform]]
+name = "Nominals"
+kind = "nominals"
+broker = 3
+open = "10:15"
+
+[[platform]]
+name = "Linkers"
+kind = "il_bonds"
+broker = 1
+open = "11:45"
+
+[[platform]]
+name = "Swaps"
+kind = "swaps_dark"
+broker = 2
+open = "13:30"
+
+[[platform]]
+name = "Nominals"
+kind = "nominals"
+broker = 1
+open = "14:30"
+
+[[platform]]
+name = "Linkers"
+kind = "il_bonds"
+broker = 3
+open = "15:30"
+
+[[platform]]
+name = "Rolls"
+kind = "rolls"
+broker = 2
+open = "16:30"
+
+[[platform]]
+name = "Swaps"
+kind = "swaps_dark"
+broker = 3
+open = "17:15"

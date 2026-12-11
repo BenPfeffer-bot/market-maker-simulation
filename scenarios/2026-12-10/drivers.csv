@@ -1,0 +1,6 @@
+# Brent anchors, USD/bbl, CET. SYNTHETIC: no Brent figure of December 2026 was read; flat at
+# the previous settlement of the shipped day of 3 March (77.74), so that only the bridge moves
+# it. The replay source joins anchors with a seeded Brownian bridge. See SOURCES.md.
+time,driver,value
+06:00,brent,77.74
+18:30,brent,77.74

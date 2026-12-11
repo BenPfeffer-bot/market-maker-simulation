@@ -135,7 +135,7 @@ fn eia_jumps(scenario: &Scenario, macro_prints: MacroParams) -> Vec<(SimTime, f6
 
 /// `path` with a jump of `pct` percent at each of `jumps`, faded geometrically to the next anchor:
 /// the curve sees the move at the print through the Brent beta, and every public anchor stays
-/// exact (spec §2.2). A jump after the last anchor holds to the end; one before the first is
+/// exact. A jump after the last anchor holds to the end; one before the first is
 /// dropped (there is no path yet).
 pub fn with_eia_jumps(
     mut path: Vec<(SimTime, f64)>,

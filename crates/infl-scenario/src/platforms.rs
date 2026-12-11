@@ -121,7 +121,7 @@ fn check(raw: RawPlatforms, scenario: &Scenario) -> Result<Vec<PlatformSpec>, St
                 return Err(format!("{a} and {b} overlap and share {i}"));
             }
             // Their lines come with the session, unknown here: a linker and a nominals platform
-            // both list the cash breakevens, two of fixings or of rolls the same lines (review C4).
+            // both list the cash breakevens, two of fixings or of rolls the same lines.
             if shares_session_lines(p.kind, other.kind) {
                 return Err(format!("{a} and {b} overlap and share their lines"));
             }
