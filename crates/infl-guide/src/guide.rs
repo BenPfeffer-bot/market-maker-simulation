@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use infl_core::{EventRecord, SimTime};
 
-use crate::step::{Action, Baseline, Blocked, Step};
+use crate::step::{Action, Baseline, Blocked, Step, Waits};
 use crate::view::{Day, DeskView, Fact, Observer};
 
 /// A short sequence of steps on one mechanism.
@@ -13,7 +13,32 @@ pub struct Lesson {
     pub id: &'static str,
     /// About the check / repeat / spin protocol, to do when brokers are on.
     pub brokers: bool,
+    /// Watches the macro prints of `macro.toml`: played on this training day, `macro` ticked.
+    pub macro_day: Option<&'static str>,
     pub steps: &'static [Step],
+}
+
+impl Lesson {
+    /// Played on the desk only: a step waits for what the terminal does not have (the debrief
+    /// screen, a panel), as the desk's own chapters do.
+    pub fn desk_only(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|s| matches!(s.waits_for, Waits::Did(_)))
+    }
+
+    /// A lesson on the macro prints is played on its day, with them on.
+    pub fn on_its_day(&self, day: &Day) -> bool {
+        self.macro_day
+            .is_none_or(|id| day.macro_prints && day.scenario == id)
+    }
+
+    /// It has what to watch on `day` from `t`: on its day, and for a lesson on the macro prints
+    /// a print still to come before the end of the session.
+    pub fn playable(&self, day: &Day, t: SimTime) -> bool {
+        let to_come = day.next_print(t).is_some_and(|p| p <= day.end);
+        self.on_its_day(day) && (self.macro_day.is_none() || to_come)
+    }
 }
 
 /// Something to show the player.
@@ -167,10 +192,7 @@ impl Guide {
             }
             self.fact(&fact, r.t, v);
         }
-        if v.over {
-            self.leave();
-            return;
-        }
+        // At the close what needs the market is skipped; what is read or done on the desk stays.
         self.settle(v);
         if let Some(r) = &mut self.running
             && !r.hinted
@@ -190,7 +212,7 @@ impl Guide {
             }
         }
         match self.step() {
-            Some(s) if s.waits_for.by_fact(fact) => self.complete(false, v),
+            Some(s) if s.waits_for.by_fact(fact, v) => self.complete(false, v),
             Some(_) if first_print => self.notices.push(Notice::Print),
             _ => {}
         }
@@ -274,12 +296,15 @@ mod tests {
             waits_for,
             hint_after: 60_000,
             before_print: false,
+            spots: &[],
+            maths: None,
         }
     }
 
     static READ_TAKE: Lesson = Lesson {
         id: "read_take",
         brokers: false,
+        macro_day: None,
         steps: &[
             step("read", Waits::Read),
             step("look", Waits::Look(Look::Screen)),
@@ -290,6 +315,7 @@ mod tests {
     static FLASH: Lesson = Lesson {
         id: "flash",
         brokers: false,
+        macro_day: None,
         steps: &[
             Step {
                 before_print: true,
@@ -302,6 +328,7 @@ mod tests {
     static RISKY: Lesson = Lesson {
         id: "risky",
         brokers: false,
+        macro_day: None,
         steps: &[
             step("at_risk", Waits::AtRisk),
             step("two_way", Waits::TwoWay),
@@ -311,6 +338,7 @@ mod tests {
     static QUOTE: Lesson = Lesson {
         id: "quote",
         brokers: false,
+        macro_day: None,
         steps: &[
             step("quote", Waits::Quoted),
             step("settled", Waits::Settled),
@@ -601,13 +629,18 @@ mod tests {
     }
 
     #[test]
-    fn the_close_ends_the_lesson() {
+    fn the_close_skips_what_needs_the_market_and_keeps_the_reading() {
         let mut d = Desk::new();
         let mut g = begin(&RISKY, &d);
         d.over = true;
         d.t = at(18, 30);
         g.update(&[rec(d.t, Event::SessionEnd)], &d.view());
+        let n = g.take_notices();
+        assert_eq!(skipped(&n, "at_risk"), Some(Blocked::DayOver));
+        assert_eq!(skipped(&n, "two_way"), Some(Blocked::DayOver));
+        assert_eq!(g.step().map(|s| s.id), Some("end"));
+        g.act(Action::Next, &d.view());
         assert_eq!(g.step(), None);
-        assert!(!g.is_done("risky"));
+        assert!(!g.is_done("risky"), "two steps were skipped");
     }
 }

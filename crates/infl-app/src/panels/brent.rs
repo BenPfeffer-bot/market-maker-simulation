@@ -9,7 +9,8 @@ use egui::{
     Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke,
     TextFormat, Ui, Vec2, WidgetInfo,
 };
-use infl_core::{DriverId, SimTime};
+use infl_core::{DriverId, MacroPrint, PrintKind, SimTime};
+use infl_market::{MarketParams, ReadAcross};
 
 use super::Viewer;
 use crate::prefs::{Palette, palette};
@@ -514,10 +515,7 @@ fn markers(view: &DeskView, start: SimTime, end: SimTime) -> Vec<Marker> {
     let prints = view.calendar.iter().filter(|c| c.released).map(|c| Marker {
         t: c.t,
         kind: MarkerKind::Print,
-        text: format!(
-            "{:.1} v {:.1} exp  {}",
-            c.print.actual, c.print.consensus, c.print.id
-        ),
+        text: print_text(&c.print),
     });
     let headlines = view.headlines.iter().map(|(t, text)| Marker {
         t: *t,
@@ -530,6 +528,22 @@ fn markers(view: &DeskView, start: SimTime, end: SimTime) -> Vec<Marker> {
         .collect();
     out.sort_by_key(|m| m.t);
     out
+}
+
+/// A print's note: its figures, and for oil inventories (`macro` on) the jump it puts into Brent,
+/// as the engine reads it (`infl_market::ReadAcross`).
+fn print_text(p: &MacroPrint) -> String {
+    let (a, c, id) = (p.actual, p.consensus, &p.id);
+    match p.kind {
+        PrintKind::EiaCrudeStocks => {
+            let shock = ReadAcross::default().take(&MarketParams::default(), p);
+            format!(
+                "{a:+.1} v {c:+.1} mb exp: Brent {:+.2}%  {id}",
+                shock.brent_pct()
+            )
+        }
+        _ => format!("{a:.1} v {c:.1} exp  {id}"),
+    }
 }
 
 /// Change on `base`: absolute and in percent.
@@ -853,6 +867,18 @@ mod tests {
         assert_eq!(got[0].text, "1.9 v 1.7 exp  FLASH");
         assert_eq!(got[1].text, "oil up");
         assert_eq!(markers(&v, hm(6, 0), hm(15, 0)).len(), 3);
+    }
+
+    #[test]
+    fn an_oil_inventories_marker_tells_the_brent_jump() {
+        // A 7.0 mb build against 1.0 expected: +6 mb over sd 3 = +2 sd, times -0.4 % per sd.
+        let eia = MacroPrint {
+            kind: PrintKind::EiaCrudeStocks,
+            actual: 7.0,
+            consensus: 1.0,
+            ..print("EIA")
+        };
+        assert_eq!(print_text(&eia), "+7.0 v +1.0 mb exp: Brent -0.80%  EIA");
     }
 
     struct State {

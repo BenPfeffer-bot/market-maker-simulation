@@ -2,8 +2,12 @@
 
 use std::path::Path;
 
-use egui::{Align, Checkbox, ComboBox, Grid, Id, Key, Layout, RichText, ScrollArea, TextEdit, Ui};
-use infl_core::SimTime;
+use egui::{
+    Align, Button, Checkbox, ComboBox, Grid, Id, Key, Layout, RichText, ScrollArea, TextEdit, Ui,
+};
+use infl_core::{PrintKind, SimTime, Window};
+use infl_data::wire::Lang;
+use infl_scenario::ScheduledPrint;
 use infl_scenario::banks::{BankName, bank_file_from_str, read_banks};
 use infl_sim::pacer::MAX_ACCEL;
 use infl_sim::{Inputs, Pacer};
@@ -13,6 +17,7 @@ use crate::prefs::palette;
 use crate::session::{Pace, SessionPrefs, Setup};
 use crate::store::Saved;
 use crate::tutor::Show;
+use infl_guide::{COURSE, Tutorial};
 
 /// Characters of the player's name.
 const MAX_NAME: usize = 40;
@@ -30,6 +35,14 @@ pub const POLICIES: &str = "trader policies (the other banks' traders run traine
 pub const POLICIES_HOVER: &str = "The traders of the banks that banks.toml gives a policy file \
      set their lean, fade, take margin, width and requote from what they see, instead of their \
      temperament. The debrief tells what each did and why.";
+
+/// The market the tutorial is written for: its seed and its hours, which hold the RFQs, the
+/// auction platforms and the flash the course waits for.
+pub const TUTORIAL_SEED: u64 = 11;
+const TUTORIAL_HOURS: [&str; 2] = ["07:30", "12:00"];
+/// Its day, whatever day the game was opened on: the training day has its flash only in its
+/// macro prints, which the tutorial leaves off.
+pub const TUTORIAL_DAY: &str = "2026-03-03";
 
 /// What the screen says of the banks.
 pub const FICTION: &str = "Bank names are public names and nothing else. Their behaviour, limits \
@@ -77,6 +90,12 @@ pub struct DayPlan {
     pub open: SimTime,
     pub close: SimTime,
     pub prints: Vec<SimTime>,
+    /// The EA headline flash with `macro` ticked, which may be one of the macro prints.
+    pub macro_flash: Option<SimTime>,
+    /// The print times and windows the session's Pacer slows for with `macro` ticked.
+    pub macro_windows: Vec<(SimTime, Window)>,
+    /// After the day's id: `Scenario::synthetic_note` of the day with its macro prints.
+    pub note: &'static str,
     pub auctions: Vec<(SimTime, SimTime)>,
     /// The real names a player can choose.
     pub names: Vec<BankName>,
@@ -85,7 +104,28 @@ pub struct DayPlan {
 
 impl DayPlan {
     pub fn load(dir: &Path, id: &str, fixings: &Path, seed: Option<u64>) -> Result<Self, String> {
-        let (s, seed, sim) = Inputs::load(dir, id, fixings)?.session(seed, true)?;
+        let inputs = Inputs::load(dir, id, fixings)?;
+        let with_macro = inputs.clone().with_macro(dir, true);
+        let (s, seed, sim) = inputs.session(seed, true)?;
+        // A bad macro.toml is told when a session opens with `macro`; until then, the flash.
+        let flash = |prints: &[ScheduledPrint]| {
+            let headline = prints
+                .iter()
+                .filter(|p| p.print.kind == PrintKind::HicpFlashHeadline);
+            headline.map(|p| p.time).min()
+        };
+        let (macro_windows, note, macro_flash) = match with_macro {
+            Ok(on) => {
+                let day = on.day(seed);
+                let windows = Window::by_time(day.prints.iter().map(|p| (p.time, p.importance)));
+                (windows, day.synthetic_note(), flash(&day.prints))
+            }
+            Err(_) => (
+                s.prints.iter().map(|p| (p.time, Window::FLASH)).collect(),
+                s.synthetic_note(),
+                flash(&s.prints),
+            ),
+        };
         // Without the file there are no names, and the game is the same.
         let names = match read_banks(dir) {
             Ok(text) => bank_file_from_str(&text).map_err(|e| e.to_string())?.names,
@@ -96,6 +136,9 @@ impl DayPlan {
             open: s.session_start,
             close: s.session_end,
             prints: s.prints.iter().map(|p| p.time).collect(),
+            macro_flash,
+            macro_windows,
+            note,
             auctions: sim.auction_windows(),
             names,
             seed,
@@ -106,14 +149,18 @@ impl DayPlan {
         SimTime::from_hms(12, 30, 0).clamp(self.open, self.close)
     }
 
-    /// The hours of a part of the day but the player's own; none if the day has no such part.
-    pub fn hours(&self, part: Part) -> Option<(SimTime, SimTime)> {
+    /// The hours of a part of the day but the player's own, with `macro` ticked or not; none if
+    /// the day has no such part.
+    pub fn hours(&self, part: Part, macro_on: bool) -> Option<(SimTime, SimTime)> {
         let cut = |from: SimTime, to: SimTime| (from.max(self.open), to.min(self.close));
         let (from, to) = match part {
             Part::Whole => (self.open, self.close),
             Part::Morning => cut(self.open, self.noonish()),
             Part::Flash => {
-                let print = *self.prints.iter().min()?;
+                let print = match macro_on {
+                    true => self.macro_flash?,
+                    false => *self.prints.iter().min()?,
+                };
                 cut(print.plus(-BEFORE_PRINT), print.plus(AFTER_PRINT))
             }
             Part::Afternoon => cut(self.noonish(), self.close),
@@ -163,11 +210,11 @@ impl Choices {
         }
     }
 
-    /// Start and end.
-    pub fn hours(&self, day: &DayPlan) -> Result<(SimTime, SimTime), String> {
+    /// Start and end, with `macro` ticked or not.
+    pub fn hours(&self, day: &DayPlan, macro_on: bool) -> Result<(SimTime, SimTime), String> {
         if self.part != Part::Own {
             let none = || format!("no such part of the day: {}", self.part.name());
-            return day.hours(self.part).ok_or_else(none);
+            return day.hours(self.part, macro_on).ok_or_else(none);
         }
         let time = |s: &str| -> Result<SimTime, String> {
             s.parse()
@@ -184,9 +231,19 @@ impl Choices {
         Ok((from, to))
     }
 
-    /// The pacer at the start of these hours.
-    fn pacer(&self, day: &DayPlan, (from, to): (SimTime, SimTime), platforms: bool) -> Pacer {
-        let mut p = Pacer::new(from, &day.prints);
+    /// The pacer at the start of these hours, with the windows of the macro prints if `macro_on`.
+    fn pacer(
+        &self,
+        day: &DayPlan,
+        (from, to): (SimTime, SimTime),
+        platforms: bool,
+        macro_on: bool,
+    ) -> Pacer {
+        let prints: Vec<_> = match macro_on {
+            true => day.macro_windows.clone(),
+            false => day.prints.iter().map(|t| (*t, Window::FLASH)).collect(),
+        };
+        let mut p = Pacer::new(from, &prints);
         // A platform slows the market only once joined.
         if self.auctions && !platforms {
             p = p.with_auctions(&day.auctions);
@@ -196,15 +253,54 @@ impl Choices {
     }
 
     /// The acceleration and about how many wall seconds it lasts. `platforms`: the auctions are
-    /// platforms.
-    pub fn estimate(&self, day: &DayPlan, platforms: bool) -> Result<(u32, f64), String> {
-        let hours = self.hours(day)?;
-        let p = self.pacer(day, hours, platforms);
+    /// platforms; `macro_on`: the macro prints are ticked.
+    pub fn estimate(
+        &self,
+        day: &DayPlan,
+        platforms: bool,
+        macro_on: bool,
+    ) -> Result<(u32, f64), String> {
+        let hours = self.hours(day, macro_on)?;
+        let p = self.pacer(day, hours, platforms, macro_on);
         Ok((p.accel(), p.wall_s(hours.1)))
     }
 
+    /// The game of the tutorial: its hours, every option on, at ×1, for no bank.
+    pub fn tutorial(&self) -> Self {
+        Self {
+            player: self.player.clone(),
+            bank: None,
+            part: Part::Own,
+            own: TUTORIAL_HOURS.map(String::from),
+            pace: Pace::Accel(1),
+            auctions: true,
+            spreads: true,
+        }
+    }
+
+    /// The seed and set-up of the tutorial's game.
+    pub fn tutorial_setup(&self, day: &DayPlan) -> Result<(u64, Setup), String> {
+        let prefs = SessionPrefs {
+            brokers: true,
+            platforms: true,
+            quotes: false,
+            policies: false,
+            // The tutorial has a chapter on each.
+            flies: true,
+            frcpi: true,
+            bonds: true,
+            macro_prints: false,
+            ..SessionPrefs::default()
+        };
+        let setup = Setup {
+            scenario: Some(TUTORIAL_DAY.into()),
+            ..self.tutorial().setup(day, prefs, Show::Off)?
+        };
+        Ok((TUTORIAL_SEED, setup))
+    }
+
     pub fn setup(&self, day: &DayPlan, prefs: SessionPrefs, tips: Show) -> Result<Setup, String> {
-        let (from, to) = self.hours(day)?;
+        let (from, to) = self.hours(day, prefs.macro_prints)?;
         let player: String = self.player.trim().chars().take(MAX_NAME).collect();
         Ok(Setup {
             prefs,
@@ -216,6 +312,7 @@ impl Choices {
             to: (to != day.close).then_some(to),
             pace: self.pace,
             tips: Some(format!("{tips:?}").to_lowercase()),
+            ..Setup::default()
         })
     }
 }
@@ -236,6 +333,10 @@ pub struct StartScreen {
     pub message: Option<String>,
     /// Start was asked for: drawn once before the market runs.
     asked: u8,
+    /// The game asked for is the tutorial, from this chapter.
+    pub course: Option<usize>,
+    /// Skipping the tutorial was asked for, not yet confirmed.
+    skipping: bool,
 }
 
 impl StartScreen {
@@ -246,7 +347,8 @@ impl StartScreen {
         if let Some(code) = choices.bank.take_if(|c| !known(c)) {
             message = Some(format!("no bank {code} any more"));
         }
-        if choices.part == Part::Flash && day.hours(Part::Flash).is_none() {
+        let macro_on = saved.session.macro_prints;
+        if choices.part == Part::Flash && day.hours(Part::Flash, macro_on).is_none() {
             choices.part = Part::Whole;
         }
         Self {
@@ -255,14 +357,22 @@ impl StartScreen {
             saved,
             message,
             asked: 0,
+            course: None,
+            skipping: false,
         }
     }
 
     /// One frame. Returns the seed and the set-up once the player starts.
     pub fn show(&mut self, ui: &mut Ui, day: &DayPlan) -> Option<(u64, Setup)> {
         let pal = palette(ui);
-        let ready = self.ready(day);
+        let open = self.saved.tutorial.opens_games();
+        let ready = if open {
+            self.ready(day)
+        } else {
+            Err(String::new())
+        };
         let mut start = false;
+        let mut course = None;
         egui::CentralPanel::default().show(ui, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let width = (WIDTH * pal.scale).min(ui.available_width());
@@ -272,12 +382,25 @@ impl StartScreen {
                     ui.allocate_ui_with_layout(
                         egui::vec2(width, 0.0),
                         Layout::top_down(Align::Min),
-                        |ui| start = self.contents(ui, day, &ready),
+                        |ui| {
+                            if open {
+                                start = self.contents(ui, day, &ready);
+                                ui.add_space(16.0);
+                            }
+                            course = self.tutorial(ui);
+                        },
                     );
                 });
             });
         });
         let enter = ui.input(|i| i.key_pressed(Key::Enter)) && !egui::Popup::is_any_open(ui.ctx());
+        if self.asked == 0 && course.is_some() {
+            self.course = course;
+            self.asked = 1;
+            self.message = Some("the market of the tutorial opens...".into());
+            ui.ctx().request_repaint();
+            return None;
+        }
         if self.asked == 0 && (start || enter) && ready.is_ok() {
             self.asked = 1;
             self.message = Some("the market opens...".into());
@@ -292,9 +415,77 @@ impl StartScreen {
         }
         if self.asked == 2 {
             self.asked = 0;
+            if self.course.is_some() {
+                let setup = self.choices.tutorial_setup(day);
+                if let Err(e) = &setup {
+                    self.course = None;
+                    self.message = Some(e.clone());
+                }
+                return setup.ok();
+            }
             return ready.ok();
         }
         None
+    }
+
+    /// The tutorial: to play or skip before any other game, then to play again. Returns the
+    /// chapter to start at, once asked for.
+    fn tutorial(&mut self, ui: &mut Ui) -> Option<usize> {
+        let pal = palette(ui);
+        let at = self.saved.tutorial.resume_at();
+        if self.saved.tutorial.opens_games() {
+            let text = match &self.saved.tutorial {
+                Tutorial::Running { .. } => format!(
+                    "resume the replay of the tutorial (chapter {} of {})",
+                    at + 1,
+                    COURSE.len()
+                ),
+                _ => "replay the tutorial".into(),
+            };
+            return ui.add(Button::new(text)).clicked().then_some(at);
+        }
+        ui.add_space(24.0);
+        ui.label(RichText::new("TUTORIAL").size(pal.size(26.0)).strong());
+        ui.label(
+            "Before your first game, the tutorial walks you through the desk step by step: \
+             every screen and command of a trading day, and the options to try or skip. It \
+             stops where you leave it and resumes there.",
+        );
+        ui.add_space(12.0);
+        let text = match &self.saved.tutorial {
+            Tutorial::Running { .. } => {
+                format!(
+                    "RESUME THE TUTORIAL (chapter {} of {})",
+                    at + 1,
+                    COURSE.len()
+                )
+            }
+            _ => "START THE TUTORIAL".into(),
+        };
+        let start = Button::new(RichText::new(text).size(pal.size(18.0)).strong());
+        let start = ui.add(start).clicked();
+        ui.add_space(12.0);
+        if self.skipping {
+            ui.label(
+                RichText::new("Skip it? Normal games open, and the tutorial stays here to replay.")
+                    .color(pal.alert),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("yes, skip the tutorial").clicked() {
+                    self.saved.tutorial = Tutorial::Skipped;
+                    self.skipping = false;
+                }
+                if ui.button("no").clicked() {
+                    self.skipping = false;
+                }
+            });
+        } else if ui.button("skip the tutorial").clicked() {
+            self.skipping = true;
+        }
+        if let Some(m) = &self.message {
+            ui.label(RichText::new(m).color(pal.alert));
+        }
+        start.then_some(at)
     }
 
     fn ready(&self, day: &DayPlan) -> Result<(u64, Setup), String> {
@@ -319,7 +510,9 @@ impl StartScreen {
         ui.add_space(24.0);
         ui.label(RichText::new("NEW GAME").size(pal.size(26.0)).strong());
         // Not the title of the day: it tells its prints.
-        ui.label(RichText::new(format!("EUR inflation desk, {}", day.id)).color(pal.dim));
+        ui.label(
+            RichText::new(format!("EUR inflation desk, {}{}", day.id, day.note)).color(pal.dim),
+        );
         ui.add_space(12.0);
         Grid::new("start")
             .num_columns(2)
@@ -344,6 +537,35 @@ impl StartScreen {
                     let platforms = Checkbox::new(&mut self.saved.session.platforms, platforms);
                     ui.add_enabled(self.choices.auctions, platforms);
                     ui.checkbox(&mut self.choices.spreads, "ZC spreads on the screen");
+                    let flies = "ZC flies on the screen (2s5s10s, 5s10s30s)";
+                    ui.checkbox(&mut self.saved.session.flies, flies);
+                    let frcpi = "FR ZC and the FR–EA spread (fr10y, frea10y)";
+                    ui.checkbox(&mut self.saved.session.frcpi, frcpi);
+                    let bonds = "linkers and cash breakevens (DBRI33, OATEI29BE)";
+                    ui.checkbox(&mut self.saved.session.bonds, bonds);
+                    let nominals = "a nominal book (OAT36, DBR33), with the linkers";
+                    let check = Checkbox::new(&mut self.saved.session.nominals, nominals);
+                    ui.add_enabled(self.saved.session.bonds, check);
+                    // One row, as the rate lines': the start button stays in sight.
+                    ui.horizontal(|ui| {
+                        let bonds = self.saved.session.bonds;
+                        let iotas = "iotas (DBRI33IO), with the linkers";
+                        let check = Checkbox::new(&mut self.saved.session.iotas, iotas);
+                        ui.add_enabled(bonds, check);
+                        let switches = "switches and flies (OATEI29/36)";
+                        let check = Checkbox::new(&mut self.saved.session.switches, switches);
+                        ui.add_enabled(bonds, check);
+                    });
+                    // One row: the start screen keeps its button in sight.
+                    ui.horizontal(|ui| {
+                        let fixings = "HICPxT fixings in YoY (mar26)";
+                        ui.checkbox(&mut self.saved.session.fixings, fixings);
+                        let rolls = "ZC rolls (roll10y)";
+                        ui.checkbox(&mut self.saved.session.rolls, rolls);
+                    });
+                    let macro_prints = "macro prints (experimental)";
+                    ui.checkbox(&mut self.saved.session.macro_prints, macro_prints);
+                    wire_lang(ui, &mut self.saved.session);
                     let brokers = "prices given to brokers (show, check, repeat, spin)";
                     ui.checkbox(&mut self.saved.session.brokers, brokers);
                     let quotes = "quote-driven market (experimental)";
@@ -378,7 +600,11 @@ impl StartScreen {
                 ui.end_row();
             });
         ui.add_space(10.0);
-        match self.choices.estimate(day, self.saved.session.platforms) {
+        let session = &self.saved.session;
+        match self
+            .choices
+            .estimate(day, session.platforms, session.macro_prints)
+        {
             Ok((accel, wall)) => {
                 let min = (wall / 60.0).round().max(1.0);
                 let text = format!("starts at ×{accel}, about {min:.0} min");
@@ -436,7 +662,7 @@ impl StartScreen {
     fn part(&mut self, ui: &mut Ui, day: &DayPlan) {
         ui.vertical(|ui| {
             for part in Part::ALL {
-                let hours = day.hours(part);
+                let hours = day.hours(part, self.saved.session.macro_prints);
                 if hours.is_none() && part != Part::Own {
                     continue;
                 }
@@ -493,4 +719,21 @@ fn field(ui: &mut Ui, value: &mut String, label: &str, width: f32) {
     let r = ui.add(field);
     ui.ctx()
         .accesskit_node_builder(r.id, |node| node.set_label(label));
+}
+
+/// The language of the generated wire, beside the macro prints that bring it.
+fn wire_lang(ui: &mut Ui, prefs: &mut SessionPrefs) {
+    ui.add_enabled_ui(prefs.macro_prints, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("    wire in");
+            for (lang, name) in [(Lang::En, "English"), (Lang::Fr, "French")] {
+                let r = ui.selectable_label(prefs.wire_lang == lang, name);
+                ui.ctx()
+                    .accesskit_node_builder(r.id, |n| n.set_label(format!("wire in {name}")));
+                if r.clicked() {
+                    prefs.wire_lang = lang;
+                }
+            }
+        });
+    });
 }

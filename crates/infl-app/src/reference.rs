@@ -14,7 +14,7 @@ use infl_scenario::series::SeriesBook;
 pub const SAMPLE_MS: i64 = 30 * SimTime::SECOND;
 
 /// Oldest mid that stands for the one before an event.
-pub const STALE_MS: i64 = 10 * SimTime::MINUTE;
+pub use infl_sim::debrief::STALE_MS;
 
 /// Years of fixings the seasonality of the sheets is estimated on (assumption, see
 /// `reference/assumptions.md`).
@@ -142,6 +142,8 @@ impl Samples {
         match p.kind {
             PrintKind::HicpFlashHeadline => all.headline = Some(p.surprise()),
             PrintKind::HicpFlashCore => all.core = Some(p.surprise()),
+            // The matrix hover shows EA flash surprises; other prints have their macro card.
+            _ => {}
         }
         self.prints = Some(all);
     }

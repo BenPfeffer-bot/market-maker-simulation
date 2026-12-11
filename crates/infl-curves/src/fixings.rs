@@ -87,6 +87,21 @@ impl FixingSeries {
         }
     }
 
+    /// Fixings known on the morning of `date` by the rule alone: month M from the 1st of M+2.
+    /// For an index without a release table, as INSEE's FRCPI: its final index comes out
+    /// around the middle of M+1 (insee.fr release calendar), so the rule is late by up to two
+    /// weeks, never early.
+    pub fn known_by_m_plus_2(&self, date: NaiveDate) -> Self {
+        Self {
+            values: self
+                .values
+                .iter()
+                .filter(|(m, _)| m.add_months(2).first_day() <= date)
+                .map(|(m, v)| (*m, *v))
+                .collect(),
+        }
+    }
+
     /// Iterator over `(month, level)` in chronological order.
     pub fn iter(&self) -> impl Iterator<Item = (YearMonth, f64)> + '_ {
         self.values.iter().map(|(m, v)| (*m, *v))
@@ -148,6 +163,30 @@ mod tests {
         let s = FixingSeries::from_pairs([(nov, 134.0)]);
         assert_eq!(s.known_as_of(day(2026, 12, 31)).last(), None);
         assert!(s.known_as_of(day(2027, 1, 1)).last().is_some());
+    }
+
+    #[test]
+    fn golden_frcpi_months_are_known_from_the_first_of_m_plus_2() {
+        // INSEE's final January 2026 came out on 18 Feb (data/fixings/SOURCES.md); the rule
+        // shows it from 1 March, whatever the HICP table says.
+        let jan: YearMonth = "2026-01".parse().unwrap();
+        let s = FixingSeries::from_pairs([(jan, 119.30468)]);
+        assert_eq!(s.known_by_m_plus_2(day(2026, 2, 28)).last(), None);
+        assert_eq!(
+            s.known_by_m_plus_2(day(2026, 3, 1)).last(),
+            Some((jan, 119.30468))
+        );
+        let fr =
+            FixingSeries::from_csv_str(include_str!("../../../data/fixings/frcpixt_fr_i15.csv"))
+                .unwrap();
+        assert_eq!(
+            fr.known_by_m_plus_2(day(2026, 3, 3))
+                .last()
+                .unwrap()
+                .0
+                .to_string(),
+            "2026-01"
+        );
     }
 
     #[test]

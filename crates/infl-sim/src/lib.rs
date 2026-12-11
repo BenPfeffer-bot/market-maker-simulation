@@ -29,37 +29,47 @@
 pub mod auctions;
 pub mod axes;
 mod banks;
+mod bonds;
 pub mod brokers;
 pub mod debrief;
+mod flies;
 mod flow;
+mod frcpi;
 pub mod inputs;
 pub mod pacer;
 pub mod platform_tape;
 pub mod platforms;
 mod quotes;
+mod rate_books;
 mod spreads;
 pub mod talk;
 pub use auctions::{AuctionLine, AuctionView};
 pub use axes::{AxeView, EnquiryView};
 pub use banks::read_policies;
+pub use bonds::{
+    BondPosition, BondRisk, BondScreen, MAX_BOND_FACE_MM, NominalScreen, SwitchScreen,
+};
 pub use brokers::{CheckView, PlayerQuestion, ShowView};
 pub use inputs::{Inputs, diverged};
 pub use pacer::Pacer;
 pub use platform_tape::{PlatformTape, TapeLine};
 pub use platforms::{PlatformPhase, PlatformRow, PlatformStatus, PlatformView, PlayerAuction};
+pub use rate_books::{MAX_RATE_MM, RateScreen};
 pub use talk::WorkupView;
 
+use flies::FlyMarket;
 use flow::FlowLedger;
 use infl_agents::params::idb_width_bp;
 use infl_agents::{Action, Agents, KnownPrint, MarketView, Top};
 use infl_core::rng::StreamHash;
 use infl_core::{
-    Bp8, Command, Event, EventRecord, Instrument, Moot, Party, PrintKind, Side, SimTime,
+    Bp8, Command, Event, EventRecord, Instrument, Moot, Party, PrintKind, Side, SimTime, Window,
+    rng::stream_seed,
 };
 use infl_curves::FixingSeries;
 use infl_data::{ReplayParams, ReplaySource};
 use infl_market::impact::ImpactParams;
-use infl_market::{MarketDataSource, MarketEngine, MarketInput, MarketParams};
+use infl_market::{MarketDataSource, MarketEngine, MarketInput, MarketParams, ReadAcross};
 use infl_risk::{
     Book, HeadOfDesk, Limits, LimitsConfig, Pv01Table, TradeRecord, TradeRole, TradeVenue,
 };
@@ -69,6 +79,9 @@ use infl_venue::{
     Answer, BrokerDesk, Fill, MatchSession, Order, OrderBook, Reply, RfqEngine, RfqOutcome,
     VenueError,
 };
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+use rand_distr::{Distribution, StandardNormal};
 use spreads::SpreadMarket;
 
 /// The player's market orders and limits further than this from the last mid, on the wrong
@@ -97,6 +110,8 @@ pub struct SimConfig {
     pub brokers: bool,
     /// Quotes make the market: there is no latent fair (see `quotes.rs`).
     pub quotes: bool,
+    /// The broker quotes ZC flies.
+    pub flies: bool,
 }
 
 /// Market just before a trade, so without its own impact.
@@ -185,14 +200,28 @@ pub struct Sim<S: MarketDataSource> {
     bank_books: std::collections::BTreeMap<Party, Book>,
     /// Prices given to brokers and not shown yet.
     brokers: BrokerDesk,
-    /// Scheduled prints, around which nothing is checked.
-    prints: Vec<SimTime>,
+    /// Scheduled prints, one per time with the strictest window: around them nothing is checked.
+    prints: Vec<(SimTime, Window)>,
+    /// The index prints against the opening curve, for the debrief (`debrief/prints.rs`).
+    priced_prints: Vec<debrief::PricedPrint>,
     /// What the brokers say, and the work-ups.
     talk: talk::Talk,
     /// The auction platforms of the day, off by default.
     platforms: platforms::Platforms,
     /// The brokers' curves, if quotes make the market (from the start).
     quotes: Option<quotes::QuoteMarket>,
+    /// The listed flies, none if they are off.
+    flies: Vec<FlyMarket>,
+    fly_owner: std::collections::BTreeMap<u64, (Party, usize)>,
+    /// The FRCPI market, off by default (`frcpi.rs`).
+    fr: Option<frcpi::FrMarket>,
+    /// Linkers and cash breakevens, with bonds on (see `bonds.rs`).
+    bonds: Option<Box<bonds::BondDesk>>,
+    /// The fixings and the rolls, with `fixings` or `rolls` on (see `rate_books.rs`).
+    rate_books: Option<Box<rate_books::RateDesk>>,
+    /// The macro prints of `macro.toml` are on (header flag `macro`): only the debrief reads it,
+    /// the prints themselves are in the source like any other.
+    macro_prints: bool,
 }
 
 /// Loads scenario `id` from `dir` and the fixing history from `fixings`, then builds a
@@ -235,29 +264,32 @@ pub fn build_session(
         spreads: false,
         brokers: false,
         quotes: false,
+        flies: false,
     };
     let market = MarketEngine::new(
-        params,
+        params.clone(),
         &scenario.inflation_open,
         scenario.session_start,
         seed,
     );
-    let source = ReplaySource::new(scenario, seed, ReplayParams::for_scenario(scenario));
-    let prints: Vec<KnownPrint> = scenario
-        .prints
-        .iter()
-        .filter(|p| p.print.kind == PrintKind::HicpFlashHeadline)
-        .map(|p| KnownPrint {
-            time: p.time,
-            surprise: p.print.surprise(),
-        })
-        .collect();
-    let agents = Agents::default_population(seed, scenario.inflation_open.len(), &prints);
+    let replay = ReplayParams {
+        macro_prints: params.macro_prints,
+        ..ReplayParams::for_scenario(scenario)
+    };
+    let source = ReplaySource::new(scenario, seed, replay);
+    let prints = known_prints(scenario, seed, &params);
+    let windows = Window::by_time(scenario.prints.iter().map(|p| (p.time, p.importance)));
+    let agents = Agents::default_population(seed, scenario.inflation_open.len(), &windows, &prints);
+    // The head of desk warns ahead of the market movers: the EA flash, and macro prints of
+    // importance 3 (D).
     let releases = scenario
         .prints
         .iter()
-        .filter(|p| p.print.kind == PrintKind::HicpFlashHeadline)
-        .map(|p| (p.time, "Flash HICP".to_string()))
+        .filter(|p| p.importance >= 3 && p.print.kind != PrintKind::HicpFlashCore)
+        .map(|p| match p.print.kind {
+            PrintKind::HicpFlashHeadline => (p.time, infl_risk::hod::FLASH.to_string()),
+            k => (p.time, k.label().to_string()),
+        })
         .collect();
     let mut sim = Sim::new(
         cfg,
@@ -268,8 +300,74 @@ pub fn build_session(
         LimitsConfig::default(),
         HeadOfDesk::new(releases),
     );
-    sim.prints = scenario.prints.iter().map(|p| p.time).collect();
+    sim.prints = windows;
+    sim.priced_prints = debrief::priced_prints(scenario, fixings);
     Ok(sim)
+}
+
+/// The informed fund's signal of a macro print correlates this much with its surprise (D).
+const INFORMED_CORR: f64 = 0.5;
+
+/// What the macro funds know of the day's prints, in EA-equivalent headline pp, read in order
+/// (`infl_market::ReadAcross`): the EA flash headline exactly, as always; a macro print of
+/// importance ≥ 2 as a noisy signal `s + ε` of correlation [`INFORMED_CORR`], on the stream
+/// `informed/<id>`, leaned on beyond half an sd, from 45 or 15 min ahead (importance 3 or 2) and
+/// chased 30 or 10 min after. The EA core flash and EIA crude stocks (Brent) are not.
+fn known_prints(scenario: &Scenario, seed: u64, params: &MarketParams) -> Vec<KnownPrint> {
+    let mut read = ReadAcross::default();
+    let mut out = Vec::new();
+    // The national flashes out since the last EA flash: (time, β_c·s_c).
+    let mut nets = Vec::new();
+    for p in &scenario.prints {
+        let known = read.headline_pp;
+        let s = read.take(params, &p.print).ea_headline_pp(params);
+        let kind = p.print.kind;
+        if kind == PrintKind::HicpFlashHeadline {
+            // The fund knows the EA figure; it nets a national flash only once that is public.
+            out.push(KnownPrint {
+                signal: p.print.surprise(),
+                nets: std::mem::take(&mut nets),
+                ..KnownPrint::flash(p.time, s)
+            });
+            continue;
+        }
+        if kind.reads_across() {
+            nets.push((p.time, read.headline_pp - known));
+        }
+        if p.importance < 2 || kind == PrintKind::HicpFlashCore {
+            continue;
+        }
+        let one_sd = infl_core::MacroPrint {
+            actual: p.print.consensus + params.macro_prints.sd(kind),
+            ..p.print.clone()
+        };
+        let sd = ReadAcross::default()
+            .take(params, &one_sd)
+            .ea_headline_pp(params)
+            .abs();
+        if sd <= 0.0 {
+            continue;
+        }
+        let mut rng =
+            ChaCha8Rng::seed_from_u64(stream_seed(seed, &format!("informed/{}", p.print.id)));
+        let z: f64 = StandardNormal.sample(&mut rng);
+        let noise_sd = sd * (1.0 / (INFORMED_CORR * INFORMED_CORR) - 1.0).sqrt();
+        let (lead, chase) = if p.importance >= 3 {
+            (45, 30)
+        } else {
+            (15, 10)
+        };
+        out.push(KnownPrint {
+            time: p.time,
+            surprise: s,
+            signal: s + noise_sd * z,
+            lead_ms: lead * SimTime::MINUTE,
+            chase_ms: chase * SimTime::MINUTE,
+            threshold: 0.5 * sd,
+            nets: Vec::new(),
+        });
+    }
+    out
 }
 
 impl<S: MarketDataSource> Sim<S> {
@@ -291,7 +389,7 @@ impl<S: MarketDataSource> Sim<S> {
             .collect();
         let last_mid_bp8 = open_bp.iter().map(|bp| bp * 8.0).collect();
         let t = cfg.start;
-        let spreads = cfg.spreads;
+        let (spreads, flies) = (cfg.spreads, cfg.flies);
         let sim = Self {
             cfg,
             market,
@@ -329,11 +427,29 @@ impl<S: MarketDataSource> Sim<S> {
             bank_books: Default::default(),
             brokers: BrokerDesk::default(),
             prints: Vec::new(),
+            priced_prints: Vec::new(),
             talk: talk::Talk::default(),
             platforms: platforms::Platforms::default(),
             quotes: None,
+            flies: Vec::new(),
+            fly_owner: Default::default(),
+            fr: None,
+            bonds: None,
+            rate_books: None,
+            macro_prints: false,
         };
-        sim.with_spreads(spreads)
+        sim.with_spreads(spreads).with_flies(flies)
+    }
+
+    /// The day's prints include those of `macro.toml` (see [`crate::Inputs::with_macro`]).
+    pub fn with_macro(mut self, on: bool) -> Self {
+        self.macro_prints = on;
+        self
+    }
+
+    /// Whether the macro prints are on.
+    pub fn macro_on(&self) -> bool {
+        self.macro_prints
     }
 
     /// The session closes at `end`, before the end of the scenario: up to there it is the same
@@ -374,7 +490,11 @@ impl<S: MarketDataSource> Sim<S> {
     pub fn order_book(&self, pillar: usize) -> &OrderBook {
         &self.books[pillar]
     }
+    /// The pillar of an EA outright; none for the FR lines (`frcpi.rs`).
     pub fn pillar_of(&self, instr: Instrument) -> Option<usize> {
+        if !instr.is_hicp() {
+            return None;
+        }
         self.market
             .pillars()
             .iter()
@@ -414,12 +534,18 @@ impl<S: MarketDataSource> Sim<S> {
     /// the market: the composite of the brokers' curves without the player's live prices; once the
     /// session is over, its average over the last half hour (the official mark of the close).
     pub fn mark_bp(&self, instr: Instrument) -> f64 {
+        if let Some(bp) = self.fr_mid_bp(instr) {
+            return bp;
+        }
         let i = self.pillar_of(instr).expect("tradable instrument");
         self.closing_mark_bp(i)
             .unwrap_or_else(|| self.mark_now_bp(instr))
     }
     /// The same, of now whatever the time.
     fn mark_now_bp(&self, instr: Instrument) -> f64 {
+        if let Some(bp) = self.fr_mid_bp(instr) {
+            return bp;
+        }
         let i = self.pillar_of(instr).expect("tradable instrument");
         if let Some(bp) = self.composite_mark_bp(i) {
             return bp;
@@ -428,6 +554,17 @@ impl<S: MarketDataSource> Sim<S> {
             .mid_excluding_bp8(Party::Player)
             .unwrap_or(self.last_mid_bp8[i])
             / 8.0
+    }
+    /// Whether [`Sim::mark_bp`] of `instr` is a price seen now (the others' two-sided quotes, the
+    /// composite, the closing mark), not the last mid an emptied book kept.
+    pub fn is_quoted(&self, instr: Instrument) -> bool {
+        if let Some(book) = self.fr_book(instr) {
+            return book.mid_excluding_bp8(Party::Player).is_some();
+        }
+        let i = self.pillar_of(instr).expect("tradable instrument");
+        self.closing_mark_bp(i).is_some()
+            || self.composite_mark_bp(i).is_some()
+            || self.books[i].mid_excluding_bp8(Party::Player).is_some()
     }
     pub fn player_pnl(&self) -> f64 {
         self.book.pnl(|i| self.mark_bp(i))
@@ -440,6 +577,10 @@ impl<S: MarketDataSource> Sim<S> {
             |i| self.mark_now_bp(i),
             |i, side| self.touch_bp(i, side),
             |from, onto, q| {
+                // Nothing on the FR lines moves the fair (frcpi.rs).
+                if !(from.is_hicp() && onto.is_hicp()) {
+                    return 0.0;
+                }
                 self.impact_params()
                     .cross_bp(from.tenor(), onto.tenor(), q, 0)
             },
@@ -448,6 +589,9 @@ impl<S: MarketDataSource> Sim<S> {
     /// The others' best price on `side` in bp, when their book is two-sided, else the last
     /// one at the end of a step, else half a typical width beside the mark.
     fn touch_bp(&self, instr: Instrument, side: Side) -> f64 {
+        if let Instrument::FrZc(t) = instr {
+            return self.fr_touch_of(t, side, Party::Player);
+        }
         let i = self.pillar_of(instr).expect("tradable instrument");
         match self.books[i]
             .touch_excluding(Party::Player)
@@ -519,11 +663,20 @@ impl<S: MarketDataSource> Sim<S> {
                 MarketInput::Print(p) => Event::MacroRelease(p),
                 MarketInput::Headline(h) => Event::Headline(h),
             };
-            let print = matches!(event, Event::MacroRelease(_));
+            let print = match &event {
+                Event::MacroRelease(p) => Some(p.clone()),
+                _ => None,
+            };
+            if let Some(p) = &print {
+                self.bonds_after_a_print(p);
+                self.rates_after_a_print();
+            }
             self.emit(event);
-            if print {
+            if let Some(p) = &print {
                 self.unseen_since_print.fill(true);
                 self.spreads_after_a_print();
+                self.flies_after_a_print();
+                self.fr_after_a_print(p);
                 self.brokers.end_where(Moot::Print, |_| true);
                 self.cancel_rfqs();
             }
@@ -554,6 +707,10 @@ impl<S: MarketDataSource> Sim<S> {
             }
         }
         self.update_spread_mids();
+        self.update_fly_mids();
+        self.update_fr_mids();
+        self.update_bond_mids();
+        self.update_rate_mids();
         self.update_quotes();
     }
 
@@ -623,12 +780,14 @@ impl<S: MarketDataSource> Sim<S> {
             let legs = legs(self, f.aggressor_side.opposite(), f.size_mm);
             let (books, owners) = (&self.books, &self.order_owner);
             let (spreads, spread_owners) = (&self.spreads, &self.spread_owner);
+            let (flies, fly_owners) = (&self.flies, &self.fly_owner);
             let size_mm = |order_id: u64| {
                 let outright = owners.get(&order_id).map(|(_, i)| &books[*i]);
                 let spread = spread_owners
                     .get(&order_id)
                     .map(|(_, k)| spreads[*k].book());
-                let order = outright.or(spread).and_then(|b| b.get(order_id));
+                let fly = fly_owners.get(&order_id).map(|(_, k)| flies[*k].book());
+                let order = outright.or(spread).or(fly).and_then(|b| b.get(order_id));
                 order.map_or(0, |o| o.size_mm)
             };
             let (who, filled) = (f.passive, f.passive_order);
@@ -734,6 +893,18 @@ impl<S: MarketDataSource> Sim<S> {
         if self.spread_owner.contains_key(&order_id) {
             return self.cancel_spread(by, order_id);
         }
+        if self.fly_owner.contains_key(&order_id) {
+            return self.cancel_fly(by, order_id);
+        }
+        if self.fr_owns(order_id) {
+            return self.fr_cancel(by, order_id);
+        }
+        if self.is_bond_order(order_id) {
+            return self.cancel_bond(by, order_id);
+        }
+        if self.is_rate_order(order_id) {
+            return self.cancel_rate(by, order_id);
+        }
         let (owner, pillar) = *self
             .order_owner
             .get(&order_id)
@@ -836,6 +1007,24 @@ impl<S: MarketDataSource> Sim<S> {
                     limit,
                 } => {
                     let _ = self.aggress_spread(by, spread, side, size_mm, limit);
+                }
+                Action::PostFly {
+                    by,
+                    fly,
+                    side,
+                    px,
+                    size_mm,
+                } => {
+                    let _ = self.post_fly(by, fly, side, px, size_mm);
+                }
+                Action::AggressFly {
+                    by,
+                    fly,
+                    side,
+                    size_mm,
+                    limit,
+                } => {
+                    let _ = self.aggress_fly(by, fly, side, size_mm, limit);
                 }
                 Action::Interest {
                     by,
@@ -1040,11 +1229,22 @@ impl<S: MarketDataSource> Sim<S> {
         }
     }
 
-    /// Outright orders, then spread orders.
+    /// Outright orders, then spread orders, then fly orders, then FR orders, then bond orders,
+    /// then orders on rate lines.
     fn player_order_ids(&self) -> Vec<u64> {
         let outrights = self.player_orders().into_iter().map(|(_, o)| o.id);
         let spreads = self.player_spread_orders().into_iter().map(|(_, o)| o.id);
-        outrights.chain(spreads).collect()
+        let flies = self.player_fly_orders().into_iter().map(|(_, o)| o.id);
+        let fr = self.player_fr_orders().into_iter().map(|(_, o)| o.id);
+        let bonds = self.player_bond_order_ids();
+        let rates = self.player_rate_order_ids();
+        outrights
+            .chain(spreads)
+            .chain(flies)
+            .chain(fr)
+            .chain(bonds)
+            .chain(rates)
+            .collect()
     }
 
     /// Cancels the player's orders, RFQ quotes and auction interests.
@@ -1106,6 +1306,10 @@ impl<S: MarketDataSource> Sim<S> {
         self.pump_brokers();
         self.voice_step();
         self.spread_step();
+        self.fly_step();
+        self.fr_step();
+        self.bond_step();
+        self.rate_step();
         self.platform_step();
     }
 
@@ -1122,6 +1326,7 @@ impl<S: MarketDataSource> Sim<S> {
         if self.quotes.is_none() {
             self.market.step(self.t);
         }
+        self.fr_clock();
         self.drain_inputs();
         self.auction_step();
         self.platform_clock();
@@ -1234,7 +1439,7 @@ impl<S: MarketDataSource> Sim<S> {
             Some(a) if !interest => a.interest_of(me, instr),
             _ => None,
         };
-        let legs = self.pending_legs_mm(instr, side);
+        let legs = self.pending_legs_mm(instr, side) + self.pending_fly_legs_mm(instr, side);
         let shows = self.pending_shows_mm(instr, side);
         orders
             + self.pending_platforms_mm(instr, side)
@@ -1331,6 +1536,9 @@ impl<S: MarketDataSource> Sim<S> {
 
     fn apply_command(&mut self, cmd: &Command) -> Result<(), String> {
         cmd.check()?;
+        if let Some(res) = self.fr_command(cmd) {
+            return res;
+        }
         let me = Party::Player;
         let e = |x: VenueError| x.to_string();
         match *cmd {
@@ -1431,6 +1639,24 @@ impl<S: MarketDataSource> Sim<S> {
             Command::PullPlatform { platform_id, line } => {
                 self.player_pull(Some(platform_id), line)?
             }
+            Command::BondInterest {
+                platform_id,
+                ref code,
+                book,
+                side,
+                size_mm,
+            } => {
+                let line = self.player_bond_line(code, book)?;
+                self.player_interest(platform_id, line, side, size_mm)?
+            }
+            Command::PullBondInterest {
+                platform_id,
+                ref code,
+                book,
+            } => {
+                let line = self.player_bond_line(code, book)?;
+                self.player_pull(platform_id, Some(line))?
+            }
             Command::Axe {
                 instr,
                 side,
@@ -1471,6 +1697,24 @@ impl<S: MarketDataSource> Sim<S> {
                 side,
                 size_mm,
             } => self.player_spread_aggress(spread, side, size_mm)?,
+            Command::PostFly {
+                fly,
+                side,
+                px,
+                size_mm,
+            } => self.player_fly(fly, &[(side, px)], size_mm)?,
+            Command::TwoWayFly {
+                fly,
+                bid,
+                offer,
+                size_mm,
+            } => {
+                let quotes = [(Side::Buy, bid), (Side::Sell, offer)];
+                self.player_fly(fly, &quotes, size_mm)?;
+            }
+            Command::AggressFly { fly, side, size_mm } => {
+                self.player_fly_aggress(fly, side, size_mm)?
+            }
             Command::Show {
                 broker,
                 instr,
@@ -1492,6 +1736,30 @@ impl<S: MarketDataSource> Sim<S> {
             } => self.player_more(workup_id, size_mm, side)?,
             Command::NoMore { workup_id } => self.player_no_more(workup_id)?,
             Command::Join { workup_id } => self.player_joins(workup_id)?,
+            Command::BondPost {
+                ref code,
+                book,
+                side,
+                px,
+                size_mm,
+            } => self.player_bond_post(code, book, side, px, size_mm)?,
+            Command::BondAggress {
+                ref code,
+                book,
+                side,
+                size_mm,
+            } => self.player_bond_aggress(code, book, side, size_mm)?,
+            Command::RatePost {
+                line,
+                side,
+                px,
+                size_mm,
+            } => self.player_rate_post(line, side, px, size_mm)?,
+            Command::RateAggress {
+                line,
+                side,
+                size_mm,
+            } => self.player_rate_aggress(line, side, size_mm)?,
         }
         Ok(())
     }
@@ -3335,5 +3603,131 @@ mod tests {
         assert!(a.total.client_edge > 0.0 && a.total.bid_offer_paid < 0.0);
         assert!(a.total.own_impact.abs() > 1.0);
         assert!((a.total.total() - sim.player_pnl()).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod macro_tests {
+    use super::*;
+    use std::path::Path;
+
+    fn day() -> Scenario {
+        let dir = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scenarios/2026-03-03"
+        ));
+        Scenario::load(dir).unwrap()
+    }
+
+    /// The 3 March day with an EA PPI print of importance 2 at 14:00, `z` sd above its consensus.
+    fn with_ppi(z: f64) -> Scenario {
+        let mut s = day();
+        let sd = MacroParams::default().sd(PrintKind::EaPpi);
+        s.prints.push(infl_scenario::ScheduledPrint {
+            time: SimTime::from_hms(14, 0, 0),
+            reference_month: "2026-01".parse().unwrap(),
+            source: "test".into(),
+            print: infl_core::MacroPrint {
+                id: "PPI".into(),
+                kind: PrintKind::EaPpi,
+                actual: 0.3 + sd * z,
+                consensus: 0.3,
+                prior: 0.3,
+            },
+            importance: 2,
+            status: infl_scenario::macro_prints::Status::Synthetic,
+        });
+        s
+    }
+
+    use infl_market::MacroParams;
+
+    #[test]
+    fn informed_clients_get_the_flash_exactly_and_a_noisy_signal_of_a_macro_print() {
+        let p = MarketParams::default();
+        // The EA flash: its surprise, exactly, as before macro prints.
+        let flash = known_prints(&day(), 1, &p);
+        assert_eq!(flash.len(), 1);
+        assert_eq!(
+            flash[0],
+            KnownPrint::flash(SimTime::from_hms(11, 0, 0), 1.9 - 1.7)
+        );
+        // A PPI print: 1 sd is 0.4·e^(−1/3)/70 pp EA-equivalent; the signal has correlation 0.5
+        // with the surprise over seeds and surprises, leaned on 15 min ahead, chased 10 min.
+        let sd = 0.4 * (-1.0_f64 / 3.0).exp() / 70.0;
+        let (mut xs, mut ys) = (Vec::new(), Vec::new());
+        for seed in 1..=600_u64 {
+            // Surprises of ±0.5, ±1.5 sd in turn: mean zero, sd ≈ 1.1.
+            let z = [-1.5, -0.5, 0.5, 1.5][(seed % 4) as usize];
+            let known = known_prints(&with_ppi(z), seed, &p);
+            let ppi = known
+                .iter()
+                .find(|k| k.time == SimTime::from_hms(14, 0, 0))
+                .unwrap();
+            assert!((ppi.surprise - z * sd).abs() < 1e-12);
+            assert!((ppi.threshold - 0.5 * sd).abs() < 1e-12);
+            assert_eq!((ppi.lead_ms, ppi.chase_ms), (15 * 60_000, 10 * 60_000));
+            xs.push(ppi.surprise);
+            ys.push(ppi.signal);
+        }
+        let n = xs.len() as f64;
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / n;
+        let (mx, my) = (mean(&xs), mean(&ys));
+        let cov: f64 = xs
+            .iter()
+            .zip(&ys)
+            .map(|(x, y)| (x - mx) * (y - my))
+            .sum::<f64>()
+            / n;
+        let var = |v: &[f64], m: f64| v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / n;
+        let corr = cov / (var(&xs, mx) * var(&ys, my)).sqrt();
+        // The noise is set for a 1 sd surprise; these have sd √1.25: corr = 1.118/√(1.25+3) = 0.54.
+        assert!((corr - 0.54).abs() < 0.08, "{corr}");
+    }
+
+    #[test]
+    fn the_ea_signal_nets_only_the_national_flashes_already_out() {
+        // The IT flash at 11:00, β_IT·s_IT = 0.229·(0.4/0.229) = +0.4 pp EA-equivalent, then the
+        // EA flash of the same second, 1.9 vs 1.7: +0.2 pp raw, +0.2 − 0.4 = −0.2 pp net of IT.
+        // At 10:30 IT is not out: the fund expects +0.2. After 11:00 the market has IT: −0.2.
+        let p = MarketParams::default();
+        let mut s = day();
+        let eleven = SimTime::from_hms(11, 0, 0);
+        let s_it = 0.4 / p.macro_prints.beta_it;
+        s.prints.insert(
+            0,
+            infl_scenario::ScheduledPrint {
+                time: eleven,
+                reference_month: "2026-02".parse().unwrap(),
+                source: "test".into(),
+                print: infl_core::MacroPrint {
+                    id: "IT".into(),
+                    kind: PrintKind::ItHicpFlash,
+                    actual: 1.5 + s_it,
+                    consensus: 1.5,
+                    prior: 1.5,
+                },
+                importance: 2,
+                status: infl_scenario::macro_prints::Status::Synthetic,
+            },
+        );
+        let known = known_prints(&s, 1, &p);
+        let ea = known
+            .iter()
+            .find(|k| k.time == eleven && k.lead_ms == 45 * 60_000)
+            .unwrap();
+        assert!((ea.signal - 0.2).abs() < 1e-9, "{}", ea.signal);
+        assert!((ea.signal_at(SimTime::from_hms(10, 30, 0)) - 0.2).abs() < 1e-9);
+        assert!(
+            (ea.signal_at(eleven) - 0.2).abs() < 1e-9,
+            "IT is not out before 11:00:00"
+        );
+        let after = ea.signal_at(SimTime(eleven.0 + 1));
+        assert!((after + 0.2).abs() < 1e-9, "{after}");
+        assert!(
+            (ea.surprise + 0.2).abs() < 1e-9,
+            "chased net of IT: {}",
+            ea.surprise
+        );
     }
 }

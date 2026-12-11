@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::{Inputs, Stop, hash_events, player_commands, replay_commands};
-use infl_core::{AxeEnd, Command, EnquiryEnd, EventRecord, Tenor};
+use infl_core::{AxeEnd, BondBook, Command, EnquiryEnd, EventRecord, Tenor, spread_px_text};
 use infl_data::ReplaySource;
 
 type Session = Sim<ReplaySource>;
@@ -32,14 +32,17 @@ fn run_to(t: SimTime) -> Session {
     sim
 }
 
-/// The front platform (#1, flash, 1y to 5y) just opened, the dealers on it: no step is taken
-/// after this, so what happens there is the test's.
+/// The first platform (#1, flash) just opened, the dealers on it: no step is taken after this, so
+/// what happens there is the test's.
 fn opened() -> Session {
     opened_at(at(7, 45, 0))
 }
 
 fn opened_at(t: SimTime) -> Session {
-    let mut sim = run_to(t);
+    dealers_on(run_to(t))
+}
+
+fn dealers_on(mut sim: Session) -> Session {
     let open = |r: &&mut Run| r.phase == PlatformPhase::Open;
     for r in sim.platforms.runs.iter_mut().filter(open) {
         r.joined = [1, 2, 3].map(Party::Dealer).into();
@@ -99,7 +102,8 @@ fn without_the_flag_nothing_of_it_exists() {
 fn with_it_the_platforms_replace_the_auctions() {
     let mut sim = session_with(42, true);
     assert!(sim.auction_windows().is_empty());
-    assert_eq!(sim.platforms().len(), 10);
+    // The linker, nominals, fixings and rolls platforms are not held without their products.
+    assert_eq!(sim.platforms().len(), 4);
     sim.run_until(at(8, 46, 0), false);
     assert!(sim.auction().is_none());
     let opens = |e: &Event| matches!(e, Event::AuctionOpen { .. });
@@ -156,13 +160,15 @@ fn every_platform_of_the_day_opens_and_closes() {
     let mut sim = session_with(7, true);
     assert_eq!(sim.run_until(at(23, 0, 0), false), Stop::End);
     let events = sim.take_events();
+    // Four: the linker, nominals, fixings and rolls platforms are not held without their
+    // products.
     assert_eq!(
         count(&events, |e| matches!(e, Event::PlatformOpen { .. })),
-        10
+        4
     );
     assert_eq!(
         count(&events, |e| matches!(e, Event::PlatformClose { .. })),
-        10
+        4
     );
     assert!(
         sim.platforms()
@@ -200,18 +206,25 @@ fn the_mids_are_those_of_the_screen_without_the_player() {
 
 #[test]
 fn a_spread_is_frozen_at_the_mid_of_its_own_screen() {
-    let mut sim = run_to(at(9, 29, 59));
-    say(&mut sim, "join 3").unwrap();
+    let mut sim = run_to(at(7, 44, 59));
+    say(&mut sim, "join 1").unwrap();
     let spread = "5s10s".parse().unwrap();
     let mid = sim.spread_book(spread).unwrap().mid_bp8().unwrap();
-    sim.run_until(at(9, 30, 0), false);
-    assert_eq!(row(&sim, 3, "5s10s").mid, Bp8(mid.round() as i64));
-    // Without the broker's spreads there is nothing to freeze: no window.
+    sim.run_until(at(7, 45, 0), false);
+    assert_eq!(row(&sim, 1, "5s10s").mid, Bp8(mid.round() as i64));
+    // Without the broker's spreads they are not frozen: the window has the outrights alone.
     let mut sim = session_with(42, true).with_spreads(false);
-    sim.run_until(at(9, 30, 1), false);
-    assert_eq!(view(&sim, 3).phase, PlatformPhase::Closed);
-    let opened = |e: &Event| matches!(e, Event::PlatformOpen { platform_id: 3, .. });
-    assert_eq!(count(&sim.take_events(), opened), 0);
+    sim.run_until(at(7, 45, 1), false);
+    assert_eq!(view(&sim, 1).phase, PlatformPhase::Open);
+    let outrights_only = |e: &Event| match e {
+        Event::PlatformOpen {
+            platform_id: 1,
+            mids,
+            ..
+        } => mids.len() == 12 && mids.iter().all(|(l, _)| l.instruments().len() == 1),
+        _ => false,
+    };
+    assert_eq!(count(&sim.take_events(), outrights_only), 1);
 }
 
 // ---------- joining ----------
@@ -304,7 +317,8 @@ fn the_player_posts_raises_and_pulls() {
     say(&mut sim, "int #1 2y buy 40").unwrap();
     assert!(say(&mut sim, "int 2y sell 25").is_err(), "opposite");
     assert!(say(&mut sim, "int 2y buy 5").is_err(), "below the minimum");
-    assert!(say(&mut sim, "int 10y buy 25").is_err(), "not on it");
+    let e = say(&mut sim, "int 6y buy 25").unwrap_err();
+    assert!(e.contains("not on an open platform"), "{e}");
     let e = say(&mut sim, "pull 2y").unwrap_err();
     assert!(e.contains("rests until 07:45:10"), "{e}");
     assert!(say(&mut sim, "pull all").is_err());
@@ -313,7 +327,7 @@ fn the_player_posts_raises_and_pulls() {
 
 #[test]
 fn a_dark_platform_shows_no_interest() {
-    for (t, id, flashes) in [(at(8, 30, 0), 2, false), (at(14, 30, 0), 7, true)] {
+    for (t, id, flashes) in [(at(8, 30, 0), 2, false), (at(7, 45, 0), 1, true)] {
         let mut sim = opened_at(t);
         say(&mut sim, &format!("join {id}")).unwrap();
         dealer_posts(&mut sim, 1, id, "10y", Side::Sell, 25);
@@ -375,10 +389,10 @@ fn reduce_only_when_stopped_out() {
     // What rests already counts, but for what is replaced.
     say(&mut sim, "int 2y sell 25").unwrap();
     assert!(say(&mut sim, "offer 2y 226 10").is_err());
-    let mut sim = opened_at(at(9, 30, 0));
-    say(&mut sim, "join 3").unwrap();
+    let mut sim = opened_at(at(7, 45, 0));
+    say(&mut sim, "join 1").unwrap();
     sim.limits.evaluate(&[0.0; 6], 0.0, -1e9);
-    let e = say(&mut sim, "int #3 5s10s buy 10").unwrap_err();
+    let e = say(&mut sim, "int #1 5s10s buy 10").unwrap_err();
     assert!(e.contains("outrights only"), "{e}");
 }
 
@@ -432,22 +446,22 @@ fn an_incoming_interest_is_shared_pro_rata() {
 
 #[test]
 fn a_spread_lands_as_its_two_legs_dv01_neutral() {
-    let mut sim = opened_at(at(9, 30, 0));
-    say(&mut sim, "join 3").unwrap();
-    let frozen = row(&sim, 3, "5s10s").mid;
+    let mut sim = opened_at(at(7, 45, 0));
+    say(&mut sim, "join 1").unwrap();
+    let frozen = row(&sim, 1, "5s10s").mid;
     let pv01 = |sim: &Session, y| {
         let t = Tenor::years(y).unwrap();
         sim.player_book().pv01_table().get(t)
     };
     let short_mm = spread_legs(20, pv01(&sim, 5), pv01(&sim, 10));
     let short_mid = sim.mark_bp(zc(5));
-    dealer_posts(&mut sim, 1, 3, "5s10s", Side::Sell, 20);
+    dealer_posts(&mut sim, 1, 1, "5s10s", Side::Sell, 20);
     let held = |sim: &Session, y| {
         let i = sim.pillar_of(zc(y)).unwrap();
         sim.agents.dealers[0].inventory()[i]
     };
     let before = (held(&sim, 5), held(&sim, 10));
-    say(&mut sim, "int #3 5s10s buy 20").unwrap();
+    say(&mut sim, "int #1 5s10s buy 20").unwrap();
     // Long the 10y, short the 5y, at the frozen spread exactly.
     let book = sim.player_book();
     assert_eq!(
@@ -466,6 +480,463 @@ fn a_spread_lands_as_its_two_legs_dv01_neutral() {
     );
     let lines = crate::debrief::trade_lines(book.trades());
     assert!(lines.len() == 1 && lines[0].is_package(), "{lines:?}");
+}
+
+#[test]
+fn a_fly_lands_as_its_three_legs_dv01_neutral() {
+    let mut sim = session_with(42, true).with_flies(true);
+    sim.run_until(at(7, 45, 0), false);
+    let mut sim = dealers_on(sim);
+    say(&mut sim, "join 1").unwrap();
+    let fly = "5s10s30s";
+    let mid = sim
+        .fly_book(fly.parse().unwrap())
+        .unwrap()
+        .mid_bp8()
+        .unwrap();
+    let frozen = row(&sim, 1, fly).mid;
+    assert_eq!(frozen, Bp8(mid.round() as i64));
+    let pv01 = |sim: &Session, y| {
+        let t = Tenor::years(y).unwrap();
+        sim.player_book().pv01_table().get(t)
+    };
+    let wing = |y| fly_legs(20, pv01(&sim, 10), pv01(&sim, y));
+    let (short_mm, long_mm) = (wing(5), wing(30));
+    let short_mid = sim.mark_bp(zc(5));
+    dealer_posts(&mut sim, 1, 1, fly, Side::Sell, 20);
+    say(&mut sim, "int #1 5s10s30s buy 20").unwrap();
+    // Long the 10y, short both wings, at the frozen fly exactly.
+    let book = sim.player_book();
+    let held = [5, 10, 30].map(|y| book.position(zc(y)));
+    assert_eq!(held, [-short_mm, 20, -long_mm]);
+    let [short, belly, long] = book.trades() else {
+        panic!("{:?}", book.trades())
+    };
+    assert_eq!(infl_core::fly_px(short.px, belly.px, long.px), frozen);
+    assert_eq!(short.px, Bp8((short_mid * 8.0).round() as i64));
+    assert!(matches!(belly.venue, TradeVenue::Fly(_)));
+    assert!(short.venue == belly.venue && belly.venue == long.venue);
+    assert!(book.trades().iter().all(|t| t.role == TradeRole::Auction));
+    let lines = crate::debrief::trade_lines(book.trades());
+    assert!(lines.len() == 1 && lines[0].is_package(), "{lines:?}");
+    // Without the fly screens there is no fly to freeze.
+    let mut sim = session_with(42, true);
+    sim.run_until(at(7, 45, 1), false);
+    let no_fly = |e: &Event| match e {
+        Event::PlatformOpen {
+            platform_id: 1,
+            mids,
+            ..
+        } => !mids.iter().any(|(l, _)| matches!(l, PlatformLine::Fly(_))),
+        _ => false,
+    };
+    assert_eq!(count(&sim.take_events(), no_fly), 1);
+}
+
+/// A session with the FR lines at `t`, the dealers on what is open.
+fn with_frcpi_at(t: SimTime) -> Session {
+    let dir = root().join("scenarios");
+    let fixings = root().join("data/fixings/hicpxt_ea_i15.csv");
+    let fr = root().join("data/fixings/frcpixt_fr_i15.csv");
+    let inputs = Inputs::load(&dir, "2026-03-03", &fixings).unwrap();
+    let inputs = inputs.with_platforms(&dir, true).unwrap();
+    let inputs = inputs.with_frcpi(&dir, &fr, true).unwrap();
+    let mut sim = inputs.session(Some(42), true).unwrap().2.with_spreads(true);
+    sim.run_until(t, false);
+    dealers_on(sim)
+}
+
+#[test]
+fn an_fr_line_is_frozen_at_its_screen_mark_and_booked_as_on_its_screen() {
+    let mut sim = with_frcpi_at(at(7, 44, 59));
+    let [fr, frea] = [Instrument::FrZc, Instrument::FrEa].map(|f| f(Tenor::years(10).unwrap()));
+    let marks = [fr, frea].map(|i| sim.fr_mid_bp(i).unwrap());
+    sim.run_until(at(7, 45, 0), false);
+    let mut sim = dealers_on(sim);
+    say(&mut sim, "join 1").unwrap();
+    let frozen = ["fr10y", "frea10y"].map(|l| row(&sim, 1, l).mid);
+    assert_eq!(frozen, marks.map(|bp| Bp8((bp * 8.0).round() as i64)));
+    dealer_posts(&mut sim, 1, 1, "fr10y", Side::Sell, 20);
+    say(&mut sim, "int fr10y buy 20").unwrap();
+    let book = sim.player_book();
+    assert_eq!(book.position(fr), 20);
+    let [t] = book.trades() else {
+        panic!("{:?}", book.trades())
+    };
+    assert_eq!((t.px, t.role), (frozen[0], TradeRole::Auction));
+    assert!(matches!(t.venue, TradeVenue::Auction(_)));
+    // An FR–EA package: both swaps, equal notionals, FR less EA at the frozen spread.
+    let ea_mid = sim.mark_bp(zc(10));
+    dealer_posts(&mut sim, 2, 1, "frea10y", Side::Buy, 20);
+    say(&mut sim, "int #1 frea10y sell 20").unwrap();
+    let book = sim.player_book();
+    let [_, fr_leg, ea_leg] = book.trades() else {
+        panic!("{:?}", book.trades())
+    };
+    assert_eq!(
+        (fr_leg.instr, fr_leg.side, fr_leg.size_mm),
+        (fr, Side::Sell, 20)
+    );
+    assert_eq!(
+        (ea_leg.instr, ea_leg.side, ea_leg.size_mm),
+        (zc(10), Side::Buy, 20)
+    );
+    assert_eq!(ea_leg.px, Bp8((ea_mid * 8.0).round() as i64));
+    assert_eq!(fr_leg.px.0 - ea_leg.px.0, frozen[1].0);
+    assert_eq!(book.position(fr), 0);
+}
+
+#[test]
+fn without_the_fr_lines_no_platform_lists_them() {
+    let sim = session_with(42, true);
+    let fr = |l: &PlatformLine| l.instruments().iter().any(|i| !i.is_hicp());
+    assert!(sim.platforms().iter().all(|p| !p.lines.iter().any(fr)));
+    let sim = with_frcpi_at(at(7, 0, 0));
+    assert!(sim.platforms().iter().all(|p| p.lines.iter().any(fr)));
+}
+
+/// A session with the bonds at `t`, the dealers on what is open.
+fn with_bonds_at(t: SimTime) -> Session {
+    let dir = root().join("scenarios");
+    let fixings = root().join("data/fixings/hicpxt_ea_i15.csv");
+    let fr = root().join("data/fixings/frcpixt_fr_i15.csv");
+    let inputs = Inputs::load(&dir, "2026-03-03", &fixings).unwrap();
+    let inputs = inputs.with_platforms(&dir, true).unwrap();
+    let inputs = inputs.with_bonds(&dir, &fixings, &fr, true).unwrap();
+    let mut sim = inputs.session(Some(42), true).unwrap().2.with_spreads(true);
+    sim.run_until(t, false);
+    dealers_on(sim)
+}
+
+#[test]
+fn a_linker_platform_lists_the_linkers_and_their_breakevens_and_books_them_in_cash() {
+    // Without the bonds it is not held.
+    let sim = session_with(42, true);
+    assert!(
+        sim.platforms()
+            .iter()
+            .all(|p| p.kind != PlatformKind::IlBonds)
+    );
+    let mut sim = with_bonds_at(at(11, 44, 59));
+    let bond = sim.bond_screen("DBRI33").unwrap().bond;
+    let (linker, be) = (
+        PlatformLine::Bond(bond, BondBook::Linker),
+        PlatformLine::Bond(bond, BondBook::Breakeven),
+    );
+    let mids = [BondBook::Linker, BondBook::Breakeven]
+        .map(|b| sim.bond_platform_mid_bp8(bond, b).unwrap().round() as i64);
+    sim.run_until(at(11, 45, 0), false);
+    let mut sim = dealers_on(sim);
+    let p = view(&sim, 5);
+    assert_eq!(p.kind, PlatformKind::IlBonds);
+    assert_eq!(p.lines.len(), 2 * sim.bond_linkers().len());
+    assert!(p.lines.iter().all(|l| matches!(l, PlatformLine::Bond(..))));
+    say(&mut sim, "join 5").unwrap();
+    let frozen = [linker, be].map(|l| row(&sim, 5, &l.to_string()).mid);
+    assert_eq!(frozen, mids.map(Bp8));
+    sim.take_events();
+    // The player buys the bond at the frozen real yield.
+    dealer_posts(&mut sim, 1, 5, &linker.to_string(), Side::Sell, 10);
+    say(&mut sim, "int dbri33 buy 10").unwrap();
+    let face = |sim: &Session, code: &str| {
+        let risk = sim.player_bond_risk();
+        let p = risk.positions.iter().find(|p| p.code == code);
+        p.map_or(0, |p| p.face_mm)
+    };
+    assert_eq!(face(&sim, "DBRI33"), 10);
+    let bought = |e: &Event| match e {
+        Event::BondTrade { leg, aggressor, .. } => {
+            (leg.bond, leg.yield_px, leg.face_mm, *aggressor)
+                == (bond, frozen[0], 10, Party::Player)
+        }
+        _ => false,
+    };
+    assert_eq!(count(&sim.take_events(), bought), 1);
+    // It sells the breakeven: the linker back, the comparator bought.
+    dealer_posts(&mut sim, 2, 5, &be.to_string(), Side::Buy, 10);
+    say(&mut sim, "int #5 dbri33be sell 10").unwrap();
+    assert_eq!(face(&sim, "DBRI33"), 0);
+    let sold = |e: &Event| match e {
+        Event::BreakevenTrade { px, size_mm, .. } => (*px, *size_mm) == (frozen[1], 10),
+        _ => false,
+    };
+    assert_eq!(count(&sim.take_events(), sold), 1);
+    let comparator = sim.player_bond_risk().positions;
+    assert!(
+        comparator
+            .iter()
+            .any(|p| p.code != "DBRI33" && p.face_mm > 0)
+    );
+    // Beyond the face limit, refused as on the screen.
+    let e = say(&mut sim, "int dbri33 buy 300").unwrap_err();
+    assert!(e.contains("face"), "{e}");
+}
+
+/// The face limit counts the player's interests with its screen orders, either way round
+/// (review C1); an interest that replaces its own is not counted twice.
+#[test]
+fn a_bond_interest_counts_in_the_face_limit() {
+    let mut sim = with_bonds_at(at(11, 45, 0));
+    say(&mut sim, "join 5").unwrap();
+    say(&mut sim, "int dbri33 buy 200").unwrap();
+    say(&mut sim, "int dbri33 buy 240").unwrap();
+    let s = sim.bond_screen("DBRI33").unwrap();
+    let below = spread_px_text(Bp8(s.linker_bid.unwrap().0.0 + 8));
+    let e = say(&mut sim, &format!("bid dbri33 {below} 20")).unwrap_err();
+    assert!(e.contains("beyond"), "{e}");
+    // And the other way, on another linker: a resting bid, then the interest.
+    let s = sim.bond_screen("DBRI30").unwrap();
+    let below = spread_px_text(Bp8(s.linker_bid.unwrap().0.0 + 8));
+    say(&mut sim, &format!("bid dbri30 {below} 200")).unwrap();
+    let e = say(&mut sim, "int dbri30 buy 100").unwrap_err();
+    assert!(e.contains("beyond"), "{e}");
+}
+
+/// A session with the bonds and the nominal book at `t`, the dealers on what is open.
+fn with_nominals_at(t: SimTime) -> Session {
+    let dir = root().join("scenarios");
+    let fixings = root().join("data/fixings/hicpxt_ea_i15.csv");
+    let fr = root().join("data/fixings/frcpixt_fr_i15.csv");
+    let inputs = Inputs::load(&dir, "2026-03-03", &fixings).unwrap();
+    let inputs = inputs.with_platforms(&dir, true).unwrap();
+    let inputs = inputs.with_bonds(&dir, &fixings, &fr, true).unwrap();
+    let inputs = inputs.with_nominals(true).unwrap();
+    let mut sim = inputs.session(Some(42), true).unwrap().2.with_spreads(true);
+    sim.run_until(t, false);
+    dealers_on(sim)
+}
+
+#[test]
+fn a_nominals_platform_lists_the_nominals_and_the_breakevens_and_books_them_in_cash() {
+    // With the bonds but without the nominal book it is not held.
+    let sim = with_bonds_at(at(7, 0, 0));
+    assert!(
+        sim.platforms()
+            .iter()
+            .all(|p| p.kind != PlatformKind::Nominals)
+    );
+    let mut sim = with_nominals_at(at(10, 14, 59));
+    let oat = sim.nominal_screen("OAT36").unwrap().bond;
+    let line = PlatformLine::Bond(oat, BondBook::Linker);
+    let mid = sim.bond_platform_mid_bp8(oat, BondBook::Linker).unwrap();
+    sim.run_until(at(10, 15, 0), false);
+    let mut sim = dealers_on(sim);
+    let p = view(&sim, 4);
+    assert_eq!(p.kind, PlatformKind::Nominals);
+    assert_eq!(
+        p.lines.len(),
+        sim.bond_nominals().len() + sim.bond_linkers().len()
+    );
+    let linker = sim.bond_screen("DBRI33").unwrap().bond;
+    assert!(
+        !p.lines
+            .contains(&PlatformLine::Bond(linker, BondBook::Linker))
+    );
+    assert!(
+        p.lines
+            .contains(&PlatformLine::Bond(linker, BondBook::Breakeven))
+    );
+    say(&mut sim, "join 4").unwrap();
+    let frozen = row(&sim, 4, &line.to_string()).mid;
+    assert_eq!(frozen, Bp8(mid.round() as i64));
+    sim.take_events();
+    // The player buys the nominal at the frozen yield.
+    dealer_posts(&mut sim, 1, 4, &line.to_string(), Side::Sell, 10);
+    say(&mut sim, "int oat36 buy 10").unwrap();
+    let bought = |e: &Event| match e {
+        Event::BondTrade { leg, aggressor, .. } => {
+            (
+                leg.bond,
+                leg.yield_px,
+                leg.face_mm,
+                leg.ratio_e5,
+                *aggressor,
+            ) == (oat, frozen, 10, 100_000, Party::Player)
+        }
+        _ => false,
+    };
+    assert_eq!(count(&sim.take_events(), bought), 1);
+    // A nominal has no breakeven: no such line.
+    let e = say(&mut sim, "int oat36be buy 10").unwrap_err();
+    assert!(e.contains("OAT36BE is not on an open platform"), "{e}");
+}
+
+#[test]
+fn with_the_iotas_a_linker_platform_lists_them_and_books_their_swaps() {
+    let dir = root().join("scenarios");
+    let fixings = root().join("data/fixings/hicpxt_ea_i15.csv");
+    let fr = root().join("data/fixings/frcpixt_fr_i15.csv");
+    let inputs = Inputs::load(&dir, "2026-03-03", &fixings).unwrap();
+    let inputs = inputs.with_platforms(&dir, true).unwrap();
+    let inputs = inputs.with_bonds(&dir, &fixings, &fr, true).unwrap();
+    let inputs = inputs.with_iotas(true).unwrap();
+    let mut sim = inputs.session(Some(42), true).unwrap().2;
+    sim.run_until(at(11, 45, 0), false);
+    let mut sim = dealers_on(sim);
+    let p = view(&sim, 5);
+    assert_eq!(p.lines.len(), 3 * sim.bond_linkers().len());
+    let bond = sim.bond_screen("DBRI33").unwrap().bond;
+    let io = PlatformLine::Bond(bond, BondBook::Iota);
+    assert!(p.lines.contains(&io));
+    say(&mut sim, "join 5").unwrap();
+    let frozen = row(&sim, 5, &io.to_string()).mid;
+    sim.take_events();
+    dealer_posts(&mut sim, 1, 5, &io.to_string(), Side::Sell, 10);
+    say(&mut sim, "int dbri33io buy 10").unwrap();
+    let iota = |e: &Event| match e {
+        Event::IotaTrade {
+            px, size_mm, swaps, ..
+        } => (*px, *size_mm) == (frozen, 10) && !swaps.is_empty(),
+        _ => false,
+    };
+    assert_eq!(count(&sim.take_events(), iota), 1);
+    assert!(sim.player_book().positions().iter().any(|(_, mm)| *mm < 0));
+    // Its swaps are an auction's fills, whichever side the player is on (review C2).
+    let auction = |sim: &Session| {
+        let trades = sim.player_book().trades().iter();
+        let swaps: Vec<_> = trades
+            .filter(|t| matches!(t.venue, infl_risk::TradeVenue::Iota(_)))
+            .collect();
+        !swaps.is_empty()
+            && swaps
+                .iter()
+                .all(|t| t.role == infl_risk::TradeRole::Auction)
+    };
+    assert!(auction(&sim));
+    let bond = sim.bond_screen("DBRI30").unwrap().bond;
+    let io = PlatformLine::Bond(bond, BondBook::Iota);
+    dealer_posts(&mut sim, 2, 5, &io.to_string(), Side::Buy, 10);
+    say(&mut sim, "int dbri30io sell 10").unwrap();
+    assert_eq!(
+        count(&sim.take_events(), |e| matches!(e, Event::IotaTrade { .. })),
+        1
+    );
+    assert!(auction(&sim));
+}
+
+#[test]
+fn with_the_switches_a_linker_platform_lists_them_and_books_their_bonds() {
+    let dir = root().join("scenarios");
+    let fixings = root().join("data/fixings/hicpxt_ea_i15.csv");
+    let fr = root().join("data/fixings/frcpixt_fr_i15.csv");
+    let inputs = Inputs::load(&dir, "2026-03-03", &fixings).unwrap();
+    let inputs = inputs.with_platforms(&dir, true).unwrap();
+    let inputs = inputs.with_bonds(&dir, &fixings, &fr, true).unwrap();
+    let inputs = inputs.with_switches(true).unwrap();
+    let mut sim = inputs.session(Some(42), true).unwrap().2;
+    sim.run_until(at(11, 45, 0), false);
+    let mut sim = dealers_on(sim);
+    let p = view(&sim, 5);
+    let switches = sim.switch_screens();
+    assert_eq!(p.lines.len(), 2 * sim.bond_linkers().len() + switches.len());
+    let s = switches.iter().find(|s| s.code == "OATEI29/36").unwrap();
+    let l = PlatformLine::Switch(s.switch);
+    assert!(p.lines.contains(&l));
+    say(&mut sim, "join 5").unwrap();
+    let frozen = row(&sim, 5, &l.to_string()).mid;
+    sim.take_events();
+    dealer_posts(&mut sim, 1, 5, &l.to_string(), Side::Sell, 10);
+    say(&mut sim, "int oatei29/36 buy 10").unwrap();
+    let switch = |e: &Event| match e {
+        Event::SwitchTrade {
+            px, size_mm, legs, ..
+        } => (*px, *size_mm, legs.len()) == (frozen, 10, 2),
+        _ => false,
+    };
+    assert_eq!(count(&sim.take_events(), switch), 1);
+    let risk = sim.player_bond_risk().positions;
+    let face = |code: &str| risk.iter().find(|p| p.code == code).unwrap().face_mm;
+    assert!(face("OATEI36") == 10 && face("OATEI29") < 0);
+}
+
+/// The 500mm of a rate line count the player's interests with its book orders (review C1).
+#[test]
+fn a_rate_interest_counts_in_the_line_limit() {
+    let dir = root().join("scenarios");
+    let fixings = root().join("data/fixings/hicpxt_ea_i15.csv");
+    let inputs = Inputs::load(&dir, "2026-03-03", &fixings).unwrap();
+    let inputs = inputs
+        .with_platforms(&dir, true)
+        .unwrap()
+        .with_fixing_swaps(true);
+    let mut sim = inputs.session(Some(42), true).unwrap().2;
+    sim.run_until(at(9, 30, 0), false);
+    let mut sim = dealers_on(sim);
+    say(&mut sim, "join 3").unwrap();
+    say(&mut sim, "int #3 jun26 buy 400").unwrap();
+    say(&mut sim, "int #3 jun26 buy 450").unwrap();
+    let mid = row(&sim, 3, "jun26").mid;
+    let below = spread_px_text(Bp8(mid.0 - 8));
+    let e = say(&mut sim, &format!("bid jun26 {below} 100")).unwrap_err();
+    assert!(e.contains("beyond"), "{e}");
+}
+
+#[test]
+fn with_the_fixings_the_fixings_platform_lists_the_twelve_months_and_books_them() {
+    let dir = root().join("scenarios");
+    let fixings = root().join("data/fixings/hicpxt_ea_i15.csv");
+    let off = Inputs::load(&dir, "2026-03-03", &fixings).unwrap();
+    let off = off.with_platforms(&dir, true).unwrap();
+    let on = off.clone().with_fixing_swaps(true);
+    // Without the fixings it has no line: it is not held.
+    let sim = off.session(Some(42), true).unwrap().2;
+    assert!(sim.platforms().iter().all(|p| p.id != 3));
+    let mut sim = on.session(Some(42), true).unwrap().2;
+    sim.run_until(at(9, 30, 0), false);
+    let mut sim = dealers_on(sim);
+    let p = view(&sim, 3);
+    assert_eq!(p.kind, PlatformKind::Fixings);
+    assert_eq!(p.lines.len(), 12);
+    let jun = line("jun26");
+    assert!(p.lines.contains(&jun));
+    say(&mut sim, "join 3").unwrap();
+    let frozen = row(&sim, 3, "jun26").mid;
+    sim.take_events();
+    dealer_posts(&mut sim, 1, 3, "jun26", Side::Sell, 25);
+    say(&mut sim, "int #3 jun26 buy 25").unwrap();
+    let fixing = |e: &Event| match e {
+        Event::RateTrade {
+            px,
+            size_mm,
+            aggressor,
+            ..
+        } => (*px, *size_mm, *aggressor) == (frozen, 25, Party::Player),
+        _ => false,
+    };
+    assert_eq!(count(&sim.take_events(), fixing), 1);
+    let held = sim.rate_screens().into_iter().find(|s| s.line == jun);
+    assert_eq!(held.unwrap().held_mm, 25);
+}
+
+#[test]
+fn with_the_rolls_the_rolls_platform_lists_a_roll_per_pillar_and_books_them() {
+    let dir = root().join("scenarios");
+    let fixings = root().join("data/fixings/hicpxt_ea_i15.csv");
+    let inputs = Inputs::load(&dir, "2026-03-03", &fixings).unwrap();
+    let inputs = inputs.with_platforms(&dir, true).unwrap().with_rolls(true);
+    let mut sim = inputs.session(Some(42), true).unwrap().2;
+    sim.run_until(at(16, 30, 0), false);
+    let mut sim = dealers_on(sim);
+    let p = view(&sim, 9);
+    assert_eq!(p.kind, PlatformKind::Rolls);
+    assert_eq!(p.lines.len(), sim.pillars().len());
+    say(&mut sim, "join 9").unwrap();
+    let frozen = row(&sim, 9, "roll10y").mid;
+    sim.take_events();
+    dealer_posts(&mut sim, 2, 9, "roll10y", Side::Buy, 25);
+    say(&mut sim, "int #9 roll10y sell 25").unwrap();
+    let roll = |e: &Event| match e {
+        Event::RateTrade {
+            px, size_mm, line, ..
+        } => (*px, *size_mm, line.to_string()) == (frozen, 25, "roll10y".into()),
+        _ => false,
+    };
+    assert_eq!(count(&sim.take_events(), roll), 1);
+    let held = sim
+        .rate_screens()
+        .into_iter()
+        .find(|s| s.line == line("roll10y"));
+    assert_eq!(held.unwrap().held_mm, -25);
 }
 
 // ---------- dealers ----------

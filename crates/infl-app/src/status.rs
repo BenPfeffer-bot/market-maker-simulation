@@ -1,6 +1,8 @@
 //! The status line: menus, clock, pace, voice.
 
+use crate::marks::{self, Rank};
 use egui::{Align, Layout, RichText, Sense, Ui, UiBuilder, Vec2};
+use infl_guide::Spot;
 
 use crate::app::{DeskApp, Screen};
 use crate::brokers::Question;
@@ -58,7 +60,7 @@ pub fn facts(s: &Session) -> Facts {
     Facts {
         pnl: format!("PnL {}", eur_k(s.pnl())),
         stop_loss: Facts::stop_loss(
-            s.pnl(),
+            s.swap_pnl(),
             limits.cfg.stop_loss,
             limits.cfg.warn_ratio,
             limits.stopped_out(),
@@ -212,10 +214,12 @@ impl DeskApp {
             let s = &self.session;
             let t = s.sim().time();
             let p = s.pacer();
-            ui.label(RichText::new(t.to_string()).size(pal.size(18.0)).strong());
+            let clock = ui.label(RichText::new(t.to_string()).size(pal.size(18.0)).strong());
             let eff = p.effective_accel(p.released());
             // As wide whatever it is, called by what it says.
             let pace = ui.label(RichText::new(format!("×{eff:<2}")).strong());
+            let both = clock.rect.union(pace.rect);
+            marks::mark(ui, Spot::Pacer, Rank::First, both);
             ui.ctx()
                 .accesskit_node_builder(pace.id, |node| node.set_value(format!("×{eff}")));
             if s.is_over() {
@@ -262,7 +266,7 @@ impl DeskApp {
         let day = if s.is_over() {
             format!("{}  {}", s.scenario().id, s.scenario().title)
         } else {
-            s.scenario().id.clone()
+            format!("{}{}", s.scenario().id, s.scenario().synthetic_note())
         };
         ui.label(RichText::new(day).color(pal.dim));
         ui.separator();

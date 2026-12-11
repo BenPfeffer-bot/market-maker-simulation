@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use infl_core::{BROKERS, Bp8, BrokerId, Instrument, Party, Said, Side, SimTime};
-use rand::Rng;
+use rand::RngExt;
 use rand_chacha::ChaCha8Rng;
 
 use crate::budget::Budget;

@@ -10,13 +10,13 @@
 //! test means the flash is on the test's side, a filled one that it was on the other side.
 
 use infl_core::{Instrument, Party, Side, SimTime};
-use rand::Rng;
+use rand::RngExt;
 use rand_chacha::ChaCha8Rng;
 
 use crate::params::{
     AUCTION_LESSON_BP, AUCTION_LESSON_MS, AUCTION_MAX_MM, AUCTION_POST_DELAY_S, AUCTION_REPOST_MS,
-    AUCTION_TEST_MM, AUCTION_TEST_PROB_PER_S, AUCTION_TEST_S, AUCTION_THRESHOLD_MM,
-    AUCTION_THROUGH, AUCTION_WITHDRAW_PROB_PER_S, idb_width_bp,
+    AUCTION_SLOW_VIEW_MS, AUCTION_TEST_MM, AUCTION_TEST_PROB_PER_S, AUCTION_TEST_S,
+    AUCTION_THRESHOLD_MM, AUCTION_THROUGH, AUCTION_WITHDRAW_PROB_PER_S, idb_width_bp,
 };
 use crate::{Action, MarketView, SeenLine, Top};
 
@@ -83,6 +83,9 @@ pub struct Auctioneer {
     session: Option<u64>,
     lines: Vec<Line>,
     lessons: Vec<Option<Lesson>>,
+    /// Its view smoothed over `AUCTION_SLOW_VIEW_MS`, bp: where the level was before the
+    /// last minute moved it.
+    slow_view_bp: Vec<Option<f64>>,
     /// The most it posts for its inventory, EUR mm.
     pub(crate) max_mm: i64,
 }
@@ -95,6 +98,7 @@ impl Auctioneer {
             session: None,
             lines: vec![Line::default(); n_pillars],
             lessons: vec![None; n_pillars],
+            slow_view_bp: vec![None; n_pillars],
             max_mm: AUCTION_MAX_MM,
         }
     }
@@ -115,6 +119,11 @@ impl Auctioneer {
         own_view_bp: impl Fn(usize) -> f64,
         out: &mut Vec<Action>,
     ) {
+        let keep = (dt_ms as f64 / AUCTION_SLOW_VIEW_MS as f64).min(1.0);
+        for (i, slow) in self.slow_view_bp.iter_mut().enumerate() {
+            let now = own_view_bp(i);
+            *slow = Some(slow.map_or(now, |s| s + (now - s) * keep));
+        }
         let Some(auction) = view.auction else {
             self.session = None;
             return;
@@ -133,7 +142,9 @@ impl Auctioneer {
             if let Some(line) = auction.lines[i] {
                 let instr = Instrument::HicpZc(*tenor);
                 let against = Against::of(line, view.best[i], instr);
-                let dear_bp = line.frozen_mid.as_bp() - own_view_bp(i);
+                let frozen = line.frozen_mid.as_bp();
+                let slow = self.slow_view_bp[i].unwrap_or_else(|| own_view_bp(i));
+                let dear_bp = [frozen - own_view_bp(i), frozen - slow];
                 self.act(
                     i,
                     instr,
@@ -156,7 +167,7 @@ impl Auctioneer {
         instr: Instrument,
         flashing: bool,
         against: Against,
-        dear_bp: f64,
+        dear_bp: [f64; 2],
         inventory_mm: i64,
         t: SimTime,
         dt_ms: i64,
@@ -182,10 +193,14 @@ impl Auctioneer {
             }
             return;
         }
-        // Through its own view the frozen mid would cost more than it is willing to pay to cut
-        // its inventory: likely someone has just pushed the screen to unload here.
+        // Through its own view, now or as it was before the last minute, the frozen mid would
+        // cost more than it is willing to pay to cut its inventory: likely someone has just
+        // pushed the screen to unload here.
         let half = idb_width_bp(instr.tenor().n_years()) / 2.0;
-        let dear = |side: Side| side.sign() as f64 * dear_bp > AUCTION_THROUGH * half;
+        let dear = |side: Side| {
+            let through = dear_bp.map(|bp| side.sign() as f64 * bp);
+            through.into_iter().any(|bp| bp > AUCTION_THROUGH * half)
+        };
         let (side, size_mm, pull_at, text) = if inventory_mm.abs() > AUCTION_THRESHOLD_MM {
             if t < self.lines[i].post_at || against.hurts(reducing) || dear(reducing) {
                 return;

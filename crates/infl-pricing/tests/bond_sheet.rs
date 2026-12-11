@@ -219,6 +219,9 @@ fn no_free_lunch_breakevens_iotas_flies_and_forwards_agree() {
         let l = q.linker.as_ref().unwrap();
         let c = sheet.get(&l.comparator).unwrap();
         assert!((l.breakeven - (c.annual_yield - q.annual_yield)).abs() < 1e-12);
+        let fisher = (1.0 + c.annual_yield) / (1.0 + q.annual_yield) - 1.0;
+        assert!((l.fisher_breakeven - fisher).abs() < 1e-12);
+        assert!((l.real_dv01_per_mm * l.ratio - q.dv01_per_mm).abs() < 1e-6);
         assert!((l.proceeds_iota_bp - (q.proceeds_bp - c.proceeds_bp)).abs() < 1e-9);
         let gap = (l.swap_breakeven - l.breakeven) * 1e4;
         assert!((l.yield_iota_bp - gap).abs() < 1e-9);
@@ -349,7 +352,10 @@ fn a_driver_moves_cash_and_swaps_together() {
     let p = MarketParams::default();
     let drivers = |t: f64| 3.0 * p.brent_beta(t) + p.flash_jump_bp(t, 0.2, 0.0);
     let before = w.market.open().unwrap();
-    let after = w.market.quote(&moved(&w, drivers), &drivers).unwrap();
+    let after = w
+        .market
+        .quote(&moved(&w, drivers), &drivers, &|_| 0.0)
+        .unwrap();
     for (a, b) in before.quotes.iter().zip(&after.quotes) {
         let rate = (b.annual_yield - a.annual_yield) * 1e4;
         let Some((la, lb)) = a.linker.as_ref().zip(b.linker.as_ref()) else {
@@ -376,7 +382,10 @@ fn flow_in_swaps_moves_iotas_and_not_nominals() {
     // 2 bp on every swap that no driver explains: a quarter of it is iota.
     let w = world();
     let before = w.market.open().unwrap();
-    let after = w.market.quote(&moved(&w, |_| 2.0), &|_| 0.0).unwrap();
+    let after = w
+        .market
+        .quote(&moved(&w, |_| 2.0), &|_| 0.0, &|_| 0.0)
+        .unwrap();
     for (a, b) in before.quotes.iter().zip(&after.quotes) {
         if let Some((la, lb)) = a.linker.as_ref().zip(b.linker.as_ref()) {
             assert!((lb.iota_bp - la.iota_bp - 0.5).abs() < 1e-6, "{}", a.code);
@@ -395,16 +404,16 @@ fn the_sheet_is_a_function_of_its_inputs() {
     let drivers = |t: f64| p.brent_beta(t);
     let there = w
         .market
-        .quote(&moved(&w, |t| 1.0 + t / 10.0), &drivers)
+        .quote(&moved(&w, |t| 1.0 + t / 10.0), &drivers, &|_| 0.0)
         .unwrap();
     let again = w
         .market
-        .quote(&moved(&w, |t| 1.0 + t / 10.0), &drivers)
+        .quote(&moved(&w, |t| 1.0 + t / 10.0), &drivers, &|_| 0.0)
         .unwrap();
     assert_eq!(there, again);
     // No path: back at the opening, the opening's sheet.
     assert_eq!(
-        w.market.quote(&w.inputs.swaps, &|_| 0.0).unwrap(),
+        w.market.quote(&w.inputs.swaps, &|_| 0.0, &|_| 0.0).unwrap(),
         w.market.open().unwrap()
     );
 }
@@ -444,4 +453,31 @@ fn a_universe_that_cannot_be_priced_is_refused() {
     let mut inputs = w.inputs.clone();
     inputs.frcpixt.fixings = FixingSeries::default();
     assert!(BondMarket::new(w.setup, inputs).is_err());
+}
+
+#[test]
+fn a_fr_ea_spread_move_reaches_the_frcpi_linkers_only() {
+    // The FR–EA spread 3 bp wider at every tenor (French CPI news): the FRCPIxT curve, EA swaps
+    // + opening spread + 3 bp, projects each OATi flow ≈ 3 bp a year higher, the z-spread to its
+    // nominal stays, so its real yield falls and its cash breakeven rises by ≈ 3 bp. Nominals
+    // and HICPxT linkers do not move at all.
+    let w = world();
+    let before = w.market.open().unwrap();
+    let after = w.market.quote(&w.inputs.swaps, &|_| 0.0, &|_| 3.0).unwrap();
+    let mut frcpi = 0;
+    for ((a, b), t) in before.quotes.iter().zip(&after.quotes).zip(&w.setup.bonds) {
+        let fr = t
+            .indexation
+            .as_ref()
+            .is_some_and(|x| x.index == LinkerIndex::FrCpiXt);
+        if !fr {
+            assert_eq!(a, b, "{}", a.code);
+            continue;
+        }
+        frcpi += 1;
+        let (la, lb) = (a.linker.as_ref().unwrap(), b.linker.as_ref().unwrap());
+        let cash = (lb.breakeven - la.breakeven) * 1e4;
+        assert!((cash - 3.0).abs() < 0.3, "{} {cash}", a.code);
+    }
+    assert!(frcpi > 0, "the universe has an OATi");
 }

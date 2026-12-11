@@ -213,6 +213,10 @@ impl<S: MarketDataSource> Sim<S> {
             mark,
             |instr, side| self.touch_excluding_bp(instr, side, who),
             |from, onto, q| {
+                // Nothing on the FR lines moves the fair (frcpi.rs).
+                if !(from.is_hicp() && onto.is_hicp()) {
+                    return 0.0;
+                }
                 self.impact_params()
                     .cross_bp(from.tenor(), onto.tenor(), q, 0)
             },
@@ -231,6 +235,9 @@ impl<S: MarketDataSource> Sim<S> {
 
     /// [`Sim::mark_now_bp`], without `who`'s own orders.
     fn mark_now_excluding_bp(&self, instr: Instrument, who: Party) -> f64 {
+        if let Some(bp) = self.fr_mark_of(instr, who) {
+            return bp;
+        }
         let i = self.pillar_of(instr).expect("tradable instrument");
         if let Some(bp) = self.composite_mark_bp(i) {
             return bp;
@@ -243,6 +250,9 @@ impl<S: MarketDataSource> Sim<S> {
 
     /// [`Sim::touch_bp`], without `who`'s own orders.
     fn touch_excluding_bp(&self, instr: Instrument, side: Side, who: Party) -> f64 {
+        if let Instrument::FrZc(t) = instr {
+            return self.fr_touch_of(t, side, who);
+        }
         let i = self.pillar_of(instr).expect("tradable instrument");
         match self.books[i].touch_excluding(who).or(self.last_touch[i]) {
             Some((bid, _)) if side == Side::Buy => bid.as_bp(),

@@ -322,7 +322,7 @@ mod tests {
                     auction: None,
                     spreads: &[],
                 };
-                d.on_platforms(&view, 1000, &[], &[axe], &mut out);
+                d.on_platforms(&view, 1000, &[], &[axe], &[], &mut out);
                 let takes = d.takes_quote(&view, zc(1), Side::Sell, Bp8(1760), 25);
                 assert_eq!(takes, short_mm <= 175);
             }

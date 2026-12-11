@@ -10,7 +10,7 @@ pub(crate) fn view(sim: &Sim<ReplaySource>) {
         return;
     }
     for p in sim.platforms() {
-        let lines: Vec<String> = p.lines.iter().map(|l| l.to_string()).collect();
+        let lines: Vec<String> = p.lines.iter().map(|l| sim.line_name(*l)).collect();
         println!(
             "  #{:<2} {} to {}  {:<8} {:<11} {}  {:<18} {}",
             p.id,
@@ -28,13 +28,14 @@ pub(crate) fn view(sim: &Sim<ReplaySource>) {
             let px = r.line.px_text(r.mid);
             println!(
                 "        {flash} {:<7} {px:>9}  {}",
-                r.line,
+                sim.line_name(r.line),
                 own.unwrap_or_default()
             );
         }
         for r in &p.results {
             let px = r.line.px_text(r.px);
-            println!("          {:<7} {px:>9}  {}mm done", r.line, r.size_mm);
+            let line = sim.line_name(r.line);
+            println!("          {line:<7} {px:>9}  {}mm done", r.size_mm);
         }
     }
 }

@@ -74,8 +74,9 @@ pub struct Entry {
     pub size: Option<String>,
     /// Day the figures (consensus, prior) or the auction details were published.
     pub known_on: Option<NaiveDate>,
-    /// Scheduled print of the scenario this entry stands for: the print supplies the
-    /// figures, so the entry carries none.
+    /// Scheduled print of the scenario this entry stands for. A `scenario.toml` print supplies
+    /// the figures, so the entry carries none; a `macro.toml` print's figures are repeated here,
+    /// shown with `macro` off and checked equal by `macro_prints::check_day`.
     pub print_id: Option<String>,
     /// Its history in `series.toml`.
     pub series: Option<String>,
@@ -161,8 +162,8 @@ impl RawEntry {
         if self.kind != EntryKind::Auction && details.iter().any(|x| x.is_some()) {
             return bad("issuer, instruments and size are for an auction only");
         }
-        if self.print_id.is_some() && (self.kind != EntryKind::Data || has_figures) {
-            return bad("print_id is for data, whose figures come from the print");
+        if self.print_id.is_some() && self.kind != EntryKind::Data {
+            return bad("print_id is for data");
         }
         if self.series.is_some() && self.kind != EntryKind::Data {
             return bad("a series is for data only");
@@ -372,7 +373,6 @@ mod tests {
             ("holiday", "issuer = \"x\"", "auction"),
             ("speech", "unit = \"%\"", "data"),
             ("speech", "print_id = \"P\"", "print_id"),
-            ("data", "print_id = \"P\"\nprior = 1.0", "print_id"),
         ] {
             let err = one("2026-03-04", kind, extra).unwrap_err().to_string();
             assert!(err.contains(why), "{kind} / {extra}: `{err}`");
@@ -529,17 +529,15 @@ mod tests {
         let dir = root.join("2026-03-03");
         let c = MacroCalendar::load(&dir).unwrap();
         assert!(!c.entries().is_empty());
-        // Only the covered window, and prints that exist.
+        // Only the covered window, and prints that exist, in scenario.toml or macro.toml.
         let s = crate::Scenario::load(&dir).unwrap();
         for e in c.entries() {
             assert!(
                 e.date >= d("2026-03-02") && e.date <= d("2026-03-13"),
                 "{e:?}"
             );
-            if let Some(id) = &e.print_id {
-                let p = s.prints.iter().find(|p| p.print.id == *id).expect(id);
-                assert_eq!((e.date, e.time), (s.date, Some(p.time)), "{id}");
-            }
         }
+        let problems = crate::macro_prints::check_day(&dir, &s);
+        assert!(problems.is_empty(), "{problems:?}");
     }
 }

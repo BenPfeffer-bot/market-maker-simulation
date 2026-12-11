@@ -8,8 +8,8 @@
 
 use std::collections::VecDeque;
 
-use infl_core::{DriverId, SimTime, rng::stream_seed};
-use infl_market::{MarketDataSource, MarketInput};
+use infl_core::{DriverId, PrintKind, SimTime, rng::stream_seed};
+use infl_market::{MacroParams, MarketDataSource, MarketInput, MarketParams, ReadAcross};
 use infl_scenario::{DriverAnchor, Scenario};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -24,6 +24,8 @@ pub struct ReplayParams {
     pub brent_bridge_vol: f64,
     /// Bridge volatility of the risk-off z-score, in z units per √day.
     pub risk_off_bridge_vol: f64,
+    /// The session's macro parameters: the Brent jump of an EIA crude stocks print.
+    pub macro_prints: MacroParams,
 }
 
 impl Default for ReplayParams {
@@ -32,6 +34,7 @@ impl Default for ReplayParams {
             tick_ms: 5_000,
             brent_bridge_vol: 0.025,
             risk_off_bridge_vol: 0.25,
+            macro_prints: MacroParams::default(),
         }
     }
 }
@@ -114,6 +117,52 @@ fn bridge(
     out
 }
 
+/// The Brent jumps of the day's EIA crude stocks prints: (time, percent), through
+/// `infl_market::ReadAcross` like every print. None on a day without them.
+fn eia_jumps(scenario: &Scenario, macro_prints: MacroParams) -> Vec<(SimTime, f64)> {
+    let params = MarketParams {
+        macro_prints,
+        ..MarketParams::default()
+    };
+    let eia = scenario.prints.iter();
+    eia.filter(|p| p.print.kind == PrintKind::EiaCrudeStocks)
+        .map(|p| {
+            let shock = ReadAcross::default().take(&params, &p.print);
+            (p.time, shock.brent_pct())
+        })
+        .collect()
+}
+
+/// `path` with a jump of `pct` percent at each of `jumps`, faded geometrically to the next anchor:
+/// the curve sees the move at the print through the Brent beta, and every public anchor stays
+/// exact (spec §2.2). A jump after the last anchor holds to the end; one before the first is
+/// dropped (there is no path yet).
+pub fn with_eia_jumps(
+    mut path: Vec<(SimTime, f64)>,
+    anchors: &[DriverAnchor],
+    jumps: &[(SimTime, f64)],
+) -> Vec<(SimTime, f64)> {
+    for &(at, pct) in jumps {
+        let Some(k) = path.iter().rposition(|(t, _)| *t <= at) else {
+            continue;
+        };
+        if path[k].0 < at {
+            path.insert(k + 1, (at, path[k].1));
+        }
+        let next = anchors.iter().map(|a| a.time).find(|t| *t > at);
+        let log_jump = (1.0 + pct / 100.0).ln();
+        for (t, v) in path.iter_mut().filter(|(t, _)| *t >= at) {
+            let left = match next {
+                Some(n) if *t >= n => break,
+                Some(n) => (n.0 - t.0) as f64 / (n.0 - at.0) as f64,
+                None => 1.0,
+            };
+            *v *= (log_jump * left).exp();
+        }
+    }
+    path
+}
+
 impl ReplaySource {
     pub fn new(scenario: &Scenario, seed: u64, params: ReplayParams) -> Self {
         // Rank breaks ties at equal times: drivers, then headlines, then prints.
@@ -129,7 +178,13 @@ impl ReplaySource {
                 ChaCha8Rng::seed_from_u64(stream_seed(seed, &format!("bridge/{}", driver.name())));
             let path = match driver {
                 DriverId::Brent => {
-                    brownian_bridge(&anchors, params.tick_ms, params.brent_bridge_vol, &mut rng)
+                    let path = brownian_bridge(
+                        &anchors,
+                        params.tick_ms,
+                        params.brent_bridge_vol,
+                        &mut rng,
+                    );
+                    with_eia_jumps(path, &anchors, &eia_jumps(scenario, params.macro_prints))
                 }
                 DriverId::RiskOff => arithmetic_bridge(
                     &anchors,
@@ -321,6 +376,38 @@ discount = [["1y", 2.0], ["30y", 2.5]]
         assert!((vol(&own) - 0.06).abs() < 1e-15);
         let brent = |s| path(s, DriverId::Brent, ReplayParams::for_scenario(s));
         assert_ne!(brent(&own), brent(&default));
+    }
+
+    #[test]
+    fn oil_inventories_move_brent_and_keep_the_anchors() {
+        // A zero-vol bridge 06:00 → 11:00 → 15:00, a −0.8 % jump at 09:00:02 (between ticks).
+        let path = brownian_bridge(&anchors(), 5_000, 0.0, &mut ChaCha8Rng::seed_from_u64(1));
+        let at: SimTime = "09:00:02".parse().unwrap();
+        let jumped = with_eia_jumps(path.clone(), &anchors(), &[(at, -0.8)]);
+        // Every anchor exact.
+        for a in anchors() {
+            let (_, v) = jumped.iter().find(|(t, _)| *t == a.time).unwrap();
+            assert!((v - a.value).abs() < 1e-9, "{}", a.time);
+        }
+        // At the print: the tick before it, 0.8 % lower.
+        let before = path.iter().rfind(|(t, _)| *t < at).unwrap().1;
+        let (_, v) = jumped.iter().find(|(t, _)| *t == at).unwrap();
+        assert!((v / before - 0.992).abs() < 1e-12, "{v} {before}");
+        // Half-way to the 11:00 anchor (10:00:01), half the jump in log space: 0.992^0.5.
+        let mid: SimTime = "10:00:01".parse().unwrap();
+        let ratio = |t: SimTime| {
+            let a = path.iter().find(|(u, _)| *u == t).map(|p| p.1);
+            let b = jumped.iter().find(|(u, _)| *u == t).map(|p| p.1);
+            b.zip(a).map(|(b, a)| b / a)
+        };
+        let half = 0.992_f64.sqrt();
+        let near = ratio(mid.plus(-1_000)).or(ratio(mid.plus(4_000))).unwrap();
+        assert!((near - half).abs() < 1e-4, "{near}");
+        // After the anchor, untouched; times stay increasing.
+        let after: SimTime = "12:00:00".parse().unwrap();
+        assert!((ratio(after).unwrap() - 1.0).abs() < 1e-15);
+        assert!(jumped.windows(2).all(|w| w[0].0 < w[1].0));
+        assert_eq!(jumped.len(), path.len() + 1);
     }
 
     /// The shipped day's Brent ticks, hashed before the arithmetic bridge existed.

@@ -17,8 +17,18 @@ pub struct Sample {
     pub dispersion_bp: Vec<f64>,
     /// Player position per pillar, EUR mm (+ = long inflation).
     pub positions: Vec<i64>,
-    /// Player PnL, EUR.
+    /// [`Sim::player_total_pnl`], EUR.
     pub pnl: f64,
+    /// [`Sim::mark_bp`] of each FR swap of [`Timeline::fr_tenors`]; empty without them.
+    pub fr_mid_bp: Vec<f64>,
+    /// Player position in each FR swap of [`Timeline::fr_tenors`], EUR mm; empty without them.
+    pub fr_positions: Vec<i64>,
+    /// Per pillar, then per FR swap: whether its mark is a price seen at `t`
+    /// ([`Sim::is_quoted`]), not the last mid an emptied book kept.
+    pub quoted: Vec<bool>,
+    /// Per pillar: the IDB book's mid as the desk matrix shows it (`OrderBook::mid_bp8`, bp); none
+    /// when a side is empty, whatever the mark keeps.
+    pub screen_bp: Vec<Option<f64>>,
 }
 
 /// One sample per sim step (and one at the start), sorted by strictly increasing time.
@@ -27,6 +37,8 @@ pub struct Sample {
 pub struct Timeline {
     pub pillars: Vec<Tenor>,
     pub samples: Vec<Sample>,
+    /// Tenors of the listed FR swaps (header flag `frcpi`); none without them.
+    pub fr_tenors: Vec<Tenor>,
 }
 
 impl Timeline {
@@ -43,8 +55,13 @@ impl Timeline {
         if t > last.t {
             return None;
         }
-        let pillar = self.pillars.iter().position(|p| *p == i.tenor())?;
-        Some(self.at(t)?.mid_bp[pillar])
+        let (tenors, mids): (_, fn(&Sample) -> &Vec<f64>) = match i {
+            Instrument::HicpZc(_) => (&self.pillars, |s| &s.mid_bp),
+            Instrument::FrZc(_) => (&self.fr_tenors, |s| &s.fr_mid_bp),
+            Instrument::FrEa(_) | Instrument::Bond(_) => return None,
+        };
+        let k = tenors.iter().position(|p| *p == i.tenor())?;
+        Some(mids(self.at(t)?)[k])
     }
 }
 
@@ -73,6 +90,7 @@ pub fn record<S: MarketDataSource>(
     let mut timeline = Timeline {
         pillars: sim.pillars().to_vec(),
         samples: Vec::new(),
+        fr_tenors: fr_swaps(sim).map(|i| i.tenor()).collect(),
     };
     // Opens the session (no step), so that the state at the start is sampled too.
     sim.run_until(sim.time(), false);
@@ -113,6 +131,23 @@ fn sample<S: MarketDataSource>(sim: &Sim<S>) -> Sample {
         fair_bp: (0..sim.pillars().len()).map(|i| sim.fair_bp(i)).collect(),
         dispersion_bp: sim.dispersion_bp(),
         positions: instrs().map(|i| sim.player_book().position(i)).collect(),
-        pnl: sim.player_pnl(),
+        pnl: sim.player_total_pnl(),
+        fr_mid_bp: fr_swaps(sim).map(|i| sim.mark_bp(i)).collect(),
+        fr_positions: fr_swaps(sim)
+            .map(|i| sim.player_book().position(i))
+            .collect(),
+        quoted: instrs()
+            .chain(fr_swaps(sim))
+            .map(|i| sim.is_quoted(i))
+            .collect(),
+        screen_bp: (0..sim.pillars().len())
+            .map(|i| sim.order_book(i).mid_bp8().map(|m| m / 8.0))
+            .collect(),
     }
+}
+
+/// The listed FR swaps, without the FR–EA spreads.
+fn fr_swaps<S: MarketDataSource>(sim: &Sim<S>) -> impl Iterator<Item = Instrument> {
+    let lines = sim.fr_lines().into_iter();
+    lines.filter(|i| matches!(i, Instrument::FrZc(_)))
 }

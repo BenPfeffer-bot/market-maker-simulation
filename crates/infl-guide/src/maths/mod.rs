@@ -5,6 +5,7 @@
 
 mod calc;
 mod exercise;
+mod linkers;
 mod numbers;
 mod score;
 
@@ -20,7 +21,16 @@ pub use score::{MASTERED, MathsPrefs, Score};
 /// What a lesson and its exercises are about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Theme {
+    /// Real and nominal yields, the breakeven.
+    Real,
+    /// HICPxT and the French CPI.
+    Index,
+    /// The indexation lag and the reference index.
+    Lag,
     Zc,
+    Seasonality,
+    /// Flash, final, late print, revision.
+    Release,
     Dv01,
     Spread,
     Sides,
@@ -29,18 +39,52 @@ pub enum Theme {
     Implied,
     Legging,
     Carry,
-    /// Nominal and linker bonds.
+    /// The euro-area sovereign linkers.
+    Issuers,
+    /// The index ratio of a linker.
     Bonds,
+    /// The deflation floor.
+    Floor,
+    /// What a quoted real yield is, and its duration.
+    RealYield,
+    /// A breakeven is not a forecast.
+    Forecast,
+    /// Nominal bonds, linkers, rate swaps and inflation swaps.
+    Square,
     /// Breakeven and iota.
     Breakeven,
+    /// A zero-coupon swap against a coupon bond.
+    ZeroPar,
+    /// The beta of a linker to its comparator.
+    Beta,
+    /// A swap hedged with a linker and a nominal.
+    Hedge,
+    /// The carry of a linker.
+    LinkerCarry,
     /// Fly of breakevens.
     Bfly,
 }
 
 impl Theme {
-    /// In the order to learn them.
-    pub const ALL: [Theme; 12] = [
+    /// In the order to learn them: the book's parts, then the desk's tools.
+    pub const ALL: [Theme; 26] = [
+        Theme::Real,
+        Theme::Index,
+        Theme::Lag,
         Theme::Zc,
+        Theme::Seasonality,
+        Theme::Release,
+        Theme::Issuers,
+        Theme::Bonds,
+        Theme::Floor,
+        Theme::RealYield,
+        Theme::Forecast,
+        Theme::Square,
+        Theme::Breakeven,
+        Theme::ZeroPar,
+        Theme::Beta,
+        Theme::Hedge,
+        Theme::LinkerCarry,
         Theme::Dv01,
         Theme::Spread,
         Theme::Sides,
@@ -49,14 +93,48 @@ impl Theme {
         Theme::Implied,
         Theme::Legging,
         Theme::Carry,
-        Theme::Bonds,
-        Theme::Breakeven,
         Theme::Bfly,
     ];
+
+    /// The key of its part in [`MathsText::parts`]: `a` the index, `b` the bonds, `c` swaps and
+    /// bonds (Deacon et al.), `d` the desk's tools.
+    pub fn part(self) -> &'static str {
+        match self {
+            Theme::Real
+            | Theme::Index
+            | Theme::Lag
+            | Theme::Zc
+            | Theme::Seasonality
+            | Theme::Release => "a",
+            Theme::Issuers | Theme::Bonds | Theme::Floor | Theme::RealYield | Theme::Forecast => {
+                "b"
+            }
+            Theme::Square
+            | Theme::Breakeven
+            | Theme::ZeroPar
+            | Theme::Beta
+            | Theme::Hedge
+            | Theme::LinkerCarry => "c",
+            Theme::Dv01
+            | Theme::Spread
+            | Theme::Sides
+            | Theme::Fly
+            | Theme::Forward
+            | Theme::Implied
+            | Theme::Legging
+            | Theme::Carry
+            | Theme::Bfly => "d",
+        }
+    }
 
     /// The key of its text and of its score.
     pub fn id(self) -> &'static str {
         match self {
+            Theme::Real => "real",
+            Theme::Index => "index",
+            Theme::Lag => "lag",
+            Theme::Seasonality => "seasonality",
+            Theme::Release => "release",
             Theme::Zc => "zc",
             Theme::Dv01 => "dv01",
             Theme::Spread => "spread",
@@ -66,8 +144,17 @@ impl Theme {
             Theme::Implied => "implied",
             Theme::Legging => "legging",
             Theme::Carry => "carry",
+            Theme::Issuers => "issuers",
             Theme::Bonds => "bonds",
+            Theme::Floor => "floor",
+            Theme::RealYield => "real-yield",
+            Theme::Forecast => "forecast",
+            Theme::Square => "square",
             Theme::Breakeven => "breakeven",
+            Theme::ZeroPar => "zero-par",
+            Theme::Beta => "beta",
+            Theme::Hedge => "hedge",
+            Theme::LinkerCarry => "linker-carry",
             Theme::Bfly => "bfly",
         }
     }
@@ -96,6 +183,8 @@ struct Template {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MathsText {
+    /// Title of each part, by [`Theme::part`].
+    pub parts: BTreeMap<String, String>,
     pub lessons: BTreeMap<String, MathsLesson>,
     exercises: BTreeMap<String, Template>,
 }

@@ -20,7 +20,7 @@ pub mod position;
 pub mod risk;
 pub mod whatif;
 
-pub use carry::{CarryBase, CarryTerms};
+pub use carry::{CarryBase, CarryTerms, MonthAccrual};
 pub use fill::{Channel, Feed, Fill, fills};
 pub use hedge::{Hedges, Lot, Offset, hedges};
 pub use history::{Point, path};

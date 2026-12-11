@@ -22,6 +22,7 @@
 //! | `bid 5s10s 8.5 25` / `offer 5s10s 8.625 25` | post on a spread, price in bp (may be negative) |
 //! | `5s10s 8.5/9 25` | post a two-way on a spread |
 //! | `lift 5s10s 25` / `mine` / `hit` / `yours` | trade a spread at its best price (IOC) |
+//! | `bid 2s5s10s -3.5 25` / `offer` / `2s5s10s -4/-3 25` / `lift 2s5s10s 25` / `hit` | the same on a fly |
 //! | `show 10y 245 bid 25` / `10y 245 bid 25` | give a price to a broker (`@2` at the end: to another) |
 //! | `deal 4` / `repeat 4` | answer check #4 of one's order |
 //! | `mine` / `yours` | deal on the only open check on that side |
@@ -31,14 +32,20 @@
 //! | `more 25` / `more #3 25 buy` | one's turn in a work-up: how much more (the side if either) |
 //! | `no` / `no #3` | no more; what one still wants there is off |
 //! | `in` / `in #3` | ask to be the next asked in a work-up |
+//! | `bid DBRI33 85.25 10` / `offer DBRI33 85.25 10` | post on a linker, real yield in bp on the quarter; size in mm of face (with bonds) |
+//! | `bid DBRI33BE 120.5 10` | post on its cash breakeven, bp on the quarter |
+//! | `lift DBRI33 10` / `hit DBRI33BE 10` | buy (sell) a linker or its breakeven at the best price |
+//! | `bid mar27 215.25 25` / `lift mar27 25` | a fixing: the YoY HICPxT rate of a month, bp on the quarter (with fixings) |
+//! | `bid roll10y 12.5 25` / `lift roll10y 25` | a ZC roll: next reference month's ZC rate less today's, bp on the quarter (with rolls) |
 //!
 //! Size defaults to [`DEFAULT_CLIP_MM`] when omitted for lift/hit/bid/offer/two-way/int/show.
 
 use serde::{Deserialize, Serialize};
 
+use crate::bond_trade::{on_quarter, parse_bond_target};
 use crate::{
-    BROKERS, Bp8, BrokerId, Instrument, PlatformLine, Side, SpreadId, Tenor, parse_spread_px,
-    spread_px_text,
+    BROKERS, BondBook, Bp8, BrokerId, DEFAULT_FLY_MM, FlyId, Instrument, PlatformLine, Side,
+    SpreadId, parse_spread_px, spread_px_text,
 };
 
 /// Default clip in EUR mm (PLAN.md Q2: to confirm per tenor).
@@ -107,6 +114,22 @@ pub enum Command {
     PullPlatform {
         platform_id: u64,
         line: Option<PlatformLine>,
+    },
+    /// Post an interest in a linker or its cash breakeven on a platform (the one open that lists
+    /// it when none is named). `side` is the bond's, as on its screens.
+    BondInterest {
+        platform_id: Option<u64>,
+        /// The linker's code in capitals.
+        code: String,
+        book: BondBook,
+        side: Side,
+        size_mm: i64,
+    },
+    /// Pull one's interest in a linker or its cash breakeven on a platform.
+    PullBondInterest {
+        platform_id: Option<u64>,
+        code: String,
+        book: BondBook,
     },
     /// Show an interest on the broker's board, anonymous and indicative.
     Axe {
@@ -201,6 +224,57 @@ pub enum Command {
     Join {
         workup_id: Option<u64>,
     },
+    /// Post an order on a fly.
+    PostFly {
+        fly: FlyId,
+        side: Side,
+        px: Bp8,
+        size_mm: i64,
+    },
+    TwoWayFly {
+        fly: FlyId,
+        bid: Bp8,
+        offer: Bp8,
+        size_mm: i64,
+    },
+    /// Trade a fly at its best price.
+    AggressFly {
+        fly: FlyId,
+        side: Side,
+        size_mm: i64,
+    },
+    /// Post an order on a linker (real yield) or its breakeven (bp), on the quarter of a bp.
+    /// `side` is the bond's: `Buy` buys the linker, or the breakeven (long inflation).
+    BondPost {
+        /// The linker's code in capitals.
+        code: String,
+        book: BondBook,
+        side: Side,
+        px: Bp8,
+        size_mm: i64,
+    },
+    /// Trade a linker or its breakeven at its best price.
+    BondAggress {
+        code: String,
+        book: BondBook,
+        side: Side,
+        size_mm: i64,
+    },
+    /// Post an order on a rate line ([`PlatformLine::is_rate`]): a fixing (`mar27`, the
+    /// year-on-year HICPxT rate of a month) or a roll (`roll10y`), bp on the quarter. `Buy` pays
+    /// the rate.
+    RatePost {
+        line: PlatformLine,
+        side: Side,
+        px: Bp8,
+        size_mm: i64,
+    },
+    /// Trade a rate line at its best price.
+    RateAggress {
+        line: PlatformLine,
+        side: Side,
+        size_mm: i64,
+    },
 }
 
 /// A size beyond this is a typo, EUR mm (placeholder, reference/assumptions.md).
@@ -217,23 +291,50 @@ impl Command {
     /// Refuses what no market could mean, whatever its state: a price or a size out of any
     /// range, a crossed two-way. The parser and the sim both ask.
     pub fn check(&self) -> Result<(), String> {
+        if let Some(Instrument::Bond(b)) = self.swap_instrument() {
+            return Err(format!("{b} is not a swap: a bond trades by its code"));
+        }
         let outright = |px: Bp8| in_range(px, MAX_OUTRIGHT_PX, |px| format!("{px} bp"));
         let bp = |px: Bp8| format!("{} bp", spread_px_text(px));
         let spread = |px: Bp8| in_range(px, MAX_SPREAD_PX, bp);
         match *self {
             Self::QuoteRfq { px, .. } => outright(px),
+            Self::Post {
+                instr, px, size_mm, ..
+            } if instr.is_package() => spread(px).and(size_in_range(size_mm)),
             Self::Post { px, size_mm, .. } => outright(px).and(size_in_range(size_mm)),
-            Self::PostSpread { px, size_mm, .. } => spread(px).and(size_in_range(size_mm)),
+            Self::PostSpread { px, size_mm, .. } | Self::PostFly { px, size_mm, .. } => {
+                spread(px).and(size_in_range(size_mm))
+            }
+            Self::BondPost { px, size_mm, .. } => {
+                spread(px).and(quarter(px)).and(size_in_range(size_mm))
+            }
+            Self::RatePost { px, size_mm, .. } => {
+                outright(px).and(quarter(px)).and(size_in_range(size_mm))
+            }
+            Self::TwoWay {
+                instr,
+                bid,
+                offer,
+                size_mm,
+            } if !instr.is_package() => outright(bid)
+                .and(outright(offer))
+                .and(size_in_range(size_mm))
+                .and(not_crossed(bid, offer)),
+            // An FR–EA package is priced like a spread.
             Self::TwoWay {
                 bid,
                 offer,
                 size_mm,
                 ..
-            } => outright(bid)
-                .and(outright(offer))
-                .and(size_in_range(size_mm))
-                .and(not_crossed(bid, offer)),
-            Self::TwoWaySpread {
+            }
+            | Self::TwoWaySpread {
+                bid,
+                offer,
+                size_mm,
+                ..
+            }
+            | Self::TwoWayFly {
                 bid,
                 offer,
                 size_mm,
@@ -244,8 +345,12 @@ impl Command {
                 .and(not_crossed(bid, offer)),
             Self::Aggress { size_mm, .. }
             | Self::AggressSpread { size_mm, .. }
+            | Self::AggressFly { size_mm, .. }
+            | Self::BondAggress { size_mm, .. }
+            | Self::RateAggress { size_mm, .. }
             | Self::Interest { size_mm, .. }
             | Self::PlatformInterest { size_mm, .. }
+            | Self::BondInterest { size_mm, .. }
             | Self::More { size_mm, .. } => size_in_range(size_mm),
             Self::AskColour { broker, .. } => known_broker(broker),
             Self::Axe { px, size_mm, .. } => {
@@ -268,6 +373,7 @@ impl Command {
             | Self::DeclinePlatform { .. }
             | Self::LeavePlatform { .. }
             | Self::PullPlatform { .. }
+            | Self::PullBondInterest { .. }
             | Self::AxeOff { .. }
             | Self::AxeDeal { .. }
             | Self::AxePass { .. }
@@ -279,6 +385,27 @@ impl Command {
             | Self::Withdraw { .. }
             | Self::NoMore { .. }
             | Self::Join { .. } => Ok(()),
+        }
+    }
+}
+
+impl Command {
+    /// The instrument of a command of the swap screens, if it names one.
+    fn swap_instrument(&self) -> Option<Instrument> {
+        match *self {
+            Self::Post { instr, .. }
+            | Self::TwoWay { instr, .. }
+            | Self::Aggress { instr, .. }
+            | Self::Interest { instr, .. }
+            | Self::Axe { instr, .. }
+            | Self::Show { instr, .. }
+            | Self::AskColour { instr, .. } => Some(instr),
+            Self::PullInterest { instr } => instr,
+            Self::PlatformInterest {
+                line: PlatformLine::Outright(instr),
+                ..
+            } => Some(instr),
+            _ => None,
         }
     }
 }
@@ -311,6 +438,16 @@ fn no_broker(s: &str) -> String {
     format!("no broker @{s} (1 to {BROKERS})")
 }
 
+/// Bond screens trade on the quarter of a bp (D).
+fn quarter(px: Bp8) -> Result<(), String> {
+    if on_quarter(px) {
+        Ok(())
+    } else {
+        let px = spread_px_text(px);
+        Err(format!("price {px} bp is not on the quarter of a bp"))
+    }
+}
+
 fn not_crossed(bid: Bp8, offer: Bp8) -> Result<(), String> {
     if bid >= offer {
         return Err("bid must be below offer".into());
@@ -328,9 +465,16 @@ fn err(msg: impl Into<String>) -> ParseCommandError {
 }
 
 fn instr(s: &str) -> Result<Instrument, ParseCommandError> {
-    s.parse::<Tenor>()
-        .map(Instrument::HicpZc)
-        .map_err(|_| err(format!("unknown instrument `{s}` (e.g. 10y)")))
+    s.parse::<Instrument>().map_err(|e| err(e.to_string()))
+}
+
+/// A price on `instr`: an FR–EA spread is written like a spread, may be negative.
+fn px_on(instr: Instrument, s: &str) -> Result<Bp8, ParseCommandError> {
+    if instr.is_package() {
+        spread_px(s)
+    } else {
+        px(s)
+    }
 }
 
 fn px(s: &str) -> Result<Bp8, ParseCommandError> {
@@ -341,17 +485,56 @@ fn px(s: &str) -> Result<Bp8, ParseCommandError> {
 enum Target {
     Outright(Instrument),
     Spread(SpreadId),
+    Fly(FlyId),
+    /// A linker or its breakeven, by code; the sim knows the universe.
+    Bond(String, BondBook),
+    /// A fixing or a roll.
+    Rate(PlatformLine),
+}
+
+/// A fixing or a roll typed: `mar27`, `roll10y`.
+fn rate_line(s: &str) -> Option<PlatformLine> {
+    s.parse().ok().filter(|l: &PlatformLine| l.is_rate())
 }
 
 fn target(s: &str) -> Result<Target, ParseCommandError> {
-    match s.parse() {
-        Ok(spread) => Ok(Target::Spread(spread)),
-        Err(_) => instr(s).map(Target::Outright),
+    // Before the bonds: `mar27` and `roll10y` read as codes.
+    if let Some(line) = rate_line(s) {
+        return Ok(Target::Rate(line));
+    }
+    if let Ok(fly) = s.parse() {
+        return Ok(Target::Fly(fly));
+    }
+    if let Ok(spread) = s.parse() {
+        return Ok(Target::Spread(spread));
+    }
+    match (instr(s), parse_bond_target(s)) {
+        (Ok(instr), _) => Ok(Target::Outright(instr)),
+        (Err(_), Some((code, book))) => Ok(Target::Bond(code, book)),
+        (Err(e), None) => Err(e),
     }
 }
 
 fn spread_px(s: &str) -> Result<Bp8, ParseCommandError> {
     parse_spread_px(s).map_err(|e| err(e.to_string()))
+}
+
+/// A fly's size: [`DEFAULT_FLY_MM`] when omitted (whole lots).
+fn fly_size(s: Option<&&str>) -> Result<i64, ParseCommandError> {
+    s.map_or(Ok(DEFAULT_FLY_MM), |s| size(Some(s)))
+}
+
+/// A yield or a breakeven on a bond screen: bp on the quarter, may be negative.
+fn bond_px(s: &str) -> Result<Bp8, ParseCommandError> {
+    let bad = || {
+        err(format!(
+            "bad price `{s}`: in bp, on the quarter (85.25, -25.5)"
+        ))
+    };
+    parse_spread_px(s)
+        .ok()
+        .filter(|px| on_quarter(*px))
+        .ok_or_else(bad)
 }
 
 fn size(s: Option<&&str>) -> Result<i64, ParseCommandError> {
@@ -375,7 +558,9 @@ fn id(s: Option<&&str>) -> Result<u64, ParseCommandError> {
 fn show(words: &[&str]) -> Result<Command, ParseCommandError> {
     let instr = match target(words[0])? {
         Target::Outright(instr) => instr,
-        Target::Spread(_) => return Err(err("only outrights are given to a broker")),
+        Target::Spread(_) | Target::Fly(_) | Target::Bond(..) | Target::Rate(_) => {
+            return Err(err("only outrights are given to a broker"));
+        }
     };
     let side = shown_side(words[2])
         .ok_or_else(|| err(format!("bad side `{}` (bid or offer)", words[2])))?;
@@ -508,7 +693,9 @@ impl std::str::FromStr for Command {
 /// A price typed with a fraction, `244 7/8`: two words, which no command takes. On a spread,
 /// `spread_px` says how it is written.
 fn no_fraction(t: &[&str]) -> Result<(), ParseCommandError> {
-    let on_a_spread = t.iter().any(|w| w.parse::<SpreadId>().is_ok());
+    let on_a_spread = t
+        .iter()
+        .any(|w| w.parse::<SpreadId>().is_ok() || w.parse::<FlyId>().is_ok());
     for pair in t.windows(2) {
         let bp = pair[0].trim_start_matches('-');
         let whole = !bp.is_empty() && bp.bytes().all(|b| b.is_ascii_digit());
@@ -563,13 +750,32 @@ fn parse(input: &str) -> Result<Command, ParseCommandError> {
                 Target::Outright(instr) => Command::Post {
                     instr,
                     side,
-                    px: px(t[2])?,
+                    px: px_on(instr, t[2])?,
                     size_mm: size(t.get(3))?,
                 },
                 Target::Spread(spread) => Command::PostSpread {
                     spread,
                     side,
                     px: spread_px(t[2])?,
+                    size_mm: size(t.get(3))?,
+                },
+                Target::Fly(fly) => Command::PostFly {
+                    fly,
+                    side,
+                    px: spread_px(t[2])?,
+                    size_mm: fly_size(t.get(3))?,
+                },
+                Target::Bond(code, book) => Command::BondPost {
+                    code,
+                    book,
+                    side,
+                    px: bond_px(t[2])?,
+                    size_mm: size(t.get(3))?,
+                },
+                Target::Rate(line) => Command::RatePost {
+                    line,
+                    side,
+                    px: bond_px(t[2])?,
                     size_mm: size(t.get(3))?,
                 },
             })
@@ -584,8 +790,12 @@ fn parse(input: &str) -> Result<Command, ParseCommandError> {
             } else {
                 Side::Sell
             };
-            let size_mm = size(t.get(2))?;
-            Ok(match target(t[1])? {
+            let target = target(t[1])?;
+            let size_mm = match target {
+                Target::Fly(_) => fly_size(t.get(2))?,
+                _ => size(t.get(2))?,
+            };
+            Ok(match target {
                 Target::Outright(instr) => Command::Aggress {
                     instr,
                     side,
@@ -593,6 +803,18 @@ fn parse(input: &str) -> Result<Command, ParseCommandError> {
                 },
                 Target::Spread(spread) => Command::AggressSpread {
                     spread,
+                    side,
+                    size_mm,
+                },
+                Target::Fly(fly) => Command::AggressFly { fly, side, size_mm },
+                Target::Bond(code, book) => Command::BondAggress {
+                    code,
+                    book,
+                    side,
+                    size_mm,
+                },
+                Target::Rate(line) => Command::RateAggress {
+                    line,
                     side,
                     size_mm,
                 },
@@ -649,17 +871,39 @@ fn parse(input: &str) -> Result<Command, ParseCommandError> {
         }
         "int" if t.get(1).is_some_and(|w| w.starts_with('#')) => {
             arity(4, 5)?;
-            Ok(Command::PlatformInterest {
-                platform_id: id(t.get(1))?,
-                line: platform_line(t[2])?,
-                side: bought_or_sold(t[3])?,
-                size_mm: size(t.get(4))?,
+            let (platform_id, side, size_mm) =
+                (id(t.get(1))?, bought_or_sold(t[3])?, size(t.get(4))?);
+            Ok(match (platform_line(t[2]), parse_bond_target(t[2])) {
+                (Err(_), Some((code, book))) => Command::BondInterest {
+                    platform_id: Some(platform_id),
+                    code,
+                    book,
+                    side,
+                    size_mm,
+                },
+                (line, _) => Command::PlatformInterest {
+                    platform_id,
+                    line: line?,
+                    side,
+                    size_mm,
+                },
             })
         }
         "pull" if t.get(1).is_some_and(|w| w.starts_with('#')) => {
             arity(2, 3)?;
-            let line = t.get(2).map(|s| platform_line(s)).transpose()?;
             let platform_id = id(t.get(1))?;
+            if let Some((code, book)) = t
+                .get(2)
+                .filter(|s| platform_line(s).is_err())
+                .and_then(|s| parse_bond_target(s))
+            {
+                return Ok(Command::PullBondInterest {
+                    platform_id: Some(platform_id),
+                    code,
+                    book,
+                });
+            }
+            let line = t.get(2).map(|s| platform_line(s)).transpose()?;
             Ok(Command::PullPlatform { platform_id, line })
         }
         v @ ("join" | "decline" | "leave") => {
@@ -672,36 +916,67 @@ fn parse(input: &str) -> Result<Command, ParseCommandError> {
             })
         }
         "axe" => axe(&t[1..]),
+        "int" | "pull" if t.get(1).is_some_and(|w| rate_line(w).is_some()) => Err(err(format!(
+            "a fixing or a roll is on a platform by its id: {verb} #3 {} ...",
+            t[1]
+        ))),
         "int" => {
             arity(3, 4)?;
-            Ok(Command::Interest {
-                instr: instr(t[1])?,
-                side: bought_or_sold(t[2])?,
-                size_mm: size(t.get(3))?,
+            let (side, size_mm) = (bought_or_sold(t[2])?, size(t.get(3))?);
+            Ok(match (instr(t[1]), parse_bond_target(t[1])) {
+                (Err(_), Some((code, book))) => Command::BondInterest {
+                    platform_id: None,
+                    code,
+                    book,
+                    side,
+                    size_mm,
+                },
+                (instr, _) => Command::Interest {
+                    instr: instr?,
+                    side,
+                    size_mm,
+                },
             })
         }
         "pull" => {
             arity(2, 2)?;
-            let instr = if t[1].eq_ignore_ascii_case("all") {
-                None
-            } else {
-                Some(instr(t[1])?)
-            };
-            Ok(Command::PullInterest { instr })
+            if t[1].eq_ignore_ascii_case("all") {
+                return Ok(Command::PullInterest { instr: None });
+            }
+            Ok(match (instr(t[1]), parse_bond_target(t[1])) {
+                (Err(_), Some((code, book))) => Command::PullBondInterest {
+                    platform_id: None,
+                    code,
+                    book,
+                },
+                (instr, _) => Command::PullInterest {
+                    instr: Some(instr?),
+                },
+            })
         }
         _ if t.get(2).is_some_and(|s| shown_side(s).is_some()) => show(&t),
         _ => {
             // Two-way: `10y 244.875/245.125 25` or `5s10s 8.5/9 25`
             arity(2, 3)?;
             let on = target(t[0])?;
+            if let Target::Bond(..) | Target::Rate(_) = on {
+                return Err(err(
+                    "on a bond, a fixing or a roll, bid and offer one at a time",
+                ));
+            }
             let (b, o) = t[1]
                 .split_once('/')
                 .ok_or_else(|| err(format!("unknown command `{verb}`")))?;
             let (bid, offer) = match on {
-                Target::Outright(_) => (px(b)?, px(o)?),
-                Target::Spread(_) => (spread_px(b)?, spread_px(o)?),
+                Target::Outright(instr) => (px_on(instr, b)?, px_on(instr, o)?),
+                Target::Spread(_) | Target::Fly(_) | Target::Bond(..) | Target::Rate(_) => {
+                    (spread_px(b)?, spread_px(o)?)
+                }
             };
-            let size_mm = size(t.get(2))?;
+            let size_mm = match on {
+                Target::Fly(_) => fly_size(t.get(2))?,
+                _ => size(t.get(2))?,
+            };
             Ok(match on {
                 Target::Outright(instr) => Command::TwoWay {
                     instr,
@@ -715,6 +990,13 @@ fn parse(input: &str) -> Result<Command, ParseCommandError> {
                     offer,
                     size_mm,
                 },
+                Target::Fly(fly) => Command::TwoWayFly {
+                    fly,
+                    bid,
+                    offer,
+                    size_mm,
+                },
+                Target::Bond(..) | Target::Rate(_) => unreachable!("refused above"),
             })
         }
     }
@@ -723,6 +1005,7 @@ fn parse(input: &str) -> Result<Command, ParseCommandError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Tenor;
 
     fn c(s: &str) -> Command {
         s.parse().unwrap()
@@ -870,6 +1153,42 @@ mod tests {
                     line: None,
                 },
             ),
+            (
+                "int #3 dbri33 buy 10",
+                Command::BondInterest {
+                    platform_id: Some(platform_id),
+                    code: "DBRI33".into(),
+                    book: BondBook::Linker,
+                    side: Side::Buy,
+                    size_mm: 10,
+                },
+            ),
+            (
+                "int oatei29be sell 20",
+                Command::BondInterest {
+                    platform_id: None,
+                    code: "OATEI29".into(),
+                    book: BondBook::Breakeven,
+                    side: Side::Sell,
+                    size_mm: 20,
+                },
+            ),
+            (
+                "pull #3 dbri33",
+                Command::PullBondInterest {
+                    platform_id: Some(platform_id),
+                    code: "DBRI33".into(),
+                    book: BondBook::Linker,
+                },
+            ),
+            (
+                "pull oatei29be",
+                Command::PullBondInterest {
+                    platform_id: None,
+                    code: "OATEI29".into(),
+                    book: BondBook::Breakeven,
+                },
+            ),
         ] {
             assert_eq!(c(text), cmd, "{text}");
             let j = serde_json::to_string(&cmd).unwrap();
@@ -948,6 +1267,62 @@ mod tests {
     }
 
     #[test]
+    fn parses_frcpi_commands() {
+        let fr10 = Instrument::FrZc(Tenor::years(10).unwrap());
+        let frea10 = Instrument::FrEa(Tenor::years(10).unwrap());
+        assert_eq!(
+            c("bid fr10y 190.5 10"),
+            Command::Post {
+                instr: fr10,
+                side: Side::Buy,
+                px: Bp8(1524),
+                size_mm: 10
+            }
+        );
+        assert_eq!(
+            c("lift frea10y 10"),
+            Command::Aggress {
+                instr: frea10,
+                side: Side::Buy,
+                size_mm: 10
+            }
+        );
+        // The FR–EA spread takes the spread syntax: negative prices.
+        assert_eq!(
+            c("offer FREA10Y -32.25 10"),
+            Command::Post {
+                instr: frea10,
+                side: Side::Sell,
+                px: Bp8(-258),
+                size_mm: 10
+            }
+        );
+        assert_eq!(
+            c("frea10y -33/-32.5 10"),
+            Command::TwoWay {
+                instr: frea10,
+                bid: Bp8(-264),
+                offer: Bp8(-260),
+                size_mm: 10
+            }
+        );
+        assert_eq!(
+            c("fr10y 190/190.5"),
+            Command::TwoWay {
+                instr: fr10,
+                bid: Bp8(1520),
+                offer: Bp8(1524),
+                size_mm: DEFAULT_CLIP_MM
+            }
+        );
+        // An FR–EA spread is bound like a spread, an FR outright like an outright.
+        assert!("bid frea10y -1000.125 10".parse::<Command>().is_err());
+        assert!("bid frea10y -999.875 10".parse::<Command>().is_ok());
+        assert!("bid fr10y 2000.125 10".parse::<Command>().is_err());
+        assert!("bid frx10y 190 10".parse::<Command>().is_err());
+    }
+
+    #[test]
     fn parses_spread_commands() {
         let s: SpreadId = "5s10s".parse().unwrap();
         let post = |side, px, size_mm| Command::PostSpread {
@@ -1000,6 +1375,185 @@ mod tests {
             "pull 5s10s",
         ] {
             assert!(bad.parse::<Command>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parses_bond_commands() {
+        use crate::BondBook;
+        let post = |code: &str, book, side, px, size_mm| Command::BondPost {
+            code: code.into(),
+            book,
+            side,
+            px: Bp8(px),
+            size_mm,
+        };
+        // A linker in real yield (bp, may be negative), its breakeven in bp, face in mm.
+        assert_eq!(
+            c("bid dbri33 85.25 10"),
+            post("DBRI33", BondBook::Linker, Side::Buy, 682, 10)
+        );
+        assert_eq!(
+            c("offer DBRI30 -25.5"),
+            post(
+                "DBRI30",
+                BondBook::Linker,
+                Side::Sell,
+                -204,
+                DEFAULT_CLIP_MM
+            )
+        );
+        assert_eq!(
+            c("bid oatei36be 140.75 5"),
+            post("OATEI36", BondBook::Breakeven, Side::Buy, 1126, 5)
+        );
+        let take = |code: &str, book, side, size_mm| Command::BondAggress {
+            code: code.into(),
+            book,
+            side,
+            size_mm,
+        };
+        assert_eq!(
+            c("lift dbri33 10"),
+            take("DBRI33", BondBook::Linker, Side::Buy, 10)
+        );
+        assert_eq!(
+            c("hit btpei33be 5"),
+            take("BTPEI33", BondBook::Breakeven, Side::Sell, 5)
+        );
+        assert_eq!(
+            c("mine oatei29"),
+            take("OATEI29", BondBook::Linker, Side::Buy, DEFAULT_CLIP_MM)
+        );
+        for cmd in [c("bid dbri33 85.25 10"), c("lift dbri33be 10")] {
+            let j = serde_json::to_string(&cmd).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&j).unwrap(), cmd);
+        }
+        for (bad, says) in [
+            ("bid dbri33 85.125 10", "quarter"),
+            ("bid dbri33be 85.1 10", "on the quarter"),
+            ("bid dbri33 2000 10", "beyond"),
+            ("dbri33 85.5/85 10", "bid and offer"),
+            ("show dbri33 85 bid 10", "only outrights"),
+            ("int dbri33 buy 10 8", "wrong number"),
+            ("lift dbri33 0", "bad size"),
+        ] {
+            let e = bad.parse::<Command>().unwrap_err();
+            assert!(e.0.contains(says), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn parses_rate_commands() {
+        let line: PlatformLine = "mar27".parse().unwrap();
+        assert_eq!(
+            c("bid Mar27 215.25 25"),
+            Command::RatePost {
+                line,
+                side: Side::Buy,
+                px: Bp8(1722),
+                size_mm: 25
+            }
+        );
+        // A negative rate is a rate.
+        assert_eq!(
+            c("offer mar27 -10.5"),
+            Command::RatePost {
+                line,
+                side: Side::Sell,
+                px: Bp8(-84),
+                size_mm: DEFAULT_CLIP_MM
+            }
+        );
+        assert_eq!(
+            c("hit mar27 50"),
+            Command::RateAggress {
+                line,
+                side: Side::Sell,
+                size_mm: 50
+            }
+        );
+        let roll: PlatformLine = "roll10y".parse().unwrap();
+        assert_eq!(
+            c("lift roll10y 25"),
+            Command::RateAggress {
+                line: roll,
+                side: Side::Buy,
+                size_mm: 25
+            }
+        );
+        assert_eq!(
+            c("bid roll10y 12.5 25"),
+            Command::RatePost {
+                line: roll,
+                side: Side::Buy,
+                px: Bp8(100),
+                size_mm: 25
+            }
+        );
+        assert_eq!(
+            c("int #3 mar27 buy 25"),
+            Command::PlatformInterest {
+                platform_id: 3,
+                line,
+                side: Side::Buy,
+                size_mm: 25
+            }
+        );
+        assert_eq!(
+            c("pull #9 roll10y"),
+            Command::PullPlatform {
+                platform_id: 9,
+                line: Some(roll)
+            }
+        );
+        for cmd in [c("bid mar27 215.25 25"), c("lift roll10y 25")] {
+            let j = serde_json::to_string(&cmd).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&j).unwrap(), cmd);
+        }
+        for (bad, says) in [
+            ("bid mar27 215.1 25", "quarter"),
+            ("bid mar27 2500 25", "beyond"),
+            ("mar27 215/215.5 25", "one at a time"),
+            ("roll10y 12/12.5 25", "one at a time"),
+            ("show mar27 215 bid 25", "only outrights"),
+            ("int mar27 buy 25", "by its id"),
+            ("pull roll10y", "by its id"),
+        ] {
+            let e = bad.parse::<Command>().unwrap_err();
+            assert!(e.0.contains(says), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_swap_command_on_a_bond_is_refused() {
+        // Only an edited journal can hold one: bonds trade by their code.
+        let bond = Instrument::Bond(crate::BondId(3));
+        for cmd in [
+            Command::Post {
+                instr: bond,
+                side: Side::Buy,
+                px: Bp8(8),
+                size_mm: 10,
+            },
+            Command::Aggress {
+                instr: bond,
+                side: Side::Buy,
+                size_mm: 10,
+            },
+            Command::Interest {
+                instr: bond,
+                side: Side::Buy,
+                size_mm: 10,
+            },
+            Command::PullInterest { instr: Some(bond) },
+            Command::AskColour {
+                broker: BrokerId::DEFAULT,
+                instr: bond,
+            },
+        ] {
+            let e = cmd.check().unwrap_err();
+            assert!(e.contains("by its code"), "{cmd:?}: {e}");
         }
     }
 
@@ -1352,5 +1906,62 @@ mod tests {
         let cmd = c("10y 244.875/245.125 25");
         let j = serde_json::to_string(&cmd).unwrap();
         assert_eq!(serde_json::from_str::<Command>(&j).unwrap(), cmd);
+    }
+    #[test]
+    fn parses_fly_commands() {
+        let f: FlyId = "2s5s10s".parse().unwrap();
+        let post = |side, px, size_mm| Command::PostFly {
+            fly: f,
+            side,
+            px: Bp8(px),
+            size_mm,
+        };
+        // −3.5 bp = −28 eighths; 1.25 bp = 10.
+        assert_eq!(c("bid 2s5s10s -3.5 25"), post(Side::Buy, -28, 25));
+        assert_eq!(
+            c("offer 2S5S10S 1.25"),
+            post(Side::Sell, 10, DEFAULT_FLY_MM)
+        );
+        let take = |side, size_mm| Command::AggressFly {
+            fly: f,
+            side,
+            size_mm,
+        };
+        assert_eq!(c("lift 2s5s10s 25"), take(Side::Buy, 25));
+        assert_eq!(c("mine 2s5s10s"), take(Side::Buy, DEFAULT_FLY_MM));
+        assert_eq!(c("hit 2s5s10s 10"), take(Side::Sell, 10));
+        assert_eq!(c("yours 2s5s10s 10mm"), take(Side::Sell, 10));
+        assert_eq!(
+            c("2s5s10s -4/-3 25"),
+            Command::TwoWayFly {
+                fly: f,
+                bid: Bp8(-32),
+                offer: Bp8(-24),
+                size_mm: 25,
+            }
+        );
+        for cmd in [
+            c("bid 2s5s10s -3.5 25"),
+            c("lift 2s5s10s"),
+            c("2s5s10s -4/-3"),
+        ] {
+            let j = serde_json::to_string(&cmd).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&j).unwrap(), cmd);
+        }
+        for bad in [
+            "bid 5s2s10s -3.5 25",
+            "bid 2s5s10s -3.1 25",
+            "bid 2s5s10s -3+4 25",
+            "bid 2s5s10s 3 1/2 25",
+            "bid 2s5s10s 1000.125 25",
+            "bid 2s5s10s -3.5 0",
+            "2s5s10s -3/-4",
+            "2s5s10s -3/-3",
+            "lift 2s5s10s -3.5",
+            "int 2s5s10s buy 25",
+            "2s5s10s 3 bid 25",
+        ] {
+            assert!(bad.parse::<Command>().is_err(), "{bad}");
+        }
     }
 }

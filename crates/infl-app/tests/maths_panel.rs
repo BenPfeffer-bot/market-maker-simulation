@@ -18,12 +18,16 @@ use infl_sim::player_commands;
 
 const SIZE: [f32; 2] = [1000.0, 1400.0];
 
-fn panel(mut a: DeskApp) -> Desk {
+fn panel(a: DeskApp) -> Desk {
+    panel_of(a, SIZE)
+}
+
+fn panel_of(mut a: DeskApp, size: [f32; 2]) -> Desk {
     a.arrange(Layout::docked(Area::tabs(vec![Pane::new(
         PaneKind::Maths,
         1,
     )])));
-    let mut h = desk_of(a, SIZE);
+    let mut h = desk_of(a, size);
     h.run_steps(3);
     h
 }
@@ -47,7 +51,9 @@ fn texts(h: &Desk) -> String {
 #[test]
 fn the_lessons_use_the_live_market() {
     let h = &mut panel(app());
-    assert!(shows(h, "LEÇONS") && texts(h).contains("Le taux zéro-coupon"));
+    assert!(shows(h, "LEÇONS") && texts(h).contains("L'inflation et l'indice"));
+    click(h, "Taux zéro-coupon");
+    assert!(texts(h).contains("Le taux zéro-coupon"));
     // The market is live: no example, and the 10y it shows is the one of the screen.
     assert!(!texts(h).contains("chiffres d'exemple"));
     let mid = h.state_mut().session.with_tutor(|_, v| {
@@ -57,7 +63,7 @@ fn the_lessons_use_the_live_market() {
     });
     click(h, "étape suivante");
     assert!(texts(h).contains(&format!("{mid:.3}")), "{mid}");
-    click(h, "Le spread et ses deux jambes");
+    click(h, "Spread");
     assert!(texts(h).contains("taux du 30y moins celui du 10y"));
     click(h, "étape suivante");
     assert!(texts(h).contains("30y acheté, 10y vendu"));
@@ -182,11 +188,10 @@ fn the_lists_wrap_in_a_narrow_panel() {
     let h = &mut desk_of(a, [480.0, 1000.0]);
     h.run_steps(3);
     let text = MathsText::french();
-    for (tab, name) in [("LEÇONS", false), ("EXERCICES", true)] {
+    for tab in ["LEÇONS", "EXERCICES"] {
         click(h, tab);
         for theme in Theme::ALL {
-            let l = text.lesson(theme);
-            let label = if name { &l.short } else { &l.title };
+            let label = &text.lesson(theme).short;
             let r = h.get_by_role_and_label(Role::Button, label).rect();
             assert!(r.right() <= 480.0 && r.height() < 60.0, "{label}: {r:?}");
         }
@@ -218,37 +223,90 @@ fn the_panel_writes_nothing() {
     assert!(player_commands(&j.events).is_empty());
 }
 
-/// Pictures to look at: `target/maths-*.png` (renders on wgpu).
+/// Pictures to look at: `target/maths-{lesson,calc,exercise}-<w>x<h>.png`, at the desk's two
+/// reference sizes (renders on wgpu).
 #[test]
 #[ignore = "writes pictures"]
 fn pictures() {
     let dir = root().join("target");
-    for (name, theme, tab, themes) in [
-        (
-            "lesson",
-            Colours::Dark,
-            "LEÇONS",
-            "Le spread et ses deux jambes",
-        ),
-        ("calc", Colours::Light, "CALCULATEUR", ""),
-        ("exercise", Colours::Dark, "EXERCICES", "Implicite"),
-    ] {
-        let mut a = app();
-        a.prefs.theme = theme;
-        a.prefs.density = Density::Normal;
-        let h = &mut panel(a);
-        click(h, tab);
-        if !themes.is_empty() {
-            click(h, themes);
+    for size in [[1600.0, 950.0], [900.0, 600.0]] {
+        for (name, theme, tab, themes) in [
+            ("lesson", Colours::Dark, "LEÇONS", "Spread"),
+            ("calc", Colours::Light, "CALCULATEUR", ""),
+            ("exercise", Colours::Dark, "EXERCICES", "Implicite"),
+        ] {
+            let mut a = app();
+            a.prefs.theme = theme;
+            a.prefs.density = Density::Normal;
+            let h = &mut panel_of(a, size);
+            click(h, tab);
+            if !themes.is_empty() {
+                click(h, themes);
+            }
+            if name == "lesson" {
+                // The list names the lesson short; its page carries the title.
+                h.get_by_label("Le spread et ses deux jambes");
+            }
+            if name == "calc" {
+                fill(h, "premier prix", "10y 210/212");
+                fill(h, "second prix", "10s30s 13/15");
+            }
+            h.run_steps(3);
+            let file = format!("maths-{name}-{}x{}.png", size[0], size[1]);
+            h.render().unwrap().save(dir.join(file)).unwrap();
         }
-        if name == "calc" {
-            fill(h, "premier prix", "10y 210/212");
-            fill(h, "second prix", "10s30s 13/15");
+    }
+}
+
+/// The lesson list by part, four lessons and two exercises of the book, at the desk's two
+/// reference sizes. Writes `target/maths-{book,exercise}-*.png`. Needs a GPU adapter.
+/// Run: `cargo test -p infl-app --test maths_panel book_lessons -- --ignored`.
+#[test]
+#[ignore = "writes pictures"]
+fn book_lessons_at_two_sizes() {
+    let dir = root().join("target");
+    for size in [[1600.0, 950.0], [900.0, 600.0]] {
+        for (lesson, steps) in [
+            ("Réel", 3),
+            ("Carry indexée", 2),
+            ("Zéro/pair", 1),
+            ("Saison", 2),
+        ] {
+            let mut a = app();
+            a.prefs.density = Density::Normal;
+            a.arrange(Layout::docked(Area::tabs(vec![Pane::new(
+                PaneKind::Maths,
+                1,
+            )])));
+            let h = &mut desk_of(a, size);
+            h.run_steps(3);
+            click(h, lesson);
+            for _ in 0..steps {
+                click(h, "étape suivante");
+            }
+            h.run_steps(3);
+            let file = lesson.replace('/', "-");
+            let name = format!("maths-book-{file}-{}x{}.png", size[0], size[1]);
+            h.render().unwrap().save(dir.join(name)).unwrap();
         }
-        h.run_steps(3);
-        h.render()
-            .unwrap()
-            .save(dir.join(format!("maths-{name}.png")))
-            .unwrap();
+        // Two exercises of the book, their solution open.
+        for theme in ["Carry indexée", "Saison"] {
+            let mut a = app();
+            a.prefs.density = Density::Normal;
+            a.arrange(Layout::docked(Area::tabs(vec![Pane::new(
+                PaneKind::Maths,
+                1,
+            )])));
+            let h = &mut desk_of(a, size);
+            h.run_steps(3);
+            click(h, "EXERCICES");
+            h.run_steps(2);
+            click(h, theme);
+            h.run_steps(2);
+            click(h, "solution");
+            h.run_steps(3);
+            let name = format!("maths-exercise-{theme}-{}x{}.png", size[0], size[1]);
+            h.render().unwrap().save(dir.join(name)).unwrap();
+        }
     }
 }

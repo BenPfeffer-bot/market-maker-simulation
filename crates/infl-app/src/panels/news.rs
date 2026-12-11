@@ -1,7 +1,7 @@
 //! News wire: filters, search, alerts, and the card of an item.
 //!
-//! Reads [`NewsWire::seen`](infl_scenario::news::NewsWire::seen) and the headlines of the game
-//! so far. Display only. A source opens in the browser on a click, its address shown first.
+//! Reads [`NewsWire::seen`](infl_scenario::news::NewsWire::seen), the generated wire with `macro`
+//! on ([`Session::wire_seen`]) and the headlines of the game so far. Display only. A source opens in the browser on a click, its address shown first.
 
 use egui::{Id, Label, RichText, Role, ScrollArea, Sense, TextEdit, Ui, WidgetInfo};
 use infl_core::{Instrument, SimTime};
@@ -82,9 +82,12 @@ impl NewsView {
     }
 }
 
-/// The wire so far, the game's own headlines in it as synthetic items, oldest first.
+/// The wire so far, the generated wire and the game's own headlines in it as synthetic items,
+/// oldest first.
 fn items(s: &Session) -> Vec<NewsItem> {
-    let mut all = s.reference().news.seen(s.sim().time()).to_vec();
+    let now = s.sim().time();
+    let mut all = s.reference().news.seen(now).to_vec();
+    all.extend_from_slice(s.wire_seen(now));
     all.extend(s.view().headlines.iter().map(|(t, text)| NewsItem {
         time: *t,
         category: Category::Colour,
@@ -258,7 +261,7 @@ pub fn news(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut NewsView, pane: Id) {
                 let label = Label::new(RichText::new(&text).color(colour))
                     .selectable(false)
                     .sense(Sense::click());
-                let r = held(ui, pane.with(("item", &i.text)), |ui| ui.add(label))
+                let r = held(ui, pane.with(("item", i.time, &i.text)), |ui| ui.add(label))
                     .on_hover_text("click: details, tenors, source");
                 r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &text));
                 if r.clicked() {

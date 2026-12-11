@@ -15,6 +15,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Less on the runner disk; tests build with [profile.test] of Cargo.toml.
+  CARGO_PROFILE_DEV_DEBUG: "0"
   RUST_BACKTRACE: "1"
 
 jobs:
@@ -23,20 +25,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+        # The private repository runs on the owner's self-hosted runners (local-ci, registered on
+        # it alone); the public mirror gets the same file and stays on GitHub runners.
+        os: ${{ github.event.repository.private && fromJSON('["Linux", "macOS"]') || fromJSON('["ubuntu-24.04", "macos-15"]') }}
+    runs-on: ${{ github.event.repository.private && fromJSON(format('["self-hosted", "{0}"]', matrix.os)) || matrix.os }}
+    # The exploit suites alone take over half an hour on a cold runner (GitHub or local).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The test build of the workspace fills the stock runner disk ("No space left on device").
+      - name: Free runner disk
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      # The self-hosted Linux image already has them, and no sudo.
       - name: Linux libraries (audio, windowing)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
-      # rust-toolchain.toml names the channel and the components; rustup installs them.
+      # rust-toolchain.toml names the channel and the components; rustup installs them (on the
+      # self-hosted macOS runner, into the owner's own ~/.rustup).
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      # Self-hosted runners keep their cargo cache; the post step of rust-cache would also empty
+      # the persistent $CARGO_HOME/bin there, rustup included.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment == 'github-hosted'
       # The same script as `./check.sh` locally: fmt, clippy -D warnings, tests. The test profile
       # of Cargo.toml is optimised. Tests that need a GPU, a sound card, a voice model, a key or the
       # network are #[ignore]d with their reason, and so are the long runs; pictures are only
@@ -46,6 +60,7 @@ jobs:
 
   windows:
     name: build (windows)
+    if: ${{ !github.event.repository.private }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -69,18 +84,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Ignore rules against the allowlist
+      - name: Ignore rules
         run: tools/ignore_check.sh
       - name: Tests of the check
         run: tools/publish_check_test.sh
       # The private denylist exists only on the owner's machine: here the public rules alone run,
-      # and the log says so.
+      # and the log says so. As in scripts/publish.sh, every rule but the allowlist, on the tree of
+      # the commit (git archive: without .git).
       - name: Public rules
-        run: tools/publish_check.sh --public-rules-only "$RUNNER_TEMP/public"
+        run: |
+          mkdir "$RUNNER_TEMP/public"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/public"
+          tools/publish_check.sh --public-rules-only --rules-only "$RUNNER_TEMP/public"
 
   audit:
     name: advisories (not blocking)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "Linux"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     continue-on-error: true
     steps:

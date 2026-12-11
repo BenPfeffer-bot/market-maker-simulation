@@ -51,6 +51,12 @@ fn the_shipped_scenarios_are_valid() {
         assert!(o.status.success(), "{}", text(&o.stderr));
         assert!(text(&o.stdout).contains("2026-03-03: OK"));
     }
+    let o = validate(&shipped(), &["2026-03-03-training"]);
+    assert!(
+        text(&o.stdout).contains("2026-03-03-training: OK"),
+        "{}",
+        text(&o.stderr)
+    );
 }
 
 #[test]

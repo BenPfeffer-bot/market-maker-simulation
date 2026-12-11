@@ -2,9 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use infl_core::{Instrument, Side};
+use infl_core::{BondBook, Instrument, Side, Tenor};
 use infl_risk::{HeadOfDesk, TradeVenue};
 
+use crate::maths::Theme;
 use crate::view::{Day, DeskView, Fact};
 
 /// A position worth a lesson, EUR/bp in some bucket.
@@ -14,9 +15,10 @@ const FLAT: f64 = 1_000.0;
 /// A hedge removes at least this share of the total DV01.
 const HEDGED: f64 = 0.5;
 
-/// A view of the desk the player may open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// A view of the desk the player may open: one per view a step can point at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Look {
+    /// The runs of the dealers.
     Screen,
     Risk,
     Rfqs,
@@ -26,6 +28,103 @@ pub enum Look {
     Messages,
     Debrief,
     Brokers,
+    /// The depth of one line at the IDB.
+    Idb,
+    Grid,
+    /// The player's trades.
+    Trades,
+    Pnl,
+    Squawk,
+    Activity,
+    Macro,
+    Brent,
+    Spreads,
+    Book,
+    Maths,
+    News,
+    Matrix,
+    Sheets,
+    Bonds,
+    /// The seasonal factors, the index carry, raw and adjusted breakevens.
+    Seasonality,
+}
+
+/// What the desk does for the player that is not a command of the market: never journaled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Did {
+    Pause,
+    Resume,
+    /// A new pace.
+    Accel,
+    /// The messages of the head of desk acknowledged.
+    Ack,
+    Help,
+    /// The language of the broker calls.
+    Voice,
+    Mute,
+    Debrief,
+    /// Back to the desk from the debrief.
+    Desk,
+    /// The card of the day's next print opened, on the macro panel.
+    NextCard,
+}
+
+/// A menu of the status line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Menu {
+    Panels,
+    Workspace,
+    Settings,
+}
+
+/// Where a step points, on the desk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Spot {
+    /// The panel of a view, in front.
+    View(Look),
+    /// The best price on one side of a tenor: on the runs, else at the IDB.
+    Price {
+        years: u32,
+        side: Side,
+    },
+    /// The DV01 per bucket, on the risk panel.
+    Dv01,
+    /// The broker's 5s10s30s on the spreads panel, the fly the tutorial trades.
+    Flies,
+    /// The broker's 5s10s on the spreads panel, the spread the tutorial trades.
+    Spread,
+    /// The FR 10y on the runs, the FR line the tutorial trades.
+    FrLine,
+    /// The DBRI33 on the bond screens, the linker the tutorial trades.
+    Linker,
+    /// The request of the RFQ the step is about, on the blotter: the open one to quote, else
+    /// the last one quoted.
+    Rfq,
+    /// What became of that RFQ: the player's price, the result and the cover.
+    RfqResult,
+    CommandBar,
+    /// The clock and the pace, on the status line.
+    Pacer,
+    Menu(Menu),
+    /// The button of the lesson's own strip that does the step: open a view, read on.
+    Action,
+}
+
+impl Spot {
+    /// A row or a price of a panel, which the text reads: more than the panel.
+    pub fn is_row(self) -> bool {
+        matches!(
+            self,
+            Self::Price { .. }
+                | Self::Dv01
+                | Self::Flies
+                | Self::Spread
+                | Self::FrLine
+                | Self::Linker
+                | Self::Rfq
+                | Self::RfqResult
+        )
+    }
 }
 
 /// What the player does that is not a command: nothing of it is journaled.
@@ -34,6 +133,7 @@ pub enum Action {
     /// The text is read.
     Next,
     Look(Look),
+    Did(Did),
 }
 
 /// What a step waits for. The first group are the player's actions, the second the state of
@@ -42,10 +142,11 @@ pub enum Action {
 pub enum Waits {
     Read,
     Look(Look),
+    Did(Did),
 
     /// Some bucket at risk.
     AtRisk,
-    /// Every bucket flat.
+    /// Every bucket flat, and no bond held.
     Flat,
     /// 2y + 5y within what the head of desk accepts before a print.
     FlatFront,
@@ -54,6 +155,8 @@ pub enum Waits {
     /// A bid and an offer resting on the same thing.
     TwoWay,
     NoOrders,
+    /// An order of the player resting in the market.
+    Resting,
     /// An RFQ to answer.
     RfqOpen,
     AuctionOpen,
@@ -63,7 +166,15 @@ pub enum Waits {
     Joined,
 
     Take(Side),
+    /// The first chapter's trade held: ten millions long the 10y, however many fills it took.
+    FirstTrade,
     SpreadTrade,
+    /// The player lifted the fly the flies chapter teaches.
+    FlyTrade,
+    /// The player lifted the FR line the linkers chapter teaches.
+    FrTrade,
+    /// The player bought a linker, on its screen.
+    BondTrade,
     Quoted,
     /// The end of an RFQ, whatever it is.
     Settled,
@@ -75,6 +186,8 @@ pub enum Waits {
     /// A price given to a broker, and its end.
     Shown,
     ShowOver,
+    /// The close.
+    Over,
 }
 
 /// Why a step cannot be done any more: it is skipped.
@@ -100,6 +213,25 @@ pub struct Step {
     pub hint_after: i64,
     /// Pointless once a print is out.
     pub before_print: bool,
+    /// What to point at, the best first: the first one in sight wins. Empty: nothing.
+    pub spots: &'static [Spot],
+    /// The maths lesson that explains the step: a button of the strip opens it.
+    pub maths: Option<Theme>,
+}
+
+impl Step {
+    /// The same, pointing at `spots`.
+    pub const fn at(self, spots: &'static [Spot]) -> Self {
+        Self { spots, ..self }
+    }
+
+    /// The same, with a link to the maths lesson on `theme`.
+    pub const fn learn(self, theme: Theme) -> Self {
+        Self {
+            maths: Some(theme),
+            ..self
+        }
+    }
 }
 
 /// The desk when the step began.
@@ -132,18 +264,42 @@ pub fn front_threshold() -> f64 {
     HeadOfDesk::new(Vec::new()).front_threshold
 }
 
+/// The first chapter's trade: years of the swap bought, and millions held.
+const FIRST_TRADE: (u32, i64) = (10, 10);
+
+/// The fly the flies chapter teaches to lift: the broker's 5s10s30s.
+const TAUGHT_FLY: &str = "5s10s30s";
+
+/// The FR line the linkers chapter teaches to lift.
+const TAUGHT_FR: &str = "fr10y";
+
+/// The linker the linkers chapter teaches to buy.
+const TAUGHT_LINKER: &str = "DBRI33";
+
 impl Waits {
     pub fn by_action(self, a: Action) -> bool {
         match (self, a) {
             (Self::Read, Action::Next) => true,
             (Self::Look(want), Action::Look(got)) => want == got,
+            (Self::Did(want), Action::Did(got)) => want == got,
             _ => false,
         }
     }
 
-    pub fn by_fact(self, f: &Fact) -> bool {
+    /// `v`: the desk after the fact, which names the bonds.
+    pub fn by_fact(self, f: &Fact, v: &DeskView) -> bool {
         match (self, f) {
             (Self::Take(want), Fact::Took(got)) => want == *got,
+            (Self::FlyTrade, Fact::FlyTraded { fly, side }) => {
+                *side == Side::Buy && fly.to_string() == TAUGHT_FLY
+            }
+            (Self::FrTrade, Fact::FrTraded { instr, side }) => {
+                *side == Side::Buy && instr.to_string() == TAUGHT_FR
+            }
+            (Self::BondTrade, Fact::BondTraded { bond, book, side }) => {
+                let code = v.bonds_held.get(bond).map(|(code, _)| code.as_str());
+                *side == Side::Buy && *book == BondBook::Linker && code == Some(TAUGHT_LINKER)
+            }
             (Self::SpreadTrade, Fact::SpreadTraded)
             | (Self::Quoted, Fact::Quoted { .. })
             | (Self::Settled, Fact::Settled { .. })
@@ -161,7 +317,11 @@ impl Waits {
         let buckets = v.book.dv01_buckets();
         match self {
             Self::AtRisk => buckets.iter().any(|d| d.abs() >= AT_RISK),
-            Self::Flat => buckets.iter().all(|d| d.abs() <= FLAT),
+            // The bonds are not in the buckets (`DeskView::book` is the swaps).
+            Self::Flat => {
+                buckets.iter().all(|d| d.abs() <= FLAT)
+                    && v.bonds_held.values().all(|(_, face)| *face == 0)
+            }
             Self::FlatFront => (buckets[0] + buckets[1]).abs() <= front_threshold(),
             Self::HedgedElsewhere => {
                 let elsewhere = v.book.trades()[from.trades..].iter().any(|t| {
@@ -174,14 +334,24 @@ impl Waits {
                 .iter()
                 .any(|a| v.orders.iter().any(|b| b.on == a.on && b.side != a.side)),
             Self::NoOrders => v.orders.is_empty(),
+            Self::Resting => !v.orders.is_empty(),
             Self::RfqOpen => !v.rfqs.is_empty(),
             Self::AuctionOpen => v.auction_open,
             Self::Invited => v.invited || v.joined,
             Self::Joined => v.joined,
+            Self::Over => v.over,
+            Self::FirstTrade => {
+                let (years, mm) = FIRST_TRADE;
+                Tenor::years(years).is_some_and(|t| v.book.position(Instrument::HicpZc(t)) == mm)
+            }
             Self::Read
             | Self::Look(_)
+            | Self::Did(_)
             | Self::Take(_)
             | Self::SpreadTrade
+            | Self::FlyTrade
+            | Self::FrTrade
+            | Self::BondTrade
             | Self::Quoted
             | Self::Settled
             | Self::Interest
@@ -200,8 +370,13 @@ impl Waits {
             Self::AtRisk
                 | Self::HedgedElsewhere
                 | Self::TwoWay
+                | Self::Resting
                 | Self::Take(_)
+                | Self::FirstTrade
                 | Self::SpreadTrade
+                | Self::FlyTrade
+                | Self::FrTrade
+                | Self::BondTrade
                 | Self::Quoted
                 | Self::Interest
                 | Self::Axe
@@ -218,7 +393,7 @@ impl Waits {
         day: &Day,
         quoted: &BTreeSet<u64>,
     ) -> Option<Blocked> {
-        if matches!(self, Self::Read | Self::Look(_)) {
+        if matches!(self, Self::Read | Self::Look(_) | Self::Did(_) | Self::Over) {
             return None;
         }
         if v.over {
@@ -230,6 +405,9 @@ impl Waits {
         let (off, why) = match self {
             Self::HedgedElsewhere => (from.total_dv01.abs() < FLAT, Blocked::NothingToDo),
             Self::SpreadTrade => (!day.spreads, Blocked::Off),
+            Self::FlyTrade => (!day.flies, Blocked::Off),
+            Self::FrTrade => (!day.frcpi, Blocked::Off),
+            Self::BondTrade => (!day.bonds, Blocked::Off),
             Self::Shown | Self::ShowOver if !day.brokers => (true, Blocked::Off),
             Self::ShowOver => (v.at_brokers == 0, Blocked::NothingToDo),
             Self::Settled => (quoted.is_empty(), Blocked::NothingToDo),
@@ -285,9 +463,9 @@ mod tests {
 
     #[test]
     fn taking_a_price_needs_the_side() {
-        assert!(Waits::Take(Side::Buy).by_fact(&Fact::Took(Side::Buy)));
-        assert!(!Waits::Take(Side::Buy).by_fact(&Fact::Took(Side::Sell)));
-        assert!(!Waits::Take(Side::Buy).by_fact(&Fact::SpreadTraded));
+        assert!(fact_done(Waits::Take(Side::Buy), &Fact::Took(Side::Buy)));
+        assert!(!fact_done(Waits::Take(Side::Buy), &Fact::Took(Side::Sell)));
+        assert!(!fact_done(Waits::Take(Side::Buy), &Fact::SpreadTraded));
     }
 
     #[test]
@@ -305,6 +483,23 @@ mod tests {
         d.take(y(20), Side::Buy, 5);
         d.take(y(10), Side::Sell, 10);
         assert!(holds(Waits::Flat, &d));
+    }
+
+    /// The bonds are in a flat book too: a linker held is risk, sold back it is not.
+    #[test]
+    fn flat_waits_for_the_bonds_too() {
+        let mut d = Desk::new();
+        d.bonds_held
+            .insert(infl_core::BondId(9), ("DBRI33".into(), 10));
+        assert!(!holds(Waits::Flat, &d));
+        d.bonds_held
+            .insert(infl_core::BondId(9), ("DBRI33".into(), 0));
+        assert!(holds(Waits::Flat, &d));
+    }
+
+    /// A fact read on a desk with nothing in it.
+    fn fact_done(w: Waits, f: &Fact) -> bool {
+        w.by_fact(f, &Desk::new().view())
     }
 
     #[test]
@@ -353,8 +548,8 @@ mod tests {
             instr: y(10),
         };
         let over = Fact::ShowOver { show_id: 4 };
-        assert!(Waits::Shown.by_fact(&shown) && !Waits::Shown.by_fact(&over));
-        assert!(Waits::ShowOver.by_fact(&over) && !Waits::ShowOver.by_fact(&shown));
+        assert!(fact_done(Waits::Shown, &shown) && !fact_done(Waits::Shown, &over));
+        assert!(fact_done(Waits::ShowOver, &over) && !fact_done(Waits::ShowOver, &shown));
         let on = Day {
             brokers: true,
             ..day()
@@ -537,10 +732,10 @@ mod tests {
             none: true,
             prices: None,
         };
-        assert!(Waits::Quoted.by_fact(&quoted));
-        assert!(!Waits::Quoted.by_fact(&Fact::Passed { rfq_id: 3 }));
-        assert!(Waits::Settled.by_fact(&settled));
-        assert!(!Waits::Settled.by_fact(&quoted));
+        assert!(fact_done(Waits::Quoted, &quoted));
+        assert!(!fact_done(Waits::Quoted, &Fact::Passed { rfq_id: 3 }));
+        assert!(fact_done(Waits::Settled, &settled));
+        assert!(!fact_done(Waits::Settled, &quoted));
     }
 
     #[test]
@@ -558,12 +753,12 @@ mod tests {
 
     #[test]
     fn spreads_and_interests_are_events() {
-        assert!(Waits::SpreadTrade.by_fact(&Fact::SpreadTraded));
-        assert!(!Waits::SpreadTrade.by_fact(&Fact::Took(Side::Buy)));
-        assert!(Waits::Interest.by_fact(&Fact::Interest));
-        assert!(!Waits::Interest.by_fact(&Fact::AuctionClosed));
-        assert!(Waits::AuctionClose.by_fact(&Fact::AuctionClosed));
-        assert!(!Waits::AuctionClose.by_fact(&Fact::Interest));
+        assert!(fact_done(Waits::SpreadTrade, &Fact::SpreadTraded));
+        assert!(!fact_done(Waits::SpreadTrade, &Fact::Took(Side::Buy)));
+        assert!(fact_done(Waits::Interest, &Fact::Interest));
+        assert!(!fact_done(Waits::Interest, &Fact::AuctionClosed));
+        assert!(fact_done(Waits::AuctionClose, &Fact::AuctionClosed));
+        assert!(!fact_done(Waits::AuctionClose, &Fact::Interest));
     }
 
     #[test]
@@ -609,7 +804,7 @@ mod tests {
 
     #[test]
     fn an_axe_is_an_event_of_a_day_with_platforms() {
-        assert!(Waits::Axe.by_fact(&Fact::Axed) && !Waits::Axe.by_fact(&Fact::Interest));
+        assert!(fact_done(Waits::Axe, &Fact::Axed) && !fact_done(Waits::Axe, &Fact::Interest));
         let d = Desk::new();
         let v = d.view();
         let old = Day {
@@ -683,10 +878,134 @@ mod tests {
     }
 
     #[test]
+    fn the_fly_step_waits_for_the_taught_lift() {
+        let fly = |id: &str, aggressor, aggressor_side| Event::FlyTrade {
+            trade_id: 1,
+            fly: id.parse().unwrap(),
+            aggressor,
+            aggressor_side,
+            passive: Party::Dealer(1),
+            passive_order: 1,
+            px: Bp8(8),
+            size_mm: 10,
+            short_mm: 5,
+            long_mm: 5,
+            short_px: Bp8(1600),
+            belly_px: Bp8(1680),
+            long_px: Bp8(1760),
+        };
+        let done = |e: &Event| {
+            let fact = Observer::default().see(e);
+            fact.is_some_and(|f| fact_done(Waits::FlyTrade, &f))
+        };
+        let me = Party::Player;
+        assert!(done(&fly("5s10s30s", me, Side::Buy)), "lift 5s10s30s");
+        assert!(
+            !done(&fly("5s10s30s", me, Side::Sell)),
+            "hit: the other way"
+        );
+        assert!(!done(&fly("2s5s10s", me, Side::Buy)), "another fly");
+        assert!(
+            !done(&fly("5s10s30s", Party::Dealer(2), Side::Buy)),
+            "not the player"
+        );
+    }
+
+    #[test]
+    fn the_linkers_steps_wait_for_the_taught_trades_and_are_off_by_their_flags() {
+        let me = Party::Player;
+        let fr = |instr: &str, aggressor, aggressor_side| Event::FrTrade {
+            trade_id: 1,
+            instr: instr.parse().unwrap(),
+            aggressor,
+            aggressor_side,
+            passive: Party::Dealer(1),
+            passive_order: 1,
+            px: Bp8(1580),
+            size_mm: 10,
+            legs: None,
+        };
+        let leg = infl_core::BondLeg {
+            bond: infl_core::BondId(9),
+            yield_px: Bp8(776),
+            face_mm: 10,
+            clean: infl_core::Price::nearest(98.5),
+            ratio_e5: 120_000,
+            cash_cents: 1_000_000_000,
+        };
+        let bond = |aggressor, aggressor_side| Event::BondTrade {
+            trade_id: 2,
+            aggressor,
+            aggressor_side,
+            passive: Party::Dealer(1),
+            passive_order: 2,
+            leg,
+        };
+        // The player holds the linker 9 as `code`.
+        let done_on = |code: &str, w: Waits, e: &Event| {
+            let mut d = Desk::new();
+            d.bonds_held.insert(infl_core::BondId(9), (code.into(), 10));
+            let fact = Observer::default().see(e);
+            fact.is_some_and(|f| w.by_fact(&f, &d.view()))
+        };
+        let done = |w: Waits, e: &Event| done_on("DBRI33", w, e);
+        assert!(
+            done(Waits::FrTrade, &fr("fr10y", me, Side::Buy)),
+            "lift fr10y"
+        );
+        assert!(
+            !done(Waits::FrTrade, &fr("fr10y", me, Side::Sell)),
+            "the other way"
+        );
+        assert!(
+            !done(Waits::FrTrade, &fr("frea10y", me, Side::Buy)),
+            "another line"
+        );
+        let theirs = fr("fr10y", Party::Dealer(2), Side::Buy);
+        assert!(!done(Waits::FrTrade, &theirs), "not the player");
+        assert!(
+            done(Waits::BondTrade, &bond(me, Side::Buy)),
+            "lift a linker"
+        );
+        assert!(!done(Waits::BondTrade, &bond(me, Side::Sell)), "sold");
+        assert!(!done(Waits::BondTrade, &bond(Party::Dealer(2), Side::Buy)));
+        let other = done_on("DBRI30", Waits::BondTrade, &bond(me, Side::Buy));
+        assert!(!other, "bought, but another linker than the one taught");
+        let d = Desk::new();
+        let v = d.view();
+        let b = Baseline::at(&v);
+        let off = Day {
+            frcpi: false,
+            bonds: false,
+            ..day()
+        };
+        for w in [Waits::FrTrade, Waits::BondTrade] {
+            let block = |day: &Day| w.blocked(&v, &b, day, &BTreeSet::new());
+            assert_eq!(block(&day()), None, "{w:?}");
+            assert_eq!(block(&off), Some(Blocked::Off), "{w:?}");
+        }
+    }
+
+    #[test]
+    fn a_fly_is_off_by_its_flag_not_by_a_thin_book() {
+        let d = Desk::new();
+        let v = d.view();
+        assert!(v.flies.is_empty(), "no two-sided fly");
+        let b = Baseline::at(&v);
+        let block = |day: &Day| Waits::FlyTrade.blocked(&v, &b, day, &BTreeSet::new());
+        assert_eq!(block(&day()), None, "listed: it waits for a price");
+        let off = Day {
+            flies: false,
+            ..day()
+        };
+        assert_eq!(block(&off), Some(Blocked::Off));
+    }
+
+    #[test]
     fn a_print_must_be_ahead() {
         let mut d = Desk::new();
-        assert!(Waits::Print.by_fact(&Fact::Print { surprise: 0.0 }));
-        assert!(!Waits::Print.by_fact(&Fact::AuctionClosed));
+        assert!(fact_done(Waits::Print, &Fact::Print { surprise: 0.0 }));
+        assert!(!fact_done(Waits::Print, &Fact::AuctionClosed));
         assert_eq!(blocked(Waits::Print, &d), None);
         d.t = at(11, 0);
         assert_eq!(blocked(Waits::Print, &d), Some(Blocked::TooLate));

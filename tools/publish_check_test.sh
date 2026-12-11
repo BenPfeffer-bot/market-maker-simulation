@@ -21,10 +21,14 @@ export PATH="$tmp/bin:$PATH"
 
 # A clean copy: what the check would publish, with its list.
 cd "$root"
-git ls-files -z -co --exclude-standard | perl -0ne 'chomp; print "$_\0" if -f $_ && !-l $_' >"$tmp/all"
+# Without what publish.exclude names, as scripts/publish.sh does (the mirror has no such file).
+pats=()
+if [ -f publish.exclude ]; then
+  while IFS= read -r p; do case "$p" in '' | '#'*) ;; *) pats+=(":(exclude,glob)$p") ;; esac; done <publish.exclude
+fi
+git ls-files -z -co --exclude-standard -- . ${pats[@]+"${pats[@]}"} | perl -0ne 'chomp; print "$_\0" if -f $_ && !-l $_' >"$tmp/all"
 mkdir "$tmp/clean"
 while IFS= read -r -d '' f; do
-  case "$f" in d[o]cs/*|.[s]cratch/*|AGENTS.md|PLAN_PROMPT.md|C[L]AUDE.md|REPORT*|REVIEW*|tools/move_docs.sh) continue ;; esac
   mkdir -p "$tmp/clean/$(dirname "$f")"
   cp -p "$f" "$tmp/clean/$f"
 done <"$tmp/all"
@@ -74,9 +78,11 @@ passes() { # passes <name> <file> <text>: looks like a fault and is none
   verdict "$1" "$([ "$rc" = 0 ] && echo 1 || echo 0)"
 }
 
-# The clean tree passes, and holds what is needed.
-fresh "$tmp/clean"; check
-verdict "clean tree" "$([ "$rc" = 0 ] && [ -f "$tmp/out/Cargo.toml" ] && [ -x "$tmp/out/check.sh" ] && echo 1 || echo 0)"
+# The clean tree passes every rule. Not against the allowlist, which no caller uses any more and
+# which does not list every public file.
+fresh "$tmp/clean"; rc=0
+PUBLIC_DENYLIST="$tmp/denylist" "$c/tools/publish_check.sh" --rules-only "$c" >"$tmp/log" 2>&1 || rc=$?
+verdict "clean tree" "$([ "$rc" = 0 ] && echo 1 || echo 0)"
 
 fresh; check
 verdict "clean part of the tree" "$([ "$rc" = 0 ] && echo 1 || echo 0)"
@@ -208,6 +214,28 @@ printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/gitleaks"; chmod +x "$tmp/bin/gitleaks"
 fresh; check
 rm "$tmp/bin/gitleaks"
 verdict "what gitleaks finds is refused" "$([ "$rc" = 1 ] && grep -q '^FAIL gitleaks' "$tmp/log" && echo 1 || echo 0)"
+
+# --rules-only: a tree already built is checked where it is, by every rule but the allowlist.
+ronly() { rc=0; PUBLIC_DENYLIST="${deny-$tmp/denylist}" "$c/tools/publish_check.sh" --rules-only "$c" >"$tmp/log" 2>&1 || rc=$?; }
+fresh; mkdir -p "$c/data/calibration"; echo "a,1" >"$c/data/calibration/x.csv"; ronly
+verdict "rules only: outside the allowlist passes, the tree stays" "$([ "$rc" = 0 ] && [ -f "$c/data/calibration/x.csv" ] && echo 1 || echo 0)"
+fresh; echo "in /Us""ers/someone/x" >>"$c/$m"; ronly
+verdict "rules only: a home path is refused, the tree stays" "$([ "$rc" = 1 ] && grep -q "^FAIL home-path $m:" "$tmp/log" && grep -q '^REFUSED' "$tmp/log" && [ -f "$c/$m" ] && echo 1 || echo 0)"
+fresh; mkdir -p "$c/.scr""atch"; echo hello >"$c/.scr""atch/a.md"; ronly
+verdict "rules only: a private folder is refused" "$([ "$rc" = 1 ] && grep -q '^FAIL private-folder' "$tmp/log" && echo 1 || echo 0)"
+fresh; echo "to FROBNIC""ATE" >>"$c/$m"; ronly
+verdict "rules only: the private words are refused, not printed" "$([ "$rc" = 1 ] && grep -q "^FAIL denylist $m:" "$tmp/log" && ! grep -qi "frobnic""ate" "$tmp/log" && echo 1 || echo 0)"
+fresh; deny="$tmp/none"; ronly; unset deny
+verdict "rules only: no denylist is refused" "$([ "$rc" = 2 ] && grep -q 'REFUSED: no private denylist' "$tmp/log" && [ -d "$c" ] && echo 1 || echo 0)"
+fresh; rc=0; PUBLIC_DENYLIST="$tmp/denylist" "$c/tools/publish_check.sh" --rules-only "$tmp/nowhere" >"$tmp/log" 2>&1 || rc=$?
+verdict "rules only: no directory is refused" "$([ "$rc" = 2 ] && echo 1 || echo 0)"
+# The CI: no denylist, the public rules alone, on a tree outside the allowlist.
+fresh; mkdir -p "$c/data/calibration"; echo "a,1" >"$c/data/calibration/x.csv"
+rc=0; "$c/tools/publish_check.sh" --public-rules-only --rules-only "$c" >"$tmp/log" 2>&1 || rc=$?
+verdict "rules only, public rules alone: passes without a denylist" "$([ "$rc" = 0 ] && grep -q 'NOTE the private denylist is NOT applied' "$tmp/log" && echo 1 || echo 0)"
+echo "see .scr""atch/x" >>"$c/$m"
+rc=0; "$c/tools/publish_check.sh" --public-rules-only --rules-only "$c" >"$tmp/log" 2>&1 || rc=$?
+verdict "rules only, public rules alone: a private mention is refused" "$([ "$rc" = 1 ] && grep -q "^FAIL private-mention $m:" "$tmp/log" && echo 1 || echo 0)"
 
 # Where the tree goes.
 fresh; check; rm -rf "$tmp/out"; mkdir "$tmp/out"; touch "$tmp/out/x"

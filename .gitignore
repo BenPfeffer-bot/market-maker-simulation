@@ -22,10 +22,11 @@ secrets.*
 
 # Local tool state (agent worktrees, team reports, other tools' folders): no hidden folder but
 # these. Private notes and instructions stay tracked while the repository is private; the public
-# tree is built by tools/publish_check.sh from tools/public_files.txt (decision 2026-11-29).
+# tree is the tree of a ref without what publish.exclude names (scripts/publish.sh).
 .*/
 !.github/
 !.cargo/
+!.scratch
 REPORT*.md
 REVIEW*.md
 /tools/move_docs.sh

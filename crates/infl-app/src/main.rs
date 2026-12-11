@@ -37,6 +37,10 @@ struct Args {
     scenarios_dir: PathBuf,
     #[arg(long, default_value_os_t = shipped("data/fixings/hicpxt_ea_i15.csv"))]
     fixings: PathBuf,
+    /// FRCPIxT fixings of the FR swaps and French linkers, and of a journal debriefed with
+    /// `--debrief`, as `infl-cli play --fr-fixings`.
+    #[arg(long, default_value_os_t = shipped("data/fixings/frcpixt_fr_i15.csv"))]
+    fr_fixings: PathBuf,
     /// Journal path (default: runs/<scenario>_seed<seed>_<unix secs>_ui.jsonl).
     #[arg(long)]
     journal: Option<PathBuf>,
@@ -73,7 +77,8 @@ struct Args {
 fn main() -> Result<(), String> {
     let args = Args::parse();
     if let Some(path) = &args.debrief {
-        let view = DebriefView::of_journal(path, &args.scenarios_dir, &args.fixings)?;
+        let view =
+            DebriefView::of_journal(path, &args.scenarios_dir, &args.fixings, &args.fr_fixings)?;
         return show_debrief(view);
     }
     let quick = args.quick || args.journal.is_some();
@@ -128,6 +133,7 @@ fn main() -> Result<(), String> {
             let opener: Opener = Box::new(move |seed, mut setup| {
                 setup.prefs.brokers &= !args.no_brokers;
                 setup.prefs.platforms &= !args.no_platforms;
+                setup.fr_fixings = args.fr_fixings.clone();
                 let mut session = Session::open_game(
                     &args.scenarios_dir,
                     &args.scenario,

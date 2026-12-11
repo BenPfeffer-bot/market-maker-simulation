@@ -69,12 +69,14 @@ pub fn hedge_clip_mm(pv01: f64) -> i64 {
     ((HEDGE_CLIP_DV01 / pv01 / 5.0).round() as i64).max(1) * 5
 }
 
-/// Prints: a dealer pulls its quotes this long before (design review).
-pub const PRINT_PULL_MS: i64 = 60_000;
+/// EA flash prints: a dealer pulls its quotes this long before (design review). Every print has
+/// its own, by importance: `infl_core::Window`; these are those of importance 3.
+pub const PRINT_PULL_MS: i64 = infl_core::Window::FLASH.pull_ms;
 /// Prints: it comes back this long after, seconds (design review).
-pub const PRINT_BACK_S: std::ops::RangeInclusive<i64> = 5..=60;
+pub const PRINT_BACK_S: std::ops::RangeInclusive<i64> =
+    infl_core::Window::FLASH.back_s.0..=infl_core::Window::FLASH.back_s.1;
 /// Prints: it quotes normally again this long after.
-pub const PRINT_NORMAL_MS: i64 = 5 * 60_000;
+pub const PRINT_NORMAL_MS: i64 = infl_core::Window::FLASH.wide_ms;
 /// Prints: width and size of its quotes until then, as a multiple and a divisor.
 pub const PRINT_WIDTH: f64 = 2.0;
 pub const PRINT_SIZE_DIVISOR: i64 = 2;
@@ -98,6 +100,20 @@ pub fn spread_clip_mm(long: u32) -> i64 {
     if long <= 12 { 20 } else { 10 }
 }
 
+/// Flies: width of a dealer's quotes, as a multiple of the widths of the legs, the belly counted
+/// twice (default awaiting the desk): about half of what crossing the two spreads costs.
+pub const FLY_WIDTH: f64 = 0.3;
+
+/// Typical bid/offer width of a fly in bp, by the tenors of its legs (years).
+pub fn fly_width_bp(short: u32, belly: u32, long: u32) -> f64 {
+    FLY_WIDTH * (idb_width_bp(short) + 2.0 * idb_width_bp(belly) + idb_width_bp(long))
+}
+
+/// Typical clip of a fly, EUR mm of its belly: 20, 10 beyond 12y (default awaiting the desk).
+pub fn fly_clip_mm(belly: u32) -> i64 {
+    if belly <= 12 { 20 } else { 10 }
+}
+
 /// Auctions: a dealer posts interest when its inventory is above this, EUR mm.
 pub const AUCTION_THRESHOLD_MM: i64 = 20;
 /// Auctions: largest interest a dealer posts, EUR mm.
@@ -115,6 +131,9 @@ pub const AUCTION_WITHDRAW_PROB_PER_S: f64 = 0.25;
 /// Auctions: a dealer trades at a frozen mid up to this many IDB half-widths through its own
 /// view.
 pub const AUCTION_THROUGH: f64 = 1.0;
+/// Auctions: time constant of the slow view a dealer also judges a frozen mid against, so that
+/// a run-up of the last minute does not carry its own yardstick with it, ms (placeholder).
+pub const AUCTION_SLOW_VIEW_MS: i64 = 60_000;
 /// Auctions: size of a test, EUR mm.
 pub const AUCTION_TEST_MM: i64 = 10;
 /// Auctions: a test is pulled after this long, seconds.
@@ -174,6 +193,17 @@ pub const VOICE_SPIN_PROB: f64 = 0.3;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn golden_fly_widths_and_clips() {
+        // 2s5s10s: 0.3 × (1.5 + 2 × 1.0 + 1.0) = 1.35 bp; 5s10s30s: 0.3 × (1.0 + 2 × 1.0 + 2.0)
+        // = 1.5 bp; 10s15s30s: 0.3 × (1.0 + 2 × 1.5 + 2.0) = 1.8 bp.
+        for (legs, bp) in [((2, 5, 10), 1.35), ((5, 10, 30), 1.5), ((10, 15, 30), 1.8)] {
+            let got = fly_width_bp(legs.0, legs.1, legs.2);
+            assert!((got - bp).abs() < 1e-12, "{legs:?}: {got}");
+        }
+        assert_eq!([5, 10, 12, 15, 20].map(fly_clip_mm), [20, 20, 20, 10, 10]);
+    }
 
     #[test]
     fn golden_spread_widths_and_clips() {

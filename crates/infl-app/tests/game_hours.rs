@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{DAY, assert_replays, fixings, play, play_out, scenarios, tmp};
+use common::{DAY, assert_replays, fixings, fr_fixings, play, play_out, scenarios, tmp};
 use infl_app::debrief::{DebriefView, debrief_journal};
 use infl_app::session::{JournalTo, Pace, Session, SessionPrefs, Setup};
 use infl_app::view::RfqStatus;
@@ -25,8 +25,9 @@ fn flash() -> Setup {
     }
 }
 
-fn open(seed: u64, journal: JournalTo, setup: Setup) -> Session {
+fn open(seed: u64, journal: JournalTo, mut setup: Setup) -> Session {
     let persona = Persona::plain(Lang::Fr);
+    setup.fr_fixings = fr_fixings();
     Session::open_game(
         &scenarios(),
         DAY,
@@ -117,7 +118,7 @@ fn the_debrief_names_the_banks() {
     play(&mut s, at(23, 0), false);
     let live = DebriefView::of_session(&s).unwrap();
     s.finish().unwrap();
-    let again = DebriefView::of_journal(&path, &scenarios(), &fixings()).unwrap();
+    let again = DebriefView::of_journal(&path, &scenarios(), &fixings(), &fr_fixings()).unwrap();
     assert_eq!(live.names, again.names);
     assert!(again.title.contains("Ada, BNP Paribas"), "{}", again.title);
     let trade = &again.debrief.lines[0].line;
@@ -169,7 +170,8 @@ fn options_are_the_players() {
 
 #[test]
 fn a_bank_or_hours_that_do_not_exist_are_refused() {
-    let refused = |setup: Setup| {
+    let refused = |mut setup: Setup| {
+        setup.fr_fixings = fr_fixings();
         let persona = Persona::plain(Lang::Fr);
         Session::open_game(
             &scenarios(),
@@ -208,6 +210,9 @@ fn every_option_at_once_in_every_part_of_the_day_plays_to_the_close_and_replays(
     ];
     for (n, (from, to)) in parts.into_iter().enumerate() {
         for (bank, on) in [(Some("BNP".to_string()), true), (None, false)] {
+            // FR lines and bonds over a bounded part only: they double the cost of a day, and
+            // `frcpi_bonds_ui` covers them in depth.
+            let fr = on && from.is_some() && to.is_some();
             let path = tmp(&format!("all_options_{n}_{}_{on}.jsonl", bank.is_some()));
             let setup = Setup {
                 prefs: SessionPrefs {
@@ -215,6 +220,16 @@ fn every_option_at_once_in_every_part_of_the_day_plays_to_the_close_and_replays(
                     platforms: on,
                     quotes: on,
                     policies: on,
+                    flies: on,
+                    frcpi: fr,
+                    bonds: fr,
+                    nominals: fr,
+                    iotas: fr,
+                    switches: fr,
+                    fixings: fr,
+                    rolls: fr,
+                    macro_prints: false,
+                    wire_lang: infl_data::wire::Lang::En,
                 },
                 auctions: true,
                 spreads: on,
@@ -233,7 +248,7 @@ fn every_option_at_once_in_every_part_of_the_day_plays_to_the_close_and_replays(
             assert_eq!(hash, None, "{from:?} {to:?} {bank:?} {on}");
             let j = infl_journal::read(&path).unwrap();
             assert_replays(&path, infl_sim::hash_events(&j.events));
-            debrief_journal(&path, &scenarios(), &fixings()).unwrap();
+            DebriefView::of_journal(&path, &scenarios(), &fixings(), &fr_fixings()).unwrap();
         }
     }
 }

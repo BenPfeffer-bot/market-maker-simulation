@@ -69,10 +69,17 @@ const SMOOTH: f64 = 1e-5;
 const LEVEL: f64 = 1e-4;
 /// Weight of knowing nothing of a tenor.
 const UNKNOWN: f64 = 1e-7;
-/// Of the steps of the active bounds, and of the forwards. Over 2,000 cases of the properties
-/// (138,657 solves) a solve took 7.5 steps on average and 213 at most: 1,000 leaves a margin.
+/// Of the steps of the active bounds, and of the forwards. Over 20,000 cases of the properties
+/// (1,414,881 solves, seed 7) a solve took 5.0 steps on average and 216 at most: 1,000 leaves a
+/// margin.
 const STEPS: usize = 1_000;
 const DONE: f64 = 1e-10;
+/// Weights of staying where a step starts, in the damped steps.
+const DAMPS: [f64; 4] = [1e-2, 1.0, 1e2, 1e4];
+/// Share of the linear step below which it is of no use and the damped steps are tried.
+const STUCK: f64 = 1e-2;
+/// Least share of the fit a damped step must gain to be taken.
+const GAIN: f64 = 1e-9;
 /// Of the golden section of a step: 0.618^60 of it, a few 1e-13.
 const SECTIONS: usize = 60;
 
@@ -90,9 +97,11 @@ pub(crate) fn solve(
     let tenors: Vec<Tenor> = tenors.into_iter().collect();
     let from: Vec<f64> = tenors.iter().map(|t| level_at(reference, *t)).collect();
     let mut moves = vec![0.0; tenors.len()];
+    let touched = live.touched(&tenors);
     for _ in 0..STEPS {
+        let solve = |rows: &[Row]| least_squares(&tenors, rows, &touched);
         let rows = live.rows(&tenors, &from, &moves);
-        let best = least_squares(&tenors, &rows, &live.touched(&tenors));
+        let best = solve(&rows);
         // The bounds may change on the way there: the step goes as far as the fit is best on the
         // way, found by golden section (the fit is convex along it, to the curvature of the
         // forwards). Halving until the fit is better stops far short of the first bound crossed or
@@ -101,7 +110,33 @@ pub(crate) fn solve(
         let fits = |moves: &[f64]| live.misfit(&tenors, &from, moves);
         let now = fits(&moves);
         let share = best_share(|share| fits(&blend(&moves, &best, share)));
-        let next = blend(&moves, &best, share);
+        let mut next = blend(&moves, &best, share);
+        // The fit made linear again at the end of the step, where the forwards have curved away
+        // from the line: a bound on a forward that holds lets the linear step run along it by
+        // tens of bp and cross it by its convexity, so the section keeps a millionth of the step
+        // and the solve crawls (a property found a fly and a 5y5y, both bounding 2·z10 − z5, stop
+        // after 1,000 steps with a 20s30s 0.03 bp over its offer).
+        let corrected = solve(&live.rows(&tenors, &from, &best));
+        if fits(&corrected) < fits(&next) {
+            next = corrected;
+        } else if share < STUCK {
+            // A step held near where it stands: where a forward and a fly bound nearly the same
+            // combination, the linear fit closes the gap between them by running thousands of bp
+            // along their linearised weights, neither step above helps, and a bound it holds as an
+            // equality is never let go (a property found a fly bid and a 5y5y offer 0.77 bp off
+            // each, the 30y held at its offer though lower it met both).
+            // Held by each weight in turn, as how far the linear fit can be trusted is not known;
+            // a gain under GAIN is rounding, and taking it would crawl to STEPS.
+            for damp in DAMPS {
+                let mut held = rows.clone();
+                let stay = moves.iter().enumerate();
+                held.extend(stay.map(|(i, m)| (vec![(i, 1.0)], *m, damp)));
+                let damped = solve(&held);
+                if fits(&damped) < fits(&next) * (1.0 - GAIN) {
+                    next = damped;
+                }
+            }
+        }
         let change = moves.iter().zip(&next).map(|(a, b)| (a - b).abs());
         let change = change.fold(0.0, f64::max);
         if fits(&next) >= now {
@@ -113,7 +148,6 @@ pub(crate) fn solve(
         }
     }
     let known = live.known(&tenors, &from, &moves);
-    let touched = live.touched(&tenors);
     let mids = tenors.iter().enumerate().map(|(i, t)| {
         let own = quotes.get(&Product::Outright(*t));
         let basis = if own.is_some_and(|q| q.bid.is_some() && q.offer.is_some()) {

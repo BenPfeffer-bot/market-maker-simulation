@@ -15,7 +15,7 @@
 
 use infl_core::rng::stream_seed;
 use infl_core::{Bp8, Event, EventRecord, Instrument, Party, Side, SimTime};
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
 use crate::Lang;

@@ -13,8 +13,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use infl_core::{Bp8, Event, Instrument, Party, Said, Side, SimTime, SpreadId};
-use rand::Rng;
+use infl_core::{Bp8, Event, FlyId, Instrument, Party, Said, Side, SimTime, SpreadId, Window};
+use rand::RngExt;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, StandardNormal};
 
@@ -25,13 +25,14 @@ use crate::budget::Budget;
 use crate::opinion::{Colour, Opinion};
 use crate::params::{
     FLOW_CLIPS, FLOW_EVERY_S, FLOW_KEEP_SHARE, FLOW_PAY, FLOW_WAIT_S, HEDGE_CLIP_DV01,
-    HEDGE_EVERY_MS, HEDGE_THRESHOLD_DV01, PRINT_BACK_S, PRINT_NORMAL_MS, PRINT_PULL_MS,
-    PRINT_SIZE_DIVISOR, PRINT_WIDTH, REQUOTE_TOLERANCE_EIGHTHS, RFQ_CAP_DV01, SKEW_BP_PER_DV01,
-    hedge_clip_mm, idb_clip_mm, idb_width_bp, rfq_half_bp,
+    HEDGE_EVERY_MS, HEDGE_THRESHOLD_DV01, PRINT_SIZE_DIVISOR, PRINT_WIDTH,
+    REQUOTE_TOLERANCE_EIGHTHS, RFQ_CAP_DV01, SKEW_BP_PER_DV01, hedge_clip_mm, idb_clip_mm,
+    idb_width_bp, rfq_half_bp,
 };
 use infl_market::impact::ImpactParams;
 
-use crate::platform::{AxeSeen, PlatformDesk, PlatformSeen, PlatformTrader};
+use crate::fly::{Flier, FlySeen};
+use crate::platform::{AxeSeen, OtherLine, PlatformDesk, PlatformSeen, PlatformTrader};
 use crate::policy::{Knobs, Policy};
 use crate::seen::Screen;
 use crate::spread::{Requote, SpreadView, Spreader};
@@ -96,8 +97,8 @@ pub struct Dealer {
     /// A resting price moves only when its target is at least this far off (eighths).
     requote_tolerance_eighths: i64,
     auction: Auctioneer,
-    /// Scheduled prints, and when it comes back after each.
-    prints: Vec<(SimTime, SimTime)>,
+    /// Scheduled prints, when it comes back after each, and the window of each.
+    prints: Vec<(SimTime, SimTime, Window)>,
     stance: Stance,
     spreader: Spreader,
     /// Its stance when it last acted on the spreads.
@@ -110,6 +111,10 @@ pub struct Dealer {
     platforms: Option<PlatformTrader>,
     /// What it thinks the curve is worth, when quotes make the market.
     opinion: Option<Opinion>,
+    /// Only used when the broker quotes flies.
+    flier: Option<Flier>,
+    /// Its stance when it last acted on the flies.
+    fly_stance: Stance,
 }
 
 impl Dealer {
@@ -121,15 +126,15 @@ impl Dealer {
         n_pillars: usize,
         rng: ChaCha8Rng,
         auction_rng: ChaCha8Rng,
-        prints: &[SimTime],
+        prints: &[(SimTime, Window)],
         print_rng: &mut ChaCha8Rng,
         spread_rng: ChaCha8Rng,
     ) -> Self {
         let prints = prints
             .iter()
-            .map(|t| {
-                let s = print_rng.random_range(PRINT_BACK_S);
-                (*t, t.plus(s * SimTime::SECOND))
+            .map(|(t, w)| {
+                let s = print_rng.random_range(w.back_s.0..=w.back_s.1);
+                (*t, t.plus(s * SimTime::SECOND), *w)
             })
             .collect();
         Self {
@@ -156,6 +161,8 @@ impl Dealer {
             voice: None,
             platforms: None,
             opinion: None,
+            flier: None,
+            fly_stance: Stance::Normal,
         }
     }
 
@@ -244,9 +251,9 @@ impl Dealer {
         self.bank_seat().map(|s| s.code.as_str())
     }
 
-    /// The scheduled prints.
-    pub(crate) fn releases(&self) -> Vec<SimTime> {
-        self.prints.iter().map(|p| p.0).collect()
+    /// The scheduled prints, with their windows.
+    pub(crate) fn releases(&self) -> Vec<(SimTime, Window)> {
+        self.prints.iter().map(|p| (p.0, p.2)).collect()
     }
 
     /// Its width as a multiple of the typical one: as its trader's policy last set it.
@@ -344,8 +351,8 @@ impl Dealer {
 
     /// The strictest of what the prints ask for.
     fn stance_at(&self, t: SimTime) -> Stance {
-        let around = |(print, back): &(SimTime, SimTime)| {
-            if t < print.plus(-PRINT_PULL_MS) || t >= print.plus(PRINT_NORMAL_MS) {
+        let around = |(print, back, w): &(SimTime, SimTime, Window)| {
+            if t < print.plus(-w.pull_ms) || t >= print.plus(w.wide_ms) {
                 Stance::Normal
             } else if t < *back {
                 Stance::Away
@@ -668,6 +675,25 @@ impl Dealer {
             .on_step(when, terms, &lines, &self.budget, out);
     }
 
+    /// Quotes the flies, and takes a price richer than its legs.
+    pub fn on_flies(&mut self, view: &MarketView, seen: &[FlySeen], out: &mut Vec<Action>) {
+        let changed = self.stance != self.fly_stance;
+        self.fly_stance = self.stance;
+        let terms = self.terms();
+        let lines: Vec<(FlySeen, SpreadView)> = seen
+            .iter()
+            .map(|f| (*f, self.fly_view(view, f.legs)))
+            .collect();
+        let when = Requote {
+            t: view.t,
+            all: changed,
+            due: self.requotes_at(view.t),
+        };
+        if let Some(flier) = self.flier.as_mut() {
+            flier.on_step(when, terms, &lines, &self.budget, out);
+        }
+    }
+
     /// Does it leave a price that a broker opened alone?
     fn holds(&self, view: &MarketView, i: usize, side: Side, px: Bp8) -> bool {
         let instr = Instrument::HicpZc(view.pillars[i]);
@@ -725,6 +751,18 @@ impl Dealer {
         Self { platforms, ..self }
     }
 
+    /// It may quote flies. `rng`: its own stream for what it takes there, drawn only when it sees
+    /// a fly price to take.
+    pub fn with_flies(self, rng: ChaCha8Rng) -> Self {
+        let flier = Some(Flier::new(Party::Dealer(self.id), rng));
+        Self { flier, ..self }
+    }
+
+    /// The broker quotes these flies: its budget counts them.
+    pub fn set_flies(&mut self, flies: &[FlyId]) {
+        self.budget.flies = flies.to_vec();
+    }
+
     /// Its own view, and where it would trade, by pillar.
     fn own_levels(&self, view: &MarketView) -> (Vec<f64>, Vec<[f64; 2]>) {
         let pillars = 0..view.pillars.len();
@@ -740,6 +778,7 @@ impl Dealer {
         view: &MarketView<'a>,
         levels: &'a (Vec<f64>, Vec<[f64; 2]>),
         dt_ms: i64,
+        others: &'a [OtherLine],
     ) -> PlatformDesk<'a> {
         PlatformDesk {
             t: view.t,
@@ -751,6 +790,7 @@ impl Dealer {
             own_bp: &levels.0,
             worth_bp: &levels.1,
             max_mm: self.auction.max_mm,
+            others,
         }
     }
 
@@ -761,13 +801,14 @@ impl Dealer {
         dt_ms: i64,
         platforms: &[PlatformSeen],
         axes: &[AxeSeen],
+        others: &[OtherLine],
         out: &mut Vec<Action>,
     ) {
         let Some(mut trader) = self.platforms.take() else {
             return;
         };
         let levels = self.own_levels(view);
-        let desk = self.platform_desk(view, &levels, dt_ms);
+        let desk = self.platform_desk(view, &levels, dt_ms, others);
         trader.on_step(&desk, platforms, out);
         if self.stance != Stance::Away {
             let fits = |a: &&AxeSeen| self.has_room(view, a.instr, a.side.opposite(), a.size_mm);
@@ -797,7 +838,7 @@ impl Dealer {
         size_mm: i64,
     ) -> bool {
         let levels = self.own_levels(view);
-        let desk = self.platform_desk(view, &levels, 0);
+        let desk = self.platform_desk(view, &levels, 0, &[]);
         let i = view.index_of(instr.tenor().n_years());
         let held = i.map_or(0, |i| self.inventory_mm[i]);
         let cuts = side.sign() * held < 0;
@@ -854,6 +895,27 @@ impl Dealer {
         }
     }
 
+    /// Its view of a fly, 2·B − A − C of its own mids of the legs, with and without the skew of
+    /// its inventory. Its bias is the same in every tenor, so a fly has none.
+    fn fly_view(&self, view: &MarketView, legs: [usize; 3]) -> SpreadView {
+        let [short, belly, long] = legs;
+        let level = |i| self.fair_bp(view, i) + self.auction.skew_bp(i, view.t);
+        let own = 2.0 * level(belly) - level(short) - level(long);
+        let skew = |i: usize, side| {
+            let half = idb_width_bp(view.pillars[i].n_years()) / 2.0;
+            self.skew_bp(view, i, side, half, 2.0 * half)
+        };
+        let skewed = |side: Side| {
+            own + 2.0 * skew(belly, side)
+                - skew(short, side.opposite())
+                - skew(long, side.opposite())
+        };
+        SpreadView {
+            own_bp: own,
+            skewed_bp: [skewed(Side::Buy), skewed(Side::Sell)],
+        }
+    }
+
     /// Staggered requotes: dealer i requotes when t ≡ i seconds (mod period).
     fn requotes_at(&self, t: SimTime) -> bool {
         // A seated trader's period is the one its policy last set.
@@ -866,6 +928,12 @@ impl Dealer {
 
     pub fn on_spread_ack(&mut self, spread: SpreadId, side: Side, order_id: u64, px: Bp8) {
         self.spreader.on_ack(spread, side, order_id, px);
+    }
+
+    pub fn on_fly_ack(&mut self, fly: FlyId, side: Side, order_id: u64, px: Bp8) {
+        if let Some(flier) = self.flier.as_mut() {
+            flier.on_ack(fly, side, order_id, px);
+        }
     }
 
     /// `quoted_mm`: what its other open quotes on `instr` could make it trade on the same
@@ -929,6 +997,9 @@ impl Dealer {
     pub fn on_order_closed(&mut self, order_id: u64) {
         self.resting.retain(|_, (id, _)| *id != order_id);
         self.spreader.on_closed(order_id);
+        if let Some(flier) = self.flier.as_mut() {
+            flier.on_closed(order_id);
+        }
     }
 
     /// Its resting order `filled` traded `legs` (its side): its other orders that would add to
@@ -964,7 +1035,10 @@ impl Dealer {
                 });
             }
         }
-        self.spreader.shrink(filled, &self.budget, size_mm, out);
+        self.spreader.shrink(filled, &self.budget, &size_mm, out);
+        if let Some(flier) = self.flier.as_mut() {
+            flier.shrink(filled, &self.budget, size_mm, out);
+        }
     }
 
     pub fn on_fill(&mut self, pillar: usize, side: Side, size_mm: i64) {
@@ -1019,7 +1093,8 @@ mod tests {
 
     fn dealer_around(prints: &[SimTime]) -> Dealer {
         let rng = |seed| ChaCha8Rng::seed_from_u64(seed);
-        Dealer::new(0, 1, rng(1), rng(2), prints, &mut rng(3), rng(4))
+        let prints: Vec<_> = prints.iter().map(|t| (*t, Window::FLASH)).collect();
+        Dealer::new(0, 1, rng(1), rng(2), &prints, &mut rng(3), rng(4))
     }
 
     /// Posts and cancels a dealer sends at a requote time.
@@ -1439,7 +1514,7 @@ mod tests {
         let mut backs = std::collections::BTreeSet::new();
         for seed in 0..40 {
             let rng = |seed| ChaCha8Rng::seed_from_u64(seed);
-            let print = [SimTime(t0 * 1000)];
+            let print = [(SimTime(t0 * 1000), Window::FLASH)];
             let mut d = Dealer::new(0, 1, rng(1), rng(2), &print, &mut rng(seed), rng(4));
             d.bias_sigma_bp = 0.0;
             let before: Vec<bool> = (t0 - 70..t0 - 60)

@@ -7,14 +7,14 @@
 
 use std::collections::BTreeMap;
 
-use infl_core::SimTime;
+use infl_core::{Bp8, Instrument, Side, SimTime, Tenor};
 use infl_risk::LimitsConfig;
 use serde::Deserialize;
 
 use crate::guide::Lesson;
 use crate::step::front_threshold;
 use crate::tips::Cue;
-use crate::view::{Day, Target};
+use crate::view::{Day, DeskView, Target};
 
 /// What a text rests on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -151,21 +151,14 @@ pub const UI: &[&str] = &[
     "lesson.begin",
     "lesson.again",
     "lesson.brokers",
+    "lesson.macro",
+    "lesson.macro_late",
     "lesson.step",
     "lesson.next",
     "lesson.skip",
     "lesson.leave",
     "lesson.hint",
     "lesson.words",
-    "look.screen",
-    "look.risk",
-    "look.rfqs",
-    "look.orders",
-    "look.glossary",
-    "look.auction",
-    "look.messages",
-    "look.brokers",
-    "look.debrief",
     "said.done",
     "said.already",
     "said.skipped",
@@ -227,6 +220,27 @@ pub const UI: &[&str] = &[
     "maths.solution_is",
     "maths.score",
     "maths.mastered",
+    "coach.course",
+    "coach.lesson",
+    "coach.chapters",
+    "coach.option",
+    "coach.try",
+    "coach.skip_chapter",
+    "coach.again",
+    "coach.skip_all",
+    "coach.sure",
+    "coach.yes",
+    "coach.no",
+    "coach.open",
+    "coach.where",
+    "coach.where_panel",
+    "coach.where_price",
+    "coach.where_other",
+    "coach.explore",
+    "coach.busy",
+    "coach.maths",
+    "lesson.wait_rfq",
+    "lesson.wait_price",
 ];
 
 impl Content {
@@ -284,7 +298,7 @@ impl Content {
     /// Text of a step as shown, with what it rests on.
     pub fn step_text(&self, key: &str, vars: &Vars) -> String {
         let s = &self.steps[key];
-        let text = plain(&vars.fill(&s.text));
+        let text = self.rfq_or_wait(plain(&vars.fill(&s.text)));
         match note(s.basis, &s.source) {
             note if note.is_empty() => text,
             note => format!("{text} ({note})"),
@@ -325,7 +339,25 @@ impl Content {
     }
 
     pub fn hint(&self, key: &str, vars: &Vars) -> String {
-        plain(&vars.fill(&self.steps[key].hint))
+        self.rfq_or_wait(plain(&vars.fill(&self.steps[key].hint)))
+    }
+
+    /// A text about the open RFQ when none is open: the wait for it instead. An example with a
+    /// price of the screen when it has none: a word that it waits for one. Never a command for a
+    /// ticket or a price that is not there.
+    fn rfq_or_wait(&self, filled: String) -> String {
+        if filled.contains("{open_rfq}") || filled.contains("{rfq_quote}") {
+            return self.ui("lesson.wait_rfq").to_owned();
+        }
+        if !filled.contains("<prix>") {
+            return filled;
+        }
+        let parts = filled.split('`').enumerate().map(|(n, part)| match n % 2 {
+            1 if part.contains("<prix>") => self.ui("lesson.wait_price").to_owned(),
+            1 => format!("`{part}`"),
+            _ => part.to_owned(),
+        });
+        parts.collect()
     }
 
     /// A line of the goals.
@@ -421,6 +453,136 @@ impl Vars {
         v
     }
 
+    /// Of the desk as it is: [`Vars::of`] and the prices of the ten years, for the examples of
+    /// commands. `{bid10}` `{offer10}` are the touch, `{under10}` a bid an eighth under it,
+    /// `{over10}` an offer an eighth over it, `{better10}` a bid an eighth over the best,
+    /// `{wide_bid10}` `{wide_offer10}` a two-way a bp wider than the touch on each side.
+    /// `{dv_ten}` is the DV01 of ten millions of 10y, EUR/bp, at the PV01 of the open.
+    /// `{open_rfq}` is the first RFQ open to the player and `{rfq_quote}` the side of the screen
+    /// it is quoted at: the offer when the client buys, the bid when it sells.
+    /// `{to_ten}` is the command that brings the 10y position to the first trade's +10 mm,
+    /// `{flatten}` the commands that close every line still open, the 10y first (`suite` when
+    /// there is nothing to do).
+    /// `{bid5s10s}` `{offer5s10s}` are the broker's 5s10s, the others' prices: the row the
+    /// lessons point at; `{bidfr10y}` `{offerfr10y}` `{bidfrea10y}` `{offerfrea10y}` the FR
+    /// lines' and `{bidDBRI33BE}` (and the like) the bond screens', the player's own included.
+    pub fn on(day: &Day, v: &DeskView) -> Self {
+        let mut vars = Self::of(&v.limits.cfg, day, v.t);
+        let ten = Tenor::years(10).map(Instrument::HicpZc);
+        let touch = ten.and_then(|i| v.touch.get(&i).copied());
+        let px = |f: fn(Bp8, Bp8) -> i64| {
+            touch.map_or("<prix>".into(), |(b, o)| Bp8(f(b, o)).to_string())
+        };
+        vars.set("bid10", px(|b, _| b.0));
+        vars.set("offer10", px(|_, o| o.0));
+        vars.set("under10", px(|b, _| b.0 - 1));
+        vars.set("over10", px(|_, o| o.0 + 1));
+        vars.set("better10", px(|b, _| b.0 + 1));
+        vars.set("wide_bid10", px(|b, _| b.0 - 8));
+        vars.set("wide_offer10", px(|_, o| o.0 + 8));
+        let pv10 = Tenor::years(10).map_or(0.0, |t| v.book.pv01_table().get(t));
+        vars.set("dv_ten", amount(10.0 * pv10));
+        let close = |what: &str, held: i64| {
+            let verb = if held > 0 { "hit" } else { "lift" };
+            format!("{verb} {what} {}", held.abs())
+        };
+        let held = ten.map_or(0, |i| v.book.position(i));
+        let to_ten = match held.cmp(&10) {
+            std::cmp::Ordering::Equal => "suite".to_owned(),
+            _ => close("10y", held - 10),
+        };
+        vars.set("to_ten", to_ten);
+        let mut open = v.book.positions();
+        open.sort_by_key(|(i, _)| Some(*i) != ten);
+        let swaps = open.into_iter().map(|(i, mm)| close(&i.to_string(), mm));
+        let bonds = v.bonds_held.values().filter(|(_, face)| *face != 0);
+        let bonds = bonds.map(|(code, face)| close(code, *face));
+        let all: Vec<String> = swaps.chain(bonds).map(|c| format!("`{c}`")).collect();
+        let flatten = if all.is_empty() {
+            "`suite`".to_owned()
+        } else {
+            all.join(", puis ")
+        };
+        vars.set("flatten", flatten);
+        let spread = "5s10s".parse::<infl_core::SpreadId>().ok();
+        let spread = spread.and_then(|s| v.spreads.get(&s).copied());
+        let spread_px =
+            |f: fn((Bp8, Bp8)) -> Bp8| spread.map_or("<prix>".into(), |t| f(t).to_string());
+        vars.set("bid5s10s", spread_px(|(b, _)| b));
+        vars.set("offer5s10s", spread_px(|(_, o)| o));
+        let fly = "5s10s30s".parse::<infl_core::FlyId>().ok();
+        let fly = fly.and_then(|f| v.flies.get(&f).copied());
+        let fly_px = |f: fn((Bp8, Bp8)) -> Bp8| fly.map_or("<prix>".into(), |t| f(t).to_string());
+        vars.set("bid5s10s30s", fly_px(|(b, _)| b));
+        vars.set("offer5s10s30s", fly_px(|(_, o)| o));
+        // The FR lines and the linker the linkers chapter trades: the rows it points at.
+        let touch = |t: Option<(Bp8, Bp8)>, f: fn((Bp8, Bp8)) -> Bp8| {
+            t.map_or("<prix>".into(), |t| f(t).to_string())
+        };
+        for line in ["fr10y", "frea10y"] {
+            let t = line
+                .parse::<Instrument>()
+                .ok()
+                .and_then(|i| v.fr.get(&i).copied());
+            vars.set(&format!("bid{line}"), touch(t, |(b, _)| b));
+            vars.set(&format!("offer{line}"), touch(t, |(_, o)| o));
+        }
+        for line in ["DBRI33", "DBRI33BE"] {
+            let t = v.bonds.get(line).copied();
+            vars.set(&format!("bid{line}"), touch(t, |(b, _)| b));
+            vars.set(&format!("offer{line}"), touch(t, |(_, o)| o));
+        }
+        // Only an RFQ that is there, with a price to quote it at: else the texts say to wait.
+        let rfq = v.rfqs.first().and_then(|r| {
+            let (bid, offer) = v.touch.get(&r.instr)?;
+            Some((r.id, if r.side == Side::Sell { *offer } else { *bid }))
+        });
+        if let Some((id, quote)) = rfq {
+            vars.set("open_rfq", id.to_string());
+            vars.set("rfq_quote", quote.to_string());
+        }
+        vars
+    }
+
+    /// A situation to fill texts with when they are checked: the ten years at 208.875 / 209.125,
+    /// the RFQ 12 open on it, the platform 2 on the 10y.
+    pub fn example() -> Self {
+        let mut v = Self::default();
+        for (name, value) in [
+            ("bid10", "208.875"),
+            ("offer10", "209.125"),
+            ("under10", "208.750"),
+            ("over10", "209.250"),
+            ("better10", "209.000"),
+            ("wide_bid10", "207.875"),
+            ("wide_offer10", "210.250"),
+            ("dv_ten", "9 200"),
+            ("to_ten", "lift 10y 10"),
+            ("flatten", "`hit 10y 10`"),
+            ("open_rfq", "12"),
+            ("rfq_quote", "209.125"),
+            ("bid5s10s", "0.750"),
+            ("offer5s10s", "2.875"),
+            ("bid5s10s30s", "-4.000"),
+            ("offer5s10s30s", "-3.000"),
+            ("bidfr10y", "197.375"),
+            ("offerfr10y", "198.750"),
+            ("bidfrea10y", "-12.500"),
+            ("offerfrea10y", "-12.125"),
+            ("bidDBRI33", "99.000"),
+            ("offerDBRI33", "97.000"),
+            ("bidDBRI33BE", "173.500"),
+            ("offerDBRI33BE", "175.250"),
+            ("rfq", "12"),
+            ("what", "10y"),
+            ("platform", "2"),
+            ("line", "10y"),
+        ] {
+            v.set(name, value);
+        }
+        v
+    }
+
     pub fn set(&mut self, name: &str, value: impl Into<String>) {
         self.0.insert(name.to_owned(), value.into());
     }
@@ -457,7 +619,7 @@ mod tests {
 
     use super::*;
     use crate::lessons::LESSONS;
-    use crate::testkit::{at, day};
+    use crate::testkit::{Desk, at, day, y};
     use crate::tips::TIPS;
 
     const CONTEXT: &str = include_str!("../../../CONTEXT.md");
@@ -474,9 +636,13 @@ mod tests {
         words.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    /// Every lesson: those of the guide, then those of the tutorial only.
+    fn lessons() -> impl Iterator<Item = &'static Lesson> {
+        LESSONS.iter().chain(crate::course::own_lessons())
+    }
+
     fn keys() -> Vec<&'static str> {
-        LESSONS
-            .iter()
+        lessons()
             .flat_map(|l| l.steps.iter().map(|s| s.text_key))
             .collect()
     }
@@ -506,8 +672,97 @@ mod tests {
         steps.chain(tips).collect()
     }
 
+    #[test]
+    fn the_examples_of_orders_are_priced_off_the_ten_years() {
+        // The testkit's touch is 209 / 210 on every tenor.
+        let desk = Desk::new();
+        let v = Vars::on(&day(), &desk.view());
+        let filled = v.fill("{under10} {bid10} {better10} {offer10} {over10}");
+        assert_eq!(filled, "208.875 209.000 209.125 210.000 210.125");
+        assert_eq!(v.fill("{wide_bid10}/{wide_offer10}"), "208.000/211.000");
+        // The testkit's PV01 is 100 EUR/bp per mm and per year: 10y × 100 = 1 000 per mm, so
+        // ten millions are worth 10 × 1 000 = 10 000 EUR/bp.
+        assert_eq!(v.fill("{dv_ten}"), "10 000");
+        // The broker's 5s10s, not what the outrights imply.
+        let mut desk = desk;
+        let five_ten = "5s10s".parse().unwrap();
+        desk.spreads.insert(five_ten, (Bp8(4), Bp8(20)));
+        let v = Vars::on(&day(), &desk.view());
+        assert_eq!(v.fill("{bid5s10s}/{offer5s10s}"), "0.500/2.500");
+    }
+
+    /// The first trade wants the 10y line at +10 exactly: the hint gives the command that gets
+    /// there from the position held, a lift when some is missing, a hit when there is too much.
+    #[test]
+    fn the_first_trade_hint_brings_the_10y_to_ten() {
+        let c = Content::for_desk();
+        let hint = |d: &Desk| c.hint("premiers.acheter", &Vars::on(&day(), &d.view()));
+        let mut d = Desk::new();
+        assert!(hint(&d).contains("`lift 10y 10`"), "{}", hint(&d));
+        d.take(y(10), Side::Buy, 6);
+        assert!(hint(&d).contains("`lift 10y 4`"), "{}", hint(&d));
+        d.take(y(10), Side::Buy, 9);
+        assert!(hint(&d).contains("`hit 10y 5`"), "{}", hint(&d));
+    }
+
+    /// Selling the 10y back leaves the player flat only if nothing else is held: the hint of the
+    /// way out names every line still open and the command that closes it.
+    #[test]
+    fn the_way_out_hint_names_every_open_line() {
+        let c = Content::for_desk();
+        let hint = |d: &Desk| c.hint("premiers.sortir", &Vars::on(&day(), &d.view()));
+        let mut d = Desk::new();
+        d.take(y(10), Side::Buy, 10);
+        assert!(hint(&d).contains("`hit 10y 10`"), "{}", hint(&d));
+        d.take(y(5), Side::Buy, 10);
+        d.take(y(2), Side::Sell, 3);
+        let both = hint(&d);
+        for part in ["`hit 10y 10`", "`hit 5y 10`", "`lift 2y 3`"] {
+            assert!(both.contains(part), "{part}: {both}");
+        }
+        d.take(y(10), Side::Sell, 10);
+        let rest = hint(&d);
+        assert!(
+            rest.contains("`hit 5y 10`") && !rest.contains("10y"),
+            "{rest}"
+        );
+    }
+
+    #[test]
+    fn without_an_open_rfq_the_quote_step_says_to_wait() {
+        let desk = Desk::new();
+        let v = Vars::on(&day(), &desk.view());
+        let c = Content::for_desk();
+        let text = c.step_text("rfq.coter", &v) + " " + &c.hint("rfq.coter", &v);
+        for no in ["q 12", "pass 12", "<prix>"] {
+            assert!(!text.contains(no), "{text}");
+        }
+        assert!(text.contains(c.ui("lesson.wait_rfq")), "{text}");
+    }
+
+    #[test]
+    fn without_a_price_on_the_screen_an_example_says_to_wait() {
+        let mut desk = Desk::new();
+        desk.touch.clear();
+        let v = Vars::on(&day(), &desk.view());
+        let c = Content::for_desk();
+        let text = c.step_text("flash.revenir", &v) + " " + &c.hint("flash.revenir", &v);
+        assert!(!text.contains("<prix>"), "{text}");
+        assert!(text.contains(c.ui("lesson.wait_price")), "{text}");
+        // Only the example waits: the lesson is still told.
+        assert!(text.contains("Reviens dans le marché"), "{text}");
+    }
+
+    /// The limits and the day of the tests, on [`Vars::example`]'s market.
     fn vars() -> Vars {
-        Vars::of(&LimitsConfig::default(), &day(), at(9, 0))
+        let mut v = Vars::of(&LimitsConfig::default(), &day(), at(9, 0));
+        let example = Vars::example();
+        for (name, value) in &example.0 {
+            if !v.0.contains_key(name) {
+                v.set(name, value.clone());
+            }
+        }
+        v
     }
 
     /// What is between backticks in `text`.
@@ -518,6 +773,19 @@ mod tests {
     /// `text` without what is between backticks.
     fn prose(text: &str) -> String {
         text.split('`').step_by(2).collect()
+    }
+
+    #[test]
+    fn a_quarter_of_a_point_says_which_point() {
+        // A quarter of a percentage point is 25 bp; the ticks the lessons mean are a quarter of a bp.
+        for (key, s) in &Content::french().steps {
+            for text in [&s.text, &s.hint] {
+                for (at, _) in text.match_indices("quart de point") {
+                    let rest = &text[at + "quart de point".len()..];
+                    assert!(rest.starts_with(" de base"), "{key}: {text}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -532,8 +800,44 @@ mod tests {
             assert!(!c.steps[key].hint.trim().is_empty(), "{key}");
         }
         let titled: BTreeSet<&str> = c.lessons.keys().map(String::as_str).collect();
-        let lessons: BTreeSet<&str> = LESSONS.iter().map(|l| l.id).collect();
+        let lessons: BTreeSet<&str> = lessons().map(|l| l.id).collect();
         assert_eq!(titled, lessons);
+    }
+
+    /// The lesson of spec §6, in its order, told on the desk without a command of the terminal.
+    #[test]
+    fn every_macro_step_has_its_text() {
+        let c = Content::for_desk();
+        let lesson = crate::lesson_named("macro").unwrap();
+        assert_eq!(c.lesson(lesson).title, "Un chiffre macro et le marché");
+        let ids: Vec<&str> = lesson.steps.iter().map(|s| s.id).collect();
+        let spec = [
+            "macro.carte",
+            "macro.fil",
+            "macro.couper",
+            "macro.sortie",
+            "macro.lire",
+            "macro.read_across",
+            "macro.debrief",
+        ];
+        assert_eq!(ids, spec);
+        let couper = lesson.steps.iter().find(|s| s.id == "macro.couper");
+        assert!(
+            couper.is_some_and(|s| s.before_print && s.waits_for == crate::step::Waits::FlatFront)
+        );
+        for s in lesson.steps {
+            for shown in [
+                c.step_text(s.text_key, &vars()),
+                c.hint(s.text_key, &vars()),
+            ] {
+                assert!(!shown.trim().is_empty(), "{}", s.id);
+                assert!(!shown.contains(['{', '[']), "{shown}");
+                assert!(
+                    !shown.contains("until") && !shown.contains("`r`"),
+                    "{shown}"
+                );
+            }
+        }
     }
 
     /// A convention quotes its source as documented in the code or the scenario, a
@@ -612,19 +916,30 @@ mod tests {
         for (key, text) in texts(&Content::french()) {
             assert_eq!(text.matches('`').count() % 2, 0, "{key}");
             // As filled on a situation.
-            let text = vars()
-                .fill(text)
-                .replace("{rfq}", "12")
-                .replace("{what}", "10y");
+            let text = vars().fill(text);
             for cmd in commands(&text) {
                 let first = cmd.split_whitespace().next().unwrap();
                 let known = runner.contains(&cmd)
+                    || DESK.contains(&cmd)
                     || ["w", "until", "glossaire", "lecon"].contains(&first)
                     || cmd.parse::<Command>().is_ok();
                 assert!(known, "{key}: `{cmd}`");
             }
         }
     }
+
+    /// Of the desk only, not of the market: `x10` and the like are paces.
+    const DESK: [&str; 17] = [
+        "pause", "go", "ack", "help", "mute", "unmute", "voice fr", "voice en", "debrief", "desk",
+        "x1", "x10", "x60", "x5", "x20", "x30", "x2",
+    ];
+
+    /// Names of panels and states of the desk, written as the desk writes them.
+    const DESK_WORDS: [&str; 22] = [
+        "RUNS", "LIVE", "PAUSED", "BROKER", "GRID", "BLOTTER", "CHAT", "SPREADS", "FWD", "MATRIX",
+        "AUCTIONS", "BROKERS", "BOOK", "ACTIVITY", "MACRO", "NEWS", "BRENT", "SHEETS", "BONDS",
+        "MATHS", "GUIDE", "SQUAWK",
+    ];
 
     /// Of the terminal only.
     const TERMINAL: [&str; 11] = [
@@ -647,10 +962,10 @@ mod tests {
         for (key, text) in texts(&c) {
             assert!(!text.contains("Entrée"), "{key}: {text}");
             assert_eq!(text.matches('`').count() % 2, 0, "{key}");
-            for cmd in commands(&text.replace("{rfq}", "12").replace("{what}", "10y")) {
+            for cmd in commands(&Vars::example().fill(text)) {
                 let first = cmd.split_whitespace().next().unwrap();
                 let there = !TERMINAL.contains(&cmd)
-                    && !["w", "until", "glossaire", "lecon", "help"].contains(&first);
+                    && !["w", "until", "glossaire", "lecon"].contains(&first);
                 assert!(there, "{key}: `{cmd}`");
             }
             for word in prose(text).split(|c: char| !c.is_alphanumeric()) {
@@ -895,7 +1210,8 @@ mod tests {
             }
             // Acronyms too, marked or not.
             for word in prose(text).split(|c: char| !c.is_alphanumeric()) {
-                if word.chars().filter(char::is_ascii_uppercase).count() >= 2 {
+                let upper = word.chars().filter(char::is_ascii_uppercase).count();
+                if upper >= 2 && !DESK_WORDS.contains(&word) {
                     assert!(c.lookup(word).is_some(), "{key}: no entry for `{word}`");
                 }
             }
@@ -946,6 +1262,95 @@ mod tests {
         let text = "Le [[Bid / Offer|bid]] d'un [[Dealer]].";
         assert_eq!(plain(text), "Le bid d'un Dealer.");
         assert_eq!(terms(text), ["Bid / Offer", "Dealer"]);
+    }
+
+    /// Glossary names that are everyday French, whatever else the desk means by them.
+    const EVERYDAY: [&str; 7] = [
+        "Ligne", "Fenêtre", "Ferme", "Banque", "Partie", "Pente", "Courbure",
+    ];
+
+    /// The glossary words a step of the course uses before the course teaches them, as
+    /// `key: word`. Taught: marked `[[...]]` in this step, earlier in its chapter, or in an
+    /// earlier chapter no player misses: a core one, or the basics, which only a player who
+    /// knows them skips. An option teaches only itself.
+    fn untaught(c: &Content) -> Vec<String> {
+        use crate::course::{COURSE, Feature, Kind};
+        let everyday = |n: &str| EVERYDAY.iter().any(|w| w.eq_ignore_ascii_case(n));
+        let names: Vec<(String, &str)> = c
+            .glossary
+            .iter()
+            .flat_map(|e| {
+                let names = std::iter::once(&e.term).chain(&e.aliases);
+                names.map(|n| (n.to_lowercase(), e.term.as_str()))
+            })
+            .filter(|(n, _)| !everyday(n))
+            .collect();
+        let mut known = BTreeSet::new();
+        let mut out = Vec::new();
+        for chapter in COURSE {
+            let mut here = known.clone();
+            for s in chapter.lesson.steps {
+                let step = &c.steps[s.text_key];
+                let both = vars().fill(&format!("{} {}", step.text, step.hint));
+                let marked = terms(&both).into_iter().filter_map(|t| c.lookup(t));
+                here.extend(marked.map(|e| e.term.as_str()));
+                // A marked word is linked to its entry: only the others are read.
+                let parts = prose(&both);
+                let mut parts = parts.split("[[");
+                let first = parts.next().unwrap_or_default().to_owned();
+                let rest = parts.filter_map(|p| p.split_once("]]").map(|(_, r)| r));
+                let words = rest.fold(first, |all, r| all + " " + r).to_lowercase();
+                for (name, term) in &names {
+                    if !here.contains(term) && has_word(&words, name) {
+                        out.push(format!("{}: {name}", s.text_key));
+                    }
+                }
+            }
+            if matches!(chapter.kind, Kind::Core | Kind::Explore(Feature::Basics)) {
+                known = here;
+            }
+        }
+        out
+    }
+
+    /// `word` stands alone in `text`: no letter, digit or hyphen on either side.
+    fn has_word(text: &str, word: &str) -> bool {
+        let alone = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && c != '-');
+        text.match_indices(word).any(|(at, _)| {
+            alone(text[..at].chars().next_back()) && alone(text[at + word.len()..].chars().next())
+        })
+    }
+
+    /// A beginner meets each desk word with its explanation first: the course marks it, which
+    /// links its glossary entry, before any step relies on it.
+    #[test]
+    fn a_desk_word_is_taught_before_it_is_used() {
+        let c = Content::for_desk();
+        for w in EVERYDAY {
+            assert!(c.lookup(w).is_some(), "`{w}` is no glossary name");
+        }
+        assert_eq!(untaught(&c), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_word_used_before_it_is_taught_is_caught() {
+        let plant = |key: &str, text: &str| {
+            let mut c = Content::for_desk();
+            c.steps.get_mut(key).unwrap().text.push_str(text);
+            untaught(&c)
+        };
+        assert_eq!(
+            plant("bureau.runs", " Gagne le cover."),
+            ["bureau.runs: cover"]
+        );
+        // Marked, it is taught there.
+        assert!(plant("bureau.runs", " Gagne le [[Cover]].").is_empty());
+        // The basics count for what follows; an option does not.
+        assert!(plant("bureau.runs", " Ton DV01 bouge.").is_empty());
+        let after_option = plant("flash.quoi", " Une fly ?");
+        assert_eq!(after_option, ["flash.quoi: fly"]);
+        // Not in the course: the word is no glossary name.
+        assert!(plant("bureau.runs", " Un mot banal.").is_empty());
     }
 
     /// Words `CONTEXT.md` asks to avoid and that have no other use in these texts.

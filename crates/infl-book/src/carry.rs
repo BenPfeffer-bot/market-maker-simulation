@@ -13,7 +13,7 @@
 //! Koijen, Moskowitz, Pedersen and Vrugt, "Carry", Journal of Financial Economics 127(2), 2018.
 
 use chrono::{Months, NaiveDate};
-use infl_core::{Bp8, Tenor};
+use infl_core::{Bp8, Tenor, YearMonth};
 use infl_curves::{CurveError, DiscountCurve, FixingSeries, InflationCurve, Seasonality};
 use infl_pricing::{Direction, PricingError, Zcis};
 
@@ -50,16 +50,50 @@ impl CarryBase {
         })
     }
 
-    /// For each tenor of `curve` (ZC rates in decimal, increasing tenors).
-    pub fn terms(&self, curve: &[(Tenor, f64)]) -> Result<Vec<(Tenor, CarryTerms)>, PricingError> {
-        let swap = |t: Tenor| Zcis::spot_start(self.date, t, Bp8(0), 1, Direction::PayFixed);
+    /// The monthly factors the curve is built with.
+    pub fn seasonality(&self) -> Seasonality {
+        self.seasonality
+    }
+
+    /// The index curve of `curve` (ZC rates in decimal, increasing tenors).
+    fn index_curve(&self, curve: &[(Tenor, f64)]) -> Result<InflationCurve, PricingError> {
         let (first, _) = *curve.first().ok_or(CurveError::BadPillars)?;
-        let infl = InflationCurve::new(
-            swap(first).base_month(),
+        let probe = Zcis::spot_start(self.date, first, Bp8(0), 1, Direction::PayFixed);
+        Ok(InflationCurve::new(
+            probe.base_month(),
             curve.to_vec(),
             self.seasonality,
             self.fixings.clone(),
-        )?;
+        )?)
+    }
+
+    /// The `months` reference months after the last published fixing, each with the change of
+    /// the index `curve` projects for it: the index carry of what references that month, a
+    /// linker or a swap. The season is in it, January's fall the largest (Deacon et al., ch. 2.1).
+    pub fn accruals(
+        &self,
+        curve: &[(Tenor, f64)],
+        months: u32,
+    ) -> Result<Vec<MonthAccrual>, PricingError> {
+        let infl = self.index_curve(curve)?;
+        let (last, _) = self.fixings.last().ok_or(CurveError::BadPillars)?;
+        (1..=months as i32)
+            .map(|k| {
+                let month = last.add_months(k);
+                let before = infl.expected_index(month.add_months(-1))?;
+                Ok(MonthAccrual {
+                    month,
+                    change: (infl.expected_index(month)? / before).ln(),
+                    seasonal: self.seasonality.factor(month.month()),
+                })
+            })
+            .collect()
+    }
+
+    /// For each tenor of `curve` (ZC rates in decimal, increasing tenors).
+    pub fn terms(&self, curve: &[(Tenor, f64)]) -> Result<Vec<(Tenor, CarryTerms)>, PricingError> {
+        let swap = |t: Tenor| Zcis::spot_start(self.date, t, Bp8(0), 1, Direction::PayFixed);
+        let infl = self.index_curve(curve)?;
         let later = self.date + Months::new(1);
         let (rolled, discount) = (infl.rolled(1)?, self.discount.rolled(later));
         let of = |(t, _): &(Tenor, f64)| {
@@ -77,6 +111,28 @@ impl CarryBase {
             Ok((*t, terms))
         };
         curve.iter().map(of).collect()
+    }
+}
+
+/// What the curve expects the index to do over one reference month.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonthAccrual {
+    pub month: YearMonth,
+    /// Log change of the index from the month before.
+    pub change: f64,
+    /// Of which the seasonal factor of the calendar month.
+    pub seasonal: f64,
+}
+
+impl MonthAccrual {
+    /// The change without the season.
+    pub fn trend(&self) -> f64 {
+        self.change - self.seasonal
+    }
+
+    /// The change as a yearly rate, decimal: `e^(12·change) − 1`.
+    pub fn annualised(&self) -> f64 {
+        (12.0 * self.change).exp_m1()
     }
 }
 
@@ -130,6 +186,43 @@ mod tests {
     fn ten(b: &CarryBase, curve: &[(Tenor, f64)]) -> CarryTerms {
         let terms = b.terms(curve).unwrap();
         terms.iter().find(|(t, _)| *t == ty(10)).unwrap().1
+    }
+
+    #[test]
+    fn golden_accruals_follow_the_season() {
+        // Only December 2025 published, the base: 1y and 2y at 2.40%, so the trend is
+        // ln 1.024 / 12 = 0.00197637721811 a month, and each month adds its factor. January
+        // −1.0%: −0.00802362278189, an annual −9.18%; February +0.4%: +0.00597637721811.
+        let pattern = [
+            -0.010, 0.004, 0.009, 0.006, 0.001, 0.002, -0.004, 0.001, -0.002, 0.003, -0.006, -0.004,
+        ];
+        let b = CarryBase {
+            seasonality: Seasonality::from_factors(pattern),
+            ..base(0.03)
+        };
+        let a = b.accruals(&[(ty(1), 0.024), (ty(2), 0.024)], 12).unwrap();
+        assert_eq!(a.len(), 12);
+        assert_eq!(a[0].month, "2026-01".parse().unwrap());
+        assert!(
+            (a[0].change + 0.008_023_622_781_89).abs() < 1e-12,
+            "{:?}",
+            a[0]
+        );
+        assert!((a[0].trend() - 0.001_976_377_218_11).abs() < 1e-12);
+        // e^(12 · −0.00802362278189) − 1 = −0.0917934728.
+        assert!(
+            (a[0].annualised() + 0.091_793_472_8).abs() < 1e-9,
+            "{}",
+            a[0].annualised()
+        );
+        assert!(
+            (a[1].change - 0.005_976_377_218_11).abs() < 1e-12,
+            "{:?}",
+            a[1]
+        );
+        // The year adds up to the 1y rate: the factors sum to zero.
+        let year: f64 = a.iter().map(|m| m.change).sum();
+        assert!((year - 1.024_f64.ln()).abs() < 1e-12);
     }
 
     #[test]

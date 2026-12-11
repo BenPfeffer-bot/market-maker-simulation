@@ -89,6 +89,11 @@ impl OrderBook {
         Some((bid.0 + offer.0) as f64 / 2.0)
     }
 
+    /// Best bid and offer, everybody's, if there are both.
+    pub fn touch(&self) -> Option<(Bp8, Bp8)> {
+        Some((self.best(Side::Buy)?.0, self.best(Side::Sell)?.0))
+    }
+
     /// Best bid and offer from parties other than `who`, if there are both.
     pub fn touch_excluding(&self, who: Party) -> Option<(Bp8, Bp8)> {
         let bid = self.best_against(Side::Buy, who)?;

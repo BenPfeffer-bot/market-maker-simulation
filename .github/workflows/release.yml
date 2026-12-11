@@ -34,7 +34,10 @@ jobs:
       # Only once the repository is public (see ci.yml, publish-check).
       - name: Public rules (the private denylist is not here)
         if: ${{ !github.event.repository.private }}
-        run: tools/publish_check.sh --public-rules-only "$RUNNER_TEMP/public"
+        run: |
+          mkdir "$RUNNER_TEMP/public"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/public"
+          tools/publish_check.sh --public-rules-only --rules-only "$RUNNER_TEMP/public"
 
   build:
     name: build ${{ matrix.target }}

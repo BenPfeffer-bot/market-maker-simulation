@@ -146,9 +146,19 @@ impl Ledger {
                 };
                 let venue = TradeVenue::Auction(*trade_id);
                 match (line, legs) {
-                    (infl_core::PlatformLine::Outright(instr), _) => {
+                    (infl_core::PlatformLine::Outright(instr), _) if instr.is_hicp() => {
                         self.add(r, *instr, side, *px, *size_mm, venue);
                     }
+                    // As on their own screens, the FR lines, the bonds and the rate lines are not
+                    // followed.
+                    (
+                        infl_core::PlatformLine::Outright(_)
+                        | infl_core::PlatformLine::Bond(..)
+                        | infl_core::PlatformLine::Fixing(_)
+                        | infl_core::PlatformLine::Roll(_)
+                        | infl_core::PlatformLine::Switch(_),
+                        _,
+                    ) => {}
                     (infl_core::PlatformLine::Spread(spread), Some(legs)) => {
                         self.add(r, spread.long_leg(), side, legs.long_px, *size_mm, venue);
                         let short = side.opposite();
@@ -161,7 +171,24 @@ impl Ledger {
                             venue,
                         );
                     }
-                    (infl_core::PlatformLine::Spread(_), None) => {}
+                    (infl_core::PlatformLine::Fly(fly), Some(legs)) => {
+                        let Some(belly) = legs.fly else { return };
+                        let [short, middle, long] = fly.legs(side);
+                        let px_mm = [
+                            (legs.short_px, legs.short_mm),
+                            (belly.belly_px, *size_mm),
+                            (legs.long_px, belly.long_mm),
+                        ];
+                        for ((instr, side), (px, mm)) in
+                            [short, middle, long].into_iter().zip(px_mm)
+                        {
+                            self.add(r, instr, side, px, mm, venue);
+                        }
+                    }
+                    (
+                        infl_core::PlatformLine::Spread(_) | infl_core::PlatformLine::Fly(_),
+                        None,
+                    ) => {}
                 }
             }
             _ => {}

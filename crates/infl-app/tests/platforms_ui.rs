@@ -104,14 +104,14 @@ fn the_invitation_pops_up_and_accepting_opens_the_window_in_time() {
     assert!(!window(&h, "INVITATION"));
     run_to(&mut h, at(7, 40, 1));
     assert!(window(&h, "INVITATION"));
-    assert!(shows(&h, "Front · swaps flash · BRK1"));
+    assert!(shows(&h, "Swaps · swaps flash · BRK1"));
     click(&mut h, "accept #1");
     assert_eq!(platform(&h, 1).status, PlatformStatus::Joined);
-    assert!(!window(&h, "INVITATION") && !window(&h, "PLATFORM #1 Front"));
+    assert!(!window(&h, "INVITATION") && !window(&h, "PLATFORM #1 Swaps"));
     // Slowed down from ten seconds before, only because it has joined.
     h.state_mut().session.submit("x60").unwrap();
     run_to(&mut h, at(7, 45, 0));
-    assert!(window(&h, "PLATFORM #1 Front"));
+    assert!(window(&h, "PLATFORM #1 Swaps"));
     let s = &h.state().session;
     assert_eq!(s.pacer().effective_accel(s.pacer().released()), 2);
 }
@@ -124,13 +124,13 @@ fn declined_or_ignored_it_shows_nothing_and_slows_nothing() {
     assert!(!window(&h, "INVITATION"));
     h.state_mut().session.submit("x60").unwrap();
     run_to(&mut h, at(7, 45, 1));
-    assert!(!window(&h, "PLATFORM #1 Front"));
+    assert!(!window(&h, "PLATFORM #1 Swaps"));
     let s = &h.state().session;
     assert_eq!(s.pacer().effective_accel(s.pacer().released()), 60);
     assert_eq!(platform(&h, 1).phase, PlatformPhase::Open);
     // Accepting late, from the bar.
     type_line(&mut h, "join 1");
-    assert!(window(&h, "PLATFORM #1 Front"));
+    assert!(window(&h, "PLATFORM #1 Swaps"));
     let s = &h.state().session;
     assert_eq!(s.pacer().effective_accel(s.pacer().released()), 2);
 }
@@ -205,7 +205,7 @@ fn the_live_window_posts_and_pulls_and_shows_the_flash() {
     assert_eq!(own.map_or(0, |(_, mm)| mm) + sold, 40);
     click(&mut h, "leave #1");
     assert_eq!(platform(&h, 1).status, PlatformStatus::Left);
-    assert!(!window(&h, "PLATFORM #1 Front"));
+    assert!(!window(&h, "PLATFORM #1 Swaps"));
 }
 
 #[test]
@@ -214,17 +214,17 @@ fn the_window_minimises_to_the_status_line() {
     type_line(&mut h, "join 1");
     run_to(&mut h, at(7, 45, 5));
     click(&mut h, "minimise");
-    assert!(!window(&h, "PLATFORM #1 Front"));
-    assert!(shows(&h, "Front 4:5"), "the countdown stays in sight");
+    assert!(!window(&h, "PLATFORM #1 Swaps"));
+    assert!(shows(&h, "Swaps 4:5"), "the countdown stays in sight");
 }
 
 #[test]
 fn a_spread_platform_posts_on_spreads() {
-    let mut h = desk_at(at(9, 29, 50));
-    type_line(&mut h, "join 3");
-    run_to(&mut h, at(9, 30, 1));
+    let mut h = desk_at(at(7, 44, 50));
+    type_line(&mut h, "join 1");
+    run_to(&mut h, at(7, 45, 1));
     click(&mut h, "sell 5s10s");
-    let own = row(&h, 3, "5s10s").own;
+    let own = row(&h, 1, "5s10s").own;
     let traded = !h.state().session.sim().player_book().trades().is_empty();
     assert!(own == Some((Side::Sell, 10)) || traded, "{own:?}");
 }
@@ -240,7 +240,7 @@ fn the_panel_lists_the_day_and_joins() {
     let mut h = desk_with(at(8, 26, 0), JournalTo::Off, panel());
     for text in [
         "07:45 – 07:50",
-        "16:30 – 16:35",
+        "17:15 – 17:20",
         "swaps dark",
         "swaps flash",
         "BOARD",
@@ -291,8 +291,8 @@ fn a_session_with_platforms_is_journaled_and_replays_and_debriefs() {
             (at(7, 41, 0), "join 1"),
             (at(7, 45, 30), "int 2y buy 25"),
             (at(8, 0, 0), "axe 10y sell 25"),
-            (at(9, 26, 0), "join 3"),
-            (at(9, 31, 0), "int #3 5s10s sell 20"),
+            (at(13, 26, 0), "join 6"),
+            (at(13, 31, 0), "int #6 5s10s sell 20"),
         ] {
             play(&mut s, t, false);
             s.submit(line).unwrap();

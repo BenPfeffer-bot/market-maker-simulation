@@ -1,0 +1,19 @@
+# FRCPI market of 3 March 2026 (M8, journal header flag `frcpi`): FR ZC swaps on French CPI
+# ex-tobacco and the FR–EA spread on the broker screen. Read only when the flag is on, so the
+# fingerprint of every other session is unchanged.
+# Provenance: SOURCES.md, section "FRCPI market". All SYNTHETIC: FR swap curves are paywalled.
+
+schema_version = 1
+
+# Tenors of the FR ZC and FR–EA lines on the screen (placeholder awaiting the desk).
+listed = ["2y", "5y", "10y", "15y", "20y", "30y"]
+
+# Opening FR–EA ZC spread (FR ZC − EA ZC, same tenor), bp; linear in years, flat outside.
+# The same points as `frcpi_spread` of bonds.toml, which prices the OATi: one FR curve per day.
+# Realised FRCPIxT minus HICPxT inflation (SOURCES.md) argues for a wider long end; to settle
+# with the desk for both files at once.
+spread = [["1y", -80.0], ["2y", -50.0], ["5y", -25.0], ["10y", -12.0], ["30y", -5.0]]
+
+# Latent FR–EA spread: one OU factor common to all tenors (placeholders awaiting the desk).
+half_life_days = 5.0
+vol_bp_per_sqrt_day = 1.5

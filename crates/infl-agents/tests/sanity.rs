@@ -19,12 +19,11 @@ fn the_ldi_never_sells_inflation() {
     let mut orders = 0;
     for seed in 1..=50 {
         for surprise in [-0.5, 0.5] {
-            let prints = [KnownPrint {
-                time: SimTime::from_hms(11, 0, 0),
-                surprise,
-            }];
+            let prints = [KnownPrint::flash(SimTime::from_hms(11, 0, 0), surprise)];
+            let releases = [(SimTime::from_hms(11, 0, 0), infl_core::Window::FLASH)];
             for move_bp in [-60.0, -5.0, 0.0, 5.0, 60.0] {
-                let mut agents = Agents::default_population(seed, pillars.len(), &prints);
+                let mut agents =
+                    Agents::default_population(seed, pillars.len(), &releases, &prints);
                 let fair = open.map(|bp| bp + move_bp);
                 // Brent falls or rises through the day, the print in the middle of it.
                 for (hour, minute) in [(8, 0), (10, 30), (10, 59), (11, 5), (15, 0), (18, 0)] {

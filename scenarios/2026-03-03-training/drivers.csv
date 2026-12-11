@@ -1,0 +1,14 @@
+# Brent anchors, USD/bbl, CET. Only the 20:30 settlement (81.40) and the previous
+# settlement (77.74, Mon 2 Mar) are public figures; intraday anchors are SYNTHETIC and
+# shaped on press descriptions (gains through the European day, pared in US afternoon).
+# The replay source joins anchors with a seeded Brownian bridge. See SOURCES.md.
+time,driver,value
+06:00,brent,78.60
+08:00,brent,79.40
+10:00,brent,80.10
+11:00,brent,80.60
+13:00,brent,82.20
+15:00,brent,83.90
+17:00,brent,83.40
+18:30,brent,83.10
+20:30,brent,81.40

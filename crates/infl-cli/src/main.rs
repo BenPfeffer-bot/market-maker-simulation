@@ -7,17 +7,22 @@ use chrono::NaiveDate;
 use clap::{Parser, Subcommand};
 use infl_core::{Bp8, Tenor, YearMonth, parse_notional_eur};
 use infl_curves::{DiscountCurve, FixingSeries, InflationCurve, Seasonality};
-use infl_pricing::{Direction, Zcis, ZcisRisk};
+use infl_pricing::{Direction, FrZcis, Zcis, ZcisRisk};
 use infl_scenario::shipped::shipped;
 use serde::Deserialize;
 
 use play::PlayArgs;
 
+mod bonds;
+mod bot;
+mod chart;
 mod debrief;
+mod export;
 mod fetch;
 mod guide;
 mod platforms;
 mod play;
+mod rates;
 mod run;
 mod scenario;
 mod train;
@@ -63,6 +68,8 @@ enum Command {
     },
     /// Play a scenario day in the terminal (type `help` once started).
     Play(PlayArgs),
+    /// Let an example bot play a scenario day headless and journal it like a player's.
+    Bot(bot::BotArgs),
     /// Train the trader of a named bank offline and write its weights with their provenance.
     Train(train::TrainArgs),
     /// Play a scenario day with a tutor (in French): brief, lessons, goals, review. The
@@ -97,6 +104,9 @@ enum Command {
         scenarios_dir: PathBuf,
         #[arg(long, default_value_os_t = shipped("data/fixings/hicpxt_ea_i15.csv"))]
         fixings: PathBuf,
+        /// FRCPIxT fixings of a session with `--frcpi`, as `play --fr-fixings`.
+        #[arg(long, default_value_os_t = shipped("data/fixings/frcpixt_fr_i15.csv"))]
+        fr_fixings: PathBuf,
     },
     /// Re-run a journal's player commands and check the event stream is identical.
     Replay {
@@ -105,6 +115,26 @@ enum Command {
         scenarios_dir: PathBuf,
         #[arg(long, default_value_os_t = shipped("data/fixings/hicpxt_ea_i15.csv"))]
         fixings: PathBuf,
+        /// FRCPIxT fixings of a session with `--frcpi`, as `play --fr-fixings`.
+        #[arg(long, default_value_os_t = shipped("data/fixings/frcpixt_fr_i15.csv"))]
+        fr_fixings: PathBuf,
+    },
+    /// Write a journal as Parquet files, one per event family, with their schema.
+    Export {
+        journal: PathBuf,
+        /// Parquet (the only format).
+        #[arg(long, required = true)]
+        parquet: bool,
+        /// Directory to write; default: the journal's path with `.parquet` for `.jsonl`.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Write a journal as an HTML page of charts (TradingView Lightweight Charts).
+    Chart {
+        journal: PathBuf,
+        /// Page to write; default: the journal's path with `.html`.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// Fetch public data (the only command that uses the network).
     Fetch {
@@ -167,6 +197,29 @@ enum Instrument {
         #[arg(long, default_value_os_t = shipped("data/fixings/hicpxt_ea_i15.csv"))]
         fixings: PathBuf,
     },
+    /// French CPI ex-tobacco zero-coupon inflation swap, spot-starting (M8): 3-month lag,
+    /// daily interpolated as the OATi.
+    Frzcis {
+        /// Tenor, e.g. 10y.
+        tenor: Tenor,
+        /// Fixed rate in bp, decimals: 177.5.
+        #[arg(allow_hyphen_values = true)]
+        rate: Bp8,
+        /// Notional: 25mm, 1.5bn or an amount in EUR.
+        notional: String,
+        /// Receive fixed / pay inflation (short inflation). Default: pay fixed (long).
+        #[arg(long)]
+        receive: bool,
+        /// Trade (and valuation) date.
+        #[arg(long, default_value = "2026-03-03")]
+        trade_date: NaiveDate,
+        /// Curves file (TOML) with a `[frcpi]` section.
+        #[arg(long, default_value_os_t = shipped("data/samples/curves_2026-03-03.toml"))]
+        curves: PathBuf,
+        /// FRCPIxT fixings file (CSV).
+        #[arg(long, default_value_os_t = shipped("data/fixings/frcpixt_fr_i15.csv"))]
+        fixings: PathBuf,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -174,6 +227,9 @@ struct CurvesFile {
     as_of: String,
     inflation: InflationSection,
     discount: DiscountSection,
+    /// FRCPIxT ZC pillars, for `price frzcis`.
+    #[serde(default)]
+    frcpi: Option<InflationSection>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -319,6 +375,98 @@ fn price_zcis(
     Ok(())
 }
 
+/// `price frzcis`: the FR ZCIS pricer on the `[frcpi]` pillars of the curves file.
+#[allow(clippy::too_many_arguments)]
+fn price_frzcis(
+    tenor: Tenor,
+    rate: Bp8,
+    notional: &str,
+    receive: bool,
+    trade_date: NaiveDate,
+    curves: &Path,
+    fixings: &Path,
+) -> AnyResult<()> {
+    let notional =
+        parse_notional_eur(notional).ok_or_else(|| format!("invalid notional `{notional}`"))?;
+    let file: CurvesFile = toml::from_str(&read(curves)?)?;
+    let as_of: NaiveDate = file.as_of.parse()?;
+    if as_of != trade_date {
+        return Err(format!("curves are as of {as_of}, trade date is {trade_date}").into());
+    }
+    let fr = file
+        .frcpi
+        .as_ref()
+        .ok_or_else(|| format!("{}: no [frcpi] section", curves.display()))?;
+    // INSEE publishes the final index around mid-M+1: known from the 1st of M+2.
+    let known = FixingSeries::from_csv_str(&read(fixings)?)?.known_by_m_plus_2(trade_date);
+    let (last_month, last_level) = known.last().ok_or("no fixings known at trade date")?;
+    let seasonality = Seasonality::estimate(&known, last_month, fr.seasonality_years)?;
+    let direction = if receive {
+        Direction::ReceiveFixed
+    } else {
+        Direction::PayFixed
+    };
+    let swap = FrZcis::spot_start(trade_date, tenor, rate, notional, direction);
+    // The curve is anchored like the EA one: spot month − 3.
+    let base = Zcis::spot_start(trade_date, tenor, rate, 1, direction).base_month();
+    let infl = InflationCurve::new(base, percent_pillars(&fr.pillars)?, seasonality, known)?;
+    let disc = DiscountCurve::new(trade_date, percent_pillars(&file.discount.pillars)?)?;
+    let r: ZcisRisk = swap.risk(&infl, &disc)?;
+    let v = &r.valuation;
+    let fair = swap.fair_rate(&infl)?;
+    let side = if receive {
+        "receive fixed (short inflation)"
+    } else {
+        "pay fixed (long inflation)"
+    };
+    println!(
+        "FRCPIxT ZCIS {tenor} {rate} bp  {} EUR  {side}",
+        eur(notional as f64)
+    );
+    println!(
+        "  trade {trade_date}  effective {}  maturity {}  payment {}",
+        swap.effective,
+        swap.maturity(),
+        swap.payment_date()
+    );
+    println!("  reference: 3m lag, daily interpolated as the OATi (PLAN.md Q7, to confirm)");
+    println!("  last known fixing {last_month} = {last_level:.2}");
+    println!();
+    println!(
+        "  I(base)          {:>12.5}   (effective date, rounded as the AFT)",
+        v.base_index
+    );
+    println!("  E[I(end)]        {:>12.4}   (maturity date)", v.end_index);
+    println!(
+        "  index ratio      {:>12.6}   (1+K)^N {:.6}",
+        v.index_ratio, v.fixed_compound
+    );
+    println!(
+        "  fair ZC rate     {:>12}   ({:.3} bp)",
+        Bp8::from_rate_nearest(fair).to_string(),
+        fair * 10_000.0
+    );
+    println!("  DF(payment)      {:>12.6}", v.df);
+    println!();
+    println!("  PV               {:>12} EUR", eur(v.pv));
+    println!(
+        "  infl PV01        {:>12} EUR/bp (all FR pillars +1bp)",
+        eur(r.pv01)
+    );
+    for (t, x) in &r.pv01_by_pillar {
+        println!("    pillar {:>4}    {:>12} EUR/bp", t.to_string(), eur(*x));
+    }
+    println!("  discount DV01    {:>12} EUR/bp", eur(r.discount_dv01));
+    println!("  carry 1d         {:>12} EUR", eur(r.carry_1d));
+    println!();
+    println!(
+        "  curves: {} [frcpi] (synthetic), fixings: {}",
+        curves.display(),
+        fixings.display()
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
@@ -343,6 +491,20 @@ fn main() -> ExitCode {
         }) => price_zcis(
             tenor, rate, &notional, receive, trade_date, &curves, &fixings,
         ),
+        Some(Command::Price {
+            instrument:
+                Instrument::Frzcis {
+                    tenor,
+                    rate,
+                    notional,
+                    receive,
+                    trade_date,
+                    curves,
+                    fixings,
+                },
+        }) => price_frzcis(
+            tenor, rate, &notional, receive, trade_date, &curves, &fixings,
+        ),
         Some(Command::Run {
             scenario,
             seed,
@@ -364,6 +526,7 @@ fn main() -> ExitCode {
         ),
         Some(Command::Play(args)) => play::play(&args, None),
         Some(Command::Train(args)) => train::train(&args),
+        Some(Command::Bot(args)) => bot::bot(&args),
         Some(Command::Guide { args, lesson }) => play::play(&args, Some(lesson.as_deref())),
         Some(Command::Debrief {
             journal,
@@ -374,10 +537,12 @@ fn main() -> ExitCode {
             legs,
             scenarios_dir,
             fixings,
+            fr_fixings,
         }) => debrief::debrief(
             &journal,
             &scenarios_dir,
             &fixings,
+            &fr_fixings,
             &debrief::View {
                 informed,
                 flows,
@@ -390,7 +555,14 @@ fn main() -> ExitCode {
             journal,
             scenarios_dir,
             fixings,
-        }) => play::replay(&journal, &scenarios_dir, &fixings),
+            fr_fixings,
+        }) => play::replay(&journal, &scenarios_dir, &fixings, &fr_fixings),
+        Some(Command::Export {
+            journal,
+            parquet: _,
+            out,
+        }) => export::parquet(&journal, out.as_deref()),
+        Some(Command::Chart { journal, out }) => chart::html(&journal, out.as_deref()),
         Some(Command::Fetch {
             series:
                 Series::Hicpxt {

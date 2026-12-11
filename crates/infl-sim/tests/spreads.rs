@@ -218,7 +218,8 @@ fn a_played_session_with_spreads_replays_identically() {
 
 /// Hashes of the headless day with spreads on, taken when their quotes were linked
 /// (and whole again at each requote); the one with auctions again when they went from 3 to 5
-/// minutes; again when a partly filled spread quote came back whole at the next requote. The
+/// minutes; again when a partly filled spread quote came back whole at the next requote, and
+/// when the dealers came to judge a frozen mid against their view of a minute before too. The
 /// floats are those of the desk's platform (see determinism.rs).
 #[cfg(target_os = "macos")]
 #[test]
@@ -227,7 +228,7 @@ fn with_spreads_the_streams_are_the_pinned_ones() {
         (42, false, 0x12a9_1c5b_a175_b978_u64),
         (7, false, 0x540e_f78c_9b72_3011),
         (1, false, 0x5ba9_5dbe_db4d_1835),
-        (42, true, 0xd16e_fda5_e9fa_978c),
+        (42, true, 0x1323_5f15_c508_204d),
     ] {
         let got = hash_events(&day(seed, auctions));
         assert_eq!(got, hash, "seed {seed} auctions {auctions}: {got:016x}");

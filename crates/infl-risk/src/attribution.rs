@@ -104,7 +104,7 @@ pub fn attribute(
     };
     let mut out = Attribution::default();
     for k in book.trades() {
-        let w = k.side.sign() as f64 * k.size_mm as f64 * book.pv01_table().get(k.instr.tenor());
+        let w = k.side.sign() as f64 * k.size_mm as f64 * book.pv01_table().of(k.instr);
         let edge = w * (k.mid_bp - k.px.as_bp());
         let before = |j: &TradeRecord| {
             j.t < k.t || (k.mid_is_fair && j.t == k.t && j.order_seq < k.order_seq)

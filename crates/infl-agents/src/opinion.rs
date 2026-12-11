@@ -25,10 +25,10 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::params::idb_width_bp;
-use infl_core::{BROKERS, BrokerId, DriverId, Event, Party, PrintKind, Side, SimTime, Tenor};
-use infl_market::MarketParams;
+use infl_core::{BROKERS, BrokerId, DriverId, Event, Party, Side, SimTime, Tenor};
 use infl_market::impact::{Impact, ImpactParams};
-use rand::Rng;
+use infl_market::{MarketParams, ReadAcross, Shock, print_jump_bp};
+use rand::RngExt;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, StandardNormal};
 
@@ -95,8 +95,8 @@ pub struct Colour {
 enum News {
     Brent(f64),
     Risk(f64),
-    /// Headline and core surprises, pp.
-    Print(f64, f64),
+    /// A macro print, as read against what the day's prints had told.
+    Print(Shock),
     /// A headline, its sign.
     Headline(f64),
     /// A flow at a pillar, signed EUR/bp.
@@ -145,6 +145,8 @@ pub struct Opinion {
     risk_off: f64,
     risk_moved: f64,
     jumps: Vec<f64>,
+    /// What the day's prints have told, for the read-across of the EA flash.
+    read_across: ReadAcross,
     flows: Vec<Impact>,
     screen: Vec<f64>,
     colour: Vec<f64>,
@@ -214,6 +216,7 @@ impl Opinion {
             risk_off: 0.0,
             risk_moved: 0.0,
             jumps: vec![0.0; n],
+            read_across: ReadAcross::default(),
             flows: vec![Impact::default(); n],
             screen: vec![0.0; n],
             colour: vec![0.0; n],
@@ -281,11 +284,8 @@ impl Opinion {
                 }
             }
             Event::MacroRelease(p) => {
-                let (h, c) = match p.kind {
-                    PrintKind::HicpFlashHeadline => (p.surprise(), 0.0),
-                    PrintKind::HicpFlashCore => (0.0, p.surprise()),
-                };
-                self.news.push_back((due, News::Print(h, c)));
+                let shock = self.read_across.take(&self.params, p);
+                self.news.push_back((due, News::Print(shock)));
             }
             // The tape, without names; of its own trades it knows that the others see them.
             Event::IdbTrade {
@@ -406,10 +406,10 @@ impl Opinion {
                     *moved += sign * reading * HEADLINE_BP * line.brent_beta / front;
                 }
             }
-            News::Print(h, c) => {
+            News::Print(shock) => {
                 for (jump, line) in self.jumps.iter_mut().zip(&self.lines) {
                     let years = f64::from(line.tenor.n_years());
-                    *jump += self.character.print * self.params.flash_jump_bp(years, h, c);
+                    *jump += self.character.print * print_jump_bp(&self.params, &shock, years);
                 }
             }
             News::Flow(from, dv01) => {
@@ -441,7 +441,7 @@ impl Opinion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use infl_core::{Bp8, Instrument, MacroPrint};
+    use infl_core::{Bp8, Instrument, MacroPrint, PrintKind};
     use rand::SeedableRng;
 
     fn ty(n: u32) -> Tenor {
@@ -572,6 +572,40 @@ mod tests {
         still(&mut o, 1);
         assert!((o.bp(0) - 211.4).abs() < 1e-6);
         assert!((o.bp(1) - 223.0 - 14.0 / 30.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn opinions_take_a_macro_print_after_their_delay() {
+        // An IT flash 0.6 pp above (β 0.229: 0.1374 pp EA-equivalent, 0.9618 bp of 10y), then the EA
+        // flash 0.2 above: 1.4 bp of 10y in all, the read-across counted once. Print beta 1.1,
+        // delay 2 s: nothing before, 1.1 × the engine's jump after.
+        let mut o = plain();
+        o.character.print = 1.1;
+        o.character.delay_ms = 2_000;
+        let print = |kind, actual, consensus| {
+            Event::MacroRelease(MacroPrint {
+                id: "x".into(),
+                kind,
+                actual,
+                consensus,
+                prior: consensus,
+            })
+        };
+        o.on_event(T0, &print(PrintKind::ItHicpFlash, 1.6, 1.0));
+        o.on_event(T0, &print(PrintKind::HicpFlashHeadline, 1.9, 1.7));
+        still(&mut o, 1);
+        assert!((o.bp(0) - 210.0).abs() < 1e-9, "{}", o.bp(0));
+        still(&mut o, 2);
+        assert!((o.bp(0) - 210.0 - 1.1 * 1.4).abs() < 1e-6, "{}", o.bp(0));
+        // A loading kind: EA PPI 1 sd above, 10y 0.4·e^(−10/3) = 0.014270 bp, times 1.1.
+        o.on_event(SimTime(2_000), &print(PrintKind::EaPpi, 0.8, 0.3));
+        still(&mut o, 4);
+        let ppi = 1.1 * 0.4 * (-10.0_f64 / 3.0).exp();
+        assert!(
+            (o.bp(0) - 210.0 - 1.1 * 1.4 - ppi).abs() < 1e-6,
+            "{}",
+            o.bp(0)
+        );
     }
 
     #[test]

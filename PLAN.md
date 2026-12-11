@@ -40,7 +40,7 @@ Conventions in this document: "BE" = breakeven (ZC swap rate unless stated), "bp
 | `infl-voice` | `VoiceEngine` trait, phrase grammar FR/EN/mix, ElevenLabs, Piper, cache, audio output | core |
 | `infl-bot-api` | `Player` trait (in-process) + JSON-over-WebSocket server for Python | core, sim |
 | `infl-book` | The player's positions, average prices, PnL by line and origin, exposure, what-if, carry, from public marks | core, curves, pricing, risk |
-| `infl-guide` | Tutorial lessons, tips and goals of the day, from what the player may see; changes no event stream | core, risk, implied |
+| `infl-guide` | Tutorial lessons, tips and goals of the day, from what the player may see, and the maths lessons with engine figures; changes no event stream | core, curves, pricing, scenario, risk, implied |
 | `infl-stats` | Correlation and beta with their errors, for the matrix; pure | — |
 | `infl-implied` | Implied prices: forwards, spreads, flies, chains, mids, legging; pure arithmetic | core, curves |
 | `infl-cli` | Headless run, CLI play (M3), determinism checks, scenario tooling (`xtask`-style subcommands) | sim, data, journal, fetch, guide |
@@ -160,7 +160,7 @@ Flash HICP (Eurostat) publishes only annual rates for headline/aggregates, not t
 | FRCPI/HICPx spread | FR ZC − EA ZC, same tenor, bp (M8). |
 | Nominal govie (OAT, Bund, BTP) | Fixed coupon ACT/ACT ICMA, annual (OAT/Bund) or semi-annual (BTP); yield-to-maturity; clean/dirty (M9). |
 | Linkers OAT€i / OATi / Bund€i / BTP€i | Real coupon on indexed principal; reference index = daily interpolated (`I(m−3) + (d−1)/D·(I(m−2) − I(m−3))`), index ratio rounded per issuer rules; principal floor at par for OAT€i/OATi/BTP€i/Bund€i; coupon frequency per issuer (BTP€i semi-annual). Quoted in real yield or real clean price (M9). |
-| Cash BE | Nominal yield (same issuer, maturity-matched by interpolation on the issuer's govie curve) − linker real yield, bp. Simple difference (✗ Fisher-exact: not how screens quote it). |
+| Cash BE | Nominal yield (same issuer, maturity-matched by interpolation on the issuer's govie curve) − linker real yield, bp. Simple difference, as screens quote it; the Fisher-exact `(1+y_nom)/(1+y_real) − 1` is shown beside it on the bonds sheet (`infl_pricing::breakeven::fisher_breakeven`). |
 | IOTA | Cash BE − ZCIS BE at the linker's maturity (interpolated on the swap curve), bp. Positive IOTA = linker breakeven above swaps. |
 
 ### 2.4 Trades, positions, book

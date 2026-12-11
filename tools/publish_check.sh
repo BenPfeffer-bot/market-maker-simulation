@@ -3,6 +3,10 @@
 #
 #   PUBLIC_DENYLIST=<file> tools/publish_check.sh <new directory>
 #   tools/publish_check.sh --public-rules-only <new directory>
+#   PUBLIC_DENYLIST=<file> tools/publish_check.sh --rules-only <directory>
+#
+# --rules-only checks a tree that is already built (scripts/publish.sh) where it is: every file in
+# it is a candidate, every rule applies but the allowlist, and nothing is copied or removed.
 #
 # PUBLIC_DENYLIST: words that must not be public, one extended regular expression per line, case
 # ignored, `#` for a comment. It is private, so it is never part of the tree, and no word of it is
@@ -19,26 +23,37 @@ export LC_ALL=C
 
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 public_only=0
+rules_only=0
 files=""
 out=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --public-rules-only) public_only=1 ;;
+    --rules-only) rules_only=1 ;;
     --files) files="$2"; shift ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) [ -z "$out" ] || { echo "one directory only" >&2; exit 2; }; out="$1" ;;
   esac
   shift
 done
-[ -n "$out" ] || { echo "usage: $0 [--public-rules-only] [--files <list>] <new directory>" >&2; exit 2; }
-if [ -e "$out" ]; then echo "$out already exists: a fresh directory is needed" >&2; exit 2; fi
-mkdir -p "$out"
-out="$(cd "$out" && pwd -P)"
+[ -n "$out" ] || { echo "usage: $0 [--public-rules-only] [--files <list> | --rules-only] <directory>" >&2; exit 2; }
 work="$(mktemp -d)"
 pass=0
-cleanup() { rm -rf "$work"; [ "$pass" = 1 ] || rm -rf "$out"; }
-trap cleanup EXIT
-case "$out/" in "$root"/*) echo "$out is inside the repository: never in place" >&2; exit 2 ;; esac
+if [ "$rules_only" = 1 ]; then
+  [ -z "$files" ] || { echo "--files and --rules-only do not go together" >&2; exit 2; }
+  [ -d "$out" ] || { echo "$out is not a directory" >&2; exit 2; }
+  out="$(cd "$out" && pwd -P)"
+  src="$out"
+  trap 'rm -rf "$work"' EXIT
+else
+  if [ -e "$out" ]; then echo "$out already exists: a fresh directory is needed" >&2; exit 2; fi
+  mkdir -p "$out"
+  out="$(cd "$out" && pwd -P)"
+  src="$root"
+  cleanup() { rm -rf "$work"; [ "$pass" = 1 ] || rm -rf "$out"; }
+  trap cleanup EXIT
+  case "$out/" in "$root"/*) echo "$out is inside the repository: never in place" >&2; exit 2 ;; esac
+fi
 
 # The private words.
 if [ "$public_only" = 1 ]; then
@@ -59,17 +74,19 @@ else
 fi
 
 # The candidates, and what their names allow.
-cd "$root"
-if [ -n "$files" ]; then
+cd "$src"
+if [ "$rules_only" = 1 ]; then
+  find . \( -type f -o -type l \) -print0 | perl -0pe 's|\A\./||' | sort -z >"$work/candidates"
+elif [ -n "$files" ]; then
   tr '\n' '\0' <"$files" >"$work/candidates"
 else
   # A file that is tracked but gone from the disk is not part of the tree.
   git ls-files -z -co --exclude-standard | sort -zu |
     perl -0ne 'chomp; print "$_\0" if -e $_ || -l $_' >"$work/candidates"
 fi
-perl - "$root" "$work" <<'P'
+perl - "$root" "$work" "$src" "$rules_only" <<'P'
 use strict; use warnings;
-my ($root, $work) = @ARGV;
+my ($root, $work, $src, $rules_only) = @ARGV;
 my (@allow, %binary, @kept);
 sub lines { my ($f) = @_; open(my $h, "<", $f) or die "$f: $!"; return grep { !/^\s*(#|$)/ } map { s/\s+$//r } <$h> }
 for my $pattern (lines("$root/tools/public_files.txt")) {
@@ -90,10 +107,10 @@ while (my $f = <$c>) {
   if (grep { /\Adocs\z/i } @part[0 .. $#part - 1]) { $fail->("docs-folder"); next }
   if ($name =~ /\A([C]LAUDE|[A]GENTS|PLAN_PROMPT)\.md\z/i || $name =~ /\A(REPORT|REVIEW)[^\/]*\.md\z/i) { $fail->("private-document"); next }
   if (($name =~ /\A\.env/i && $f ne ".env.example") || $name =~ /\.(pem|key|p8|p12|pfx|jks|keystore)\z/i || $name =~ /\Aid_(rsa|ed25519|ecdsa)/) { $fail->("secret-file"); next }
-  if (-l "$root/$f") { $fail->("symlink"); next }
-  if (!-f "$root/$f") { $fail->("not-a-file"); next }
-  if (!grep { $f =~ $_ } @allow) { $fail->("outside-the-allowlist"); next }
-  open(my $h, "<:raw", "$root/$f") or die "$f: $!";
+  if (-l "$src/$f") { $fail->("symlink"); next }
+  if (!-f "$src/$f") { $fail->("not-a-file"); next }
+  if (!$rules_only && !grep { $f =~ $_ } @allow) { $fail->("outside-the-allowlist"); next }
+  open(my $h, "<:raw", "$src/$f") or die "$f: $!";
   my $text = do { local $/; <$h> };
   my $utf8 = $text;
   my $is_binary = $text =~ /\0/ || !utf8::decode($utf8);
@@ -106,10 +123,12 @@ while (my $f = <$c>) {
 P
 count="$(tr -cd '\0' <"$work/kept" | wc -c | tr -d ' ')"
 [ "$count" -gt 0 ] || { echo "FAIL empty-tree no file is public" >&2; cat "$work/failures" >&2; exit 1; }
-while IFS= read -r -d '' f; do
-  mkdir -p "$out/$(dirname "$f")"
-  cp -p "$f" "$out/$f"
-done <"$work/kept"
+if [ "$rules_only" = 0 ]; then
+  while IFS= read -r -d '' f; do
+    mkdir -p "$out/$(dirname "$f")"
+    cp -p "$f" "$out/$f"
+  done <"$work/kept"
+fi
 
 # What the files say. Every file is read as text, the listed binaries too.
 cd "$out"
@@ -176,7 +195,7 @@ if [ "$public_only" = 0 ]; then
   done
   sort -u "$work/denied" | sed 's/^/FAIL denylist /' >>"$work/failures"
   while IFS= read -r -d '' f; do
-    [ "$root/$f" -ef "$PUBLIC_DENYLIST" ] && echo "FAIL denylist the denylist itself is a candidate" >>"$work/failures"
+    [ "$src/$f" -ef "$PUBLIC_DENYLIST" ] && echo "FAIL denylist the denylist itself is a candidate" >>"$work/failures"
   done <"$work/candidates"
 fi
 
@@ -189,7 +208,7 @@ fi
 
 if [ -s "$work/failures" ]; then
   sort -u "$work/failures"
-  echo "REFUSED: $(sort -u "$work/failures" | wc -l | tr -d ' ') problem(s); no tree is left in $out"
+  echo "REFUSED: $(sort -u "$work/failures" | wc -l | tr -d ' ') problem(s); $([ "$rules_only" = 1 ] && echo "in $out" || echo "no tree is left in $out")"
   exit 1
 fi
 pass=1

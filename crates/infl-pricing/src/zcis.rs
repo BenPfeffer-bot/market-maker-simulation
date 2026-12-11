@@ -28,7 +28,7 @@ pub enum Direction {
 }
 
 impl Direction {
-    fn sign(self) -> f64 {
+    pub(crate) fn sign(self) -> f64 {
         match self {
             Direction::PayFixed => 1.0,
             Direction::ReceiveFixed => -1.0,

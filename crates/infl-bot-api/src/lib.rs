@@ -16,6 +16,7 @@
 //! seed and the same actions give the same journal as the same commands played by hand.
 
 mod guard;
+mod mm;
 mod observe;
 
 use std::path::PathBuf;
@@ -24,6 +25,7 @@ use infl_core::{Command, EventRecord, SimTime};
 use infl_data::ReplaySource;
 use infl_sim::{Inputs, Sim};
 
+pub use mm::{MarketMaker, MmParams};
 pub use observe::{
     AuctionObs, FillObs, InstrumentObs, OBSERVATION_VERSION, Observation, OrderObs, RfqObs,
     RiskObs, SpreadObs, TapeObs, What,

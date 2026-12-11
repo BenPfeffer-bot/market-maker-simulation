@@ -233,6 +233,15 @@ impl Prefs {
     }
 
     pub fn visuals(&self) -> Visuals {
+        let mut v = self.theme_visuals();
+        // egui 0.38 pads and stripes every table by default: the desk's columns are sized to
+        // their figures, and a padded cell cuts them.
+        v.table.cell_margin = egui::Margin::ZERO;
+        v.table.striped = false;
+        v
+    }
+
+    fn theme_visuals(&self) -> Visuals {
         match self.theme {
             Theme::Dark => Visuals::dark(),
             Theme::Light => Visuals::light(),

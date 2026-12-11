@@ -111,6 +111,8 @@ pub(super) fn attribution(ui: &mut Ui, d: &Debrief, names: &Names) {
         .show(ui, |ui| {
             total(ui, d);
             ui.separator();
+            prints(ui, d);
+            moves(ui, d);
             limits(ui, &d.limits);
             ui.separator();
             by_instrument(ui, d);
@@ -142,14 +144,52 @@ fn total(ui: &mut Ui, d: &Debrief) {
         diverging_bar(ui, s.total(), max);
         ui.end_row();
     });
+    let mut bonds = d.bond_pnl.map_or(String::new(), |b| {
+        format!(
+            " Of the swaps: the bonds, {} EUR, are not attributed.",
+            text::eur(b)
+        )
+    });
+    if let Some(r) = d.rate_pnl {
+        bonds += &format!(
+            " The fixings and the rolls, {} EUR, are not attributed either.",
+            text::eur(r)
+        );
+    }
     ui.label(
         RichText::new(format!(
             "EUR; total less book PnL {:.2}. Carry and basis: zero intraday on ZC outrights. \
-             Own impact vs market is approximate.",
-            (s.total() - d.pnl).abs()
+             Own impact vs market is approximate.{bonds}",
+            (s.total() - d.swap_pnl()).abs()
         ))
         .color(pal.dim),
     );
+}
+
+/// Each index print against what the curve priced at the open (`infl_sim::debrief::prints`).
+fn prints(ui: &mut Ui, d: &Debrief) {
+    if d.prints.is_empty() {
+        return;
+    }
+    let title = "PRICED AT THE OPEN VS THE PRINTS: the breakeven is a price, not a forecast";
+    ui.label(RichText::new(title).strong());
+    for p in &d.prints {
+        ui.label(p.text());
+    }
+    ui.separator();
+}
+
+/// With `macro` on, what each print did, with the line the CLI prints
+/// (`infl_sim::debrief::PrintMove::text`).
+fn moves(ui: &mut Ui, d: &Debrief) {
+    if d.moves.is_empty() {
+        return;
+    }
+    ui.label(RichText::new(infl_sim::debrief::MOVES_TITLE).strong());
+    for m in &d.moves {
+        ui.label(m.text());
+    }
+    ui.separator();
 }
 
 fn limits(ui: &mut Ui, r: &LimitsReport) {
@@ -308,12 +348,23 @@ fn outright_mid(bp: f64) -> String {
     format!("{bp:.4}")
 }
 
-/// The mid a line is measured against: of a package, the difference of its legs' mids.
+/// The mid a line is measured against.
 fn mid(d: &Debrief, row: &LineRow) -> String {
-    let of = |k: usize| d.trades[k].trade.mid_bp;
-    match row.line.legs[..] {
-        [short, long] => format!("{:.4} bp", of(long) - of(short)),
-        _ => outright_mid(of(row.line.legs[0])),
+    let mids: Vec<f64> = row
+        .line
+        .legs
+        .iter()
+        .map(|&k| d.trades[k].trade.mid_bp)
+        .collect();
+    legs_mid(&mids)
+}
+
+/// The mid of a line from its legs' mids, shortest first: of a package, priced as the package.
+fn legs_mid(mids: &[f64]) -> String {
+    match *mids {
+        [short, long] => format!("{:.4} bp", long - short),
+        [short, belly, long] => format!("{:.4} bp", 2.0 * belly - short - long),
+        _ => outright_mid(mids[0]),
     }
 }
 
@@ -437,6 +488,13 @@ mod tests {
     #[test]
     fn the_mid_of_an_outright_is_in_bp() {
         assert_eq!(outright_mid(209.3125), "209.3125");
+    }
+
+    // Spread 5y − 2y; fly 2·5y − 2y − 10y = 426.5 − 224 − 210 = −7.5 bp.
+    #[test]
+    fn the_mid_of_a_package_is_priced_as_the_package() {
+        assert_eq!(legs_mid(&[224.0, 213.25]), "-10.7500 bp");
+        assert_eq!(legs_mid(&[224.0, 213.25, 210.0]), "-7.5000 bp");
     }
 
     // Every field is named: a new component does not compile without a place here.

@@ -25,6 +25,10 @@ pub fn fixings() -> PathBuf {
     root().join("data/fixings/hicpxt_ea_i15.csv")
 }
 
+pub fn fr_fixings() -> PathBuf {
+    root().join("data/fixings/frcpixt_fr_i15.csv")
+}
+
 pub fn open(seed: u64, journal: JournalTo) -> Session {
     open_in(&scenarios(), seed, journal)
 }
@@ -72,17 +76,28 @@ pub fn open_prefs(seed: u64, journal: JournalTo, prefs: SessionPrefs) -> Session
 pub fn assert_replays(path: &Path, hash: u64) -> usize {
     let j = infl_journal::read(path).unwrap();
     let cmds = player_commands(&j.events);
-    let inputs = Inputs::load(&scenarios(), DAY, &fixings())
+    let inputs = Inputs::load(&scenarios(), &j.header.scenario_id, &fixings())
         .and_then(|i| i.with_bank(&scenarios(), j.header.bank.as_deref()))
         .and_then(|i| i.with_policies(&scenarios(), j.header.policies))
         .and_then(|i| i.with_hours(j.header.game.from, j.header.game.to))
         .and_then(|i| i.with_platforms(&scenarios(), j.header.platforms))
+        .and_then(|i| i.with_frcpi(&scenarios(), &fr_fixings(), j.header.frcpi))
+        .and_then(|i| i.with_bonds(&scenarios(), &fixings(), &fr_fixings(), j.header.bonds))
+        .and_then(|i| i.with_nominals(j.header.nominals))
+        .and_then(|i| i.with_iotas(j.header.iotas))
+        .and_then(|i| i.with_switches(j.header.switches))
+        .map(|i| {
+            i.with_fixing_swaps(j.header.fixings)
+                .with_rolls(j.header.rolls)
+        })
+        .and_then(|i| i.with_macro(&scenarios(), j.header.macro_prints))
         .unwrap();
     let (_, _, sim) = inputs
         .session(Some(j.header.seed), j.header.auctions)
         .unwrap();
     let mut sim = sim
         .with_spreads(j.header.spreads)
+        .with_flies(j.header.flies)
         .with_brokers(j.header.brokers)
         .with_colour(j.header.colour)
         .with_quotes(j.header.quotes);

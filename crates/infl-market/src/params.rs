@@ -28,6 +28,8 @@ pub struct MarketParams {
     /// Core surprise loading c(τ) = core_c0·e^{−τ/core_tau}, bp per pp of core surprise.
     pub core_c0: f64,
     pub core_tau: f64,
+    /// The macro prints of `macro.toml` (header flag `macro`).
+    pub macro_prints: crate::MacroParams,
 }
 
 impl Default for MarketParams {
@@ -59,6 +61,7 @@ impl Default for MarketParams {
             flash_persistence: 0.7,
             core_c0: 12.0,
             core_tau: 5.0,
+            macro_prints: crate::MacroParams::default(),
         }
     }
 }

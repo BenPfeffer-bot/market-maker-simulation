@@ -5,6 +5,9 @@ use std::collections::BTreeSet;
 
 use infl_core::{LimitState, SimTime};
 
+/// The release label of the EA flash headline.
+pub const FLASH: &str = "Flash HICP";
+
 /// Head-of-desk rule engine.
 #[derive(Clone, Debug, Default)]
 pub struct HeadOfDesk {
@@ -44,8 +47,13 @@ impl HeadOfDesk {
                 && front.abs() > self.front_threshold
                 && self.once(format!("pre:{label}"))
             {
+                // The EA flash keeps the words every journal recorded; another print is named.
+                let before = match label.as_str() {
+                    FLASH => "the flash".into(),
+                    _ => format!("the {label}"),
+                };
                 out.push(format!(
-                    "{label} in {} min and you're running {:+.0}k/bp in 2s-5s. Cut your front end before the flash.",
+                    "{label} in {} min and you're running {:+.0}k/bp in 2s-5s. Cut your front end before {before}.",
                     lead / SimTime::MINUTE,
                     front / 1000.0
                 ));
@@ -93,6 +101,25 @@ mod tests {
         assert_eq!(m.len(), 1);
         assert!(m[0].contains("Cut your front end"));
         assert!(h.evaluate(SimTime::from_hms(10, 51, 0), &b, &[]).is_empty());
+    }
+
+    /// With `macro` on, an importance-3 print need not be the flash: the warning names it. The
+    /// flash keeps the text the journals recorded.
+    #[test]
+    fn the_warning_names_a_print_other_than_the_flash() {
+        let mut b = [0.0; 6];
+        b[0] = 20_000.0;
+        let warn = |label: &str| {
+            let at = SimTime::from_hms(14, 15, 0);
+            let mut h = HeadOfDesk::new(vec![(at, label.into())]);
+            h.evaluate(SimTime::from_hms(14, 5, 0), &b, &[])
+        };
+        let tail = "in 10 min and you're running +20k/bp in 2s-5s. Cut your front end before";
+        assert_eq!(warn(FLASH), [format!("Flash HICP {tail} the flash.")]);
+        assert_eq!(
+            warn("ECB rate decision"),
+            [format!("ECB rate decision {tail} the ECB rate decision.")]
+        );
     }
 
     /// Once the flash is out there is nothing left to cut before it.

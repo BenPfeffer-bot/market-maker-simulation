@@ -11,6 +11,8 @@ pub mod belief;
 mod budget;
 pub mod client;
 pub mod dealer;
+pub mod fly;
+pub mod fr;
 pub mod opinion;
 pub mod params;
 pub mod platform;
@@ -22,8 +24,8 @@ pub mod voice;
 
 use belief::{Beliefs, Grid};
 use infl_core::{
-    Bp8, BrokerId, Event, Instrument, Party, PlatformLine, Side, SimTime, SpreadId, Tenor,
-    rng::stream_seed,
+    Bp8, BrokerId, Event, FlyId, Instrument, Party, PlatformLine, Side, SimTime, SpreadId, Tenor,
+    Window, rng::stream_seed,
 };
 use infl_market::MarketParams;
 use rand::SeedableRng;
@@ -34,8 +36,9 @@ use trader::Trader;
 pub use bank::{FlowMix, Seat, Temperament};
 pub use client::{Archetype, Client};
 pub use dealer::Dealer;
+pub use fly::FlySeen;
 pub use opinion::{Colour, Opinion};
-pub use platform::{AxeSeen, PlatformSeen, WindowLine};
+pub use platform::{AxeSeen, OtherLine, PlatformSeen, WindowLine};
 pub use spread::SpreadSeen;
 pub use voice::{CheckSeen, ColourSeen, ShowSeen, WorkupSeen};
 
@@ -222,14 +225,65 @@ pub enum Action {
         workup_id: u64,
         want: Option<(Side, i64)>,
     },
+    /// Post an order on a fly (cancelled like any other).
+    PostFly {
+        by: Party,
+        fly: FlyId,
+        side: Side,
+        px: Bp8,
+        size_mm: i64,
+    },
+    /// Trade a fly at its best price, unless it is worse than `limit`.
+    AggressFly {
+        by: Party,
+        fly: FlyId,
+        side: Side,
+        size_mm: i64,
+        limit: Bp8,
+    },
 }
 
 /// A scheduled release that informed agents may anticipate.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct KnownPrint {
     pub time: SimTime,
-    /// Headline surprise, pp.
+    /// Headline surprise, EA-equivalent pp: what the other macro funds chase after it.
     pub surprise: f64,
+    /// What the informed fund expects of it before any of `nets` is out, same unit: the raw
+    /// surprise for the EA flash, a noisy signal of it for a macro print.
+    pub signal: f64,
+    /// The EA flash only: the EA-equivalent surprises (time, pp) of the national flashes it is
+    /// judged net of; the signal drops each once it is public ([`KnownPrint::signal_at`]).
+    pub nets: Vec<(SimTime, f64)>,
+    /// The informed fund leans from this long before, the others chase for this long after, ms.
+    pub lead_ms: i64,
+    pub chase_ms: i64,
+    /// A signal or a surprise smaller than this says nothing, pp.
+    pub threshold: f64,
+}
+
+impl KnownPrint {
+    /// The EA flash headline: known exactly 45 min ahead, chased 30 min, beyond 0.05 pp.
+    pub fn flash(time: SimTime, surprise: f64) -> Self {
+        Self {
+            time,
+            surprise,
+            signal: surprise,
+            lead_ms: 45 * 60_000,
+            chase_ms: 30 * 60_000,
+            threshold: 0.05,
+            nets: Vec::new(),
+        }
+    }
+
+    /// What the informed fund expects at `t`: the signal less the national flashes out before
+    /// `t` (the market has them), never one still to come.
+    pub fn signal_at(&self, t: SimTime) -> f64 {
+        self.nets
+            .iter()
+            .filter(|(at, _)| *at < t)
+            .fold(self.signal, |s, (_, n)| s - n)
+    }
 }
 
 /// The agent population.
@@ -240,12 +294,17 @@ pub struct Agents {
 }
 
 impl Agents {
-    /// Default population: 3 dealers and 8 clients across the 5 archetypes.
-    pub fn default_population(seed: u64, n_pillars: usize, prints: &[KnownPrint]) -> Self {
+    /// Default population: 3 dealers and 8 clients across the 5 archetypes. The dealers step
+    /// away around each of `releases` (one per time, with its window); the clients know `prints`.
+    pub fn default_population(
+        seed: u64,
+        n_pillars: usize,
+        releases: &[(SimTime, Window)],
+        prints: &[KnownPrint],
+    ) -> Self {
         let rng = |name: String| ChaCha8Rng::seed_from_u64(stream_seed(seed, &name));
-        let releases: Vec<SimTime> = prints.iter().map(|p| p.time).collect();
         let dealers = (1..=3)
-            .map(|i| dealer(seed, i, n_pillars, &releases))
+            .map(|i| dealer(seed, i, n_pillars, releases))
             .collect();
         let specs = [
             (1, Archetype::Ldi, false),
@@ -295,7 +354,13 @@ impl Agents {
                 let others: Vec<Party> = all.filter(|p| *p != me).collect();
                 let grid = grid.clone();
                 let trader = Trader::new(me, &others, seat.clone(), grid, bank::BELIEF, open);
-                d.seat(trader.with_prints(&releases));
+                // Its time-to-print feature counts the prints that move the market.
+                let moving: Vec<SimTime> = releases
+                    .iter()
+                    .filter(|(_, w)| w.importance >= 2)
+                    .map(|(t, _)| *t)
+                    .collect();
+                d.seat(trader.with_prints(&moving));
                 d
             })
             .collect();
@@ -424,6 +489,23 @@ impl Agents {
         out
     }
 
+    /// The broker quotes these flies: the dealers count them in their budgets.
+    pub fn set_flies(&mut self, flies: &[FlyId]) {
+        for d in &mut self.dealers {
+            d.set_flies(flies);
+        }
+    }
+
+    /// One dealer quotes the flies, after everyone has acted on the outrights and the spreads of
+    /// the step. `view` and `seen`: as they are now.
+    pub fn on_flies(&mut self, who: Party, view: &MarketView, seen: &[FlySeen]) -> Vec<Action> {
+        let mut out = Vec::new();
+        if let Some(d) = self.dealer_mut(who) {
+            d.on_flies(view, seen, &mut out);
+        }
+        out
+    }
+
     /// One dealer acts at the brokers, after everyone has acted on the outrights of the step.
     /// `view`, the `checks` of its orders and its `shows`: as they are now.
     pub fn on_voice(
@@ -480,10 +562,11 @@ impl Agents {
         dt_ms: i64,
         platforms: &[PlatformSeen],
         axes: &[AxeSeen],
+        others: &[OtherLine],
     ) -> Vec<Action> {
         let mut out = Vec::new();
         if let Some(d) = self.dealer_mut(who) {
-            d.on_platforms(view, dt_ms, platforms, axes, &mut out);
+            d.on_platforms(view, dt_ms, platforms, axes, others, &mut out);
         }
         out
     }
@@ -589,6 +672,13 @@ impl Agents {
         }
     }
 
+    /// A resting fly order was accepted.
+    pub fn on_fly_ack(&mut self, by: Party, fly: FlyId, side: Side, order_id: u64, px: Bp8) {
+        if let Some(d) = self.dealer_mut(by) {
+            d.on_fly_ack(fly, side, order_id, px);
+        }
+    }
+
     /// An order left the book (filled or cancelled).
     pub fn on_order_closed(&mut self, by: Party, order_id: u64) {
         if let Some(d) = self.dealer_mut(by) {
@@ -650,16 +740,18 @@ impl Agents {
 }
 
 /// Dealer `i` with its random streams.
-fn dealer(seed: u64, i: u8, n_pillars: usize, releases: &[SimTime]) -> Dealer {
+fn dealer(seed: u64, i: u8, n_pillars: usize, releases: &[(SimTime, Window)]) -> Dealer {
     let rng =
         |what: &str| ChaCha8Rng::seed_from_u64(stream_seed(seed, &format!("{what}dealer/{i}")));
     let (own, auction, spread) = (rng(""), rng("auction/"), rng("spread/"));
     let mut print = rng("print/");
     let voice = rng("voice/");
     let platform = rng("platform/");
+    let fly = rng("fly/");
     Dealer::new(i, n_pillars, own, auction, releases, &mut print, spread)
         .with_voice(voice)
         .with_platforms(platform)
+        .with_flies(fly)
 }
 
 /// Rounds a bp level down to the tick grid.

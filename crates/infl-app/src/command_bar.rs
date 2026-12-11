@@ -29,13 +29,14 @@ pub enum Routed {
 
 /// Help text shown in the squawk panel.
 pub const HELP: &str = "\
+format only, the prices are examples: type those of the screen.  \
 trade: q 12 244.875 | pass 12 | bid 10y 244.875 25 | offer 10y 245.125 25 | 10y 244.875/245.125 25 | \
 lift 10y 25 (mine) | hit 10y 25 (yours) | cxl 7 | cxl all.  \
 spreads: bid 5s10s 8.5 25 | offer 5s10s 8.5 25 | 5s10s 8.5/9 25 | lift 5s10s 25 (buy: long 10y, short 5y) | hit 5s10s 25 \
 (price in bp, long tenor less short one, may be negative; size of the long leg; a click on a price prepares the line).  \
 colour: ask 10y (@2: the second broker) | in a work-up: more 25 | more 25 buy | no | in.  \
 auction: int 10y buy 25 | int 10y sell 25 (post or replace an anonymous interest) | pull 10y | pull all.  \
-platforms: join 2 | decline 2 | leave 2 | int #2 10y buy 25 | int #3 5s10s sell 20 | pull #2.  \
+platforms: join 2 | decline 2 | leave 2 | int #2 10y buy 25 | int #2 5s10s sell 20 | pull #2.  \
 axes: axe 10y buy 25 [@244.875] | axe off 1 | axe quote 4 244.875 | axe deal 4 | axe pass 4.  \
 brokers: show 10y 245 bid 25 (@2: to the second) | withdraw 4 | deal 4 | repeat 4 (your order is checked) | private 4 | spin 4 (they repeat on your price) | F2 and F3 answer.  \
 pace: pause (p) | go | space toggles when the bar is empty | x1..x60.  ack: acknowledge HoD.  voice: mute | unmute | voice fr | voice en.  after the close: debrief | desk.  \
@@ -90,6 +91,10 @@ pub struct CommandBar {
     fills: u32,
     /// Lines of buttons, to run as if typed.
     sent: Vec<String>,
+    /// The completion picked in the list, and the input it was picked on.
+    pub(crate) pick: (String, usize),
+    /// The input the completion list was closed on; it opens again once the input changes.
+    pub(crate) closed: Option<String>,
 }
 
 impl CommandBar {

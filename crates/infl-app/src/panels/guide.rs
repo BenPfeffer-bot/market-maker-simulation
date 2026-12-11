@@ -3,33 +3,18 @@
 //! It only talks to the tutor, which cannot reach the sim.
 
 use egui::{Id, RichText, ScrollArea, TextEdit, Ui};
-use infl_guide::{LESSONS, Lesson, Look, Waits};
+use infl_guide::{LESSONS, Lesson, Look};
 
 use super::{Viewer, held};
 use crate::menu::labelled_button;
 use crate::prefs::palette;
-
-/// Of a view a lesson asks to open: the words of its button.
-fn look_key(look: Look) -> &'static str {
-    match look {
-        Look::Screen => "look.screen",
-        Look::Risk => "look.risk",
-        Look::Rfqs => "look.rfqs",
-        Look::Orders => "look.orders",
-        Look::Glossary => "look.glossary",
-        Look::Auction => "look.auction",
-        Look::Messages => "look.messages",
-        Look::Brokers => "look.brokers",
-        Look::Debrief => "look.debrief",
-    }
-}
 
 pub fn guide(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
     ScrollArea::vertical()
         .id_salt("guide")
         .auto_shrink(false)
         .show(ui, |ui| {
-            lesson(ui, v, pane);
+            lesson(ui, v);
             ui.separator();
             list(ui, v, pane);
             ui.separator();
@@ -44,15 +29,13 @@ fn title(ui: &mut Ui, v: &Viewer<'_>, key: &str) {
     ui.label(text.color(palette(ui).dim));
 }
 
-/// The current lesson and its step.
-fn lesson(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
+/// The current lesson and where it is: the step itself is in the strip of the coach.
+fn lesson(ui: &mut Ui, v: &mut Viewer<'_>) {
     let pal = palette(ui);
     let tutor = v.session.tutor();
     let word = |key: &str| tutor.ui(key);
     title(ui, v, "lesson.title");
     let current = tutor.guide().lesson().zip(tutor.guide().step());
-    let mut begin = None;
-    let mut done = None;
     let Some((l, step)) = current else {
         ui.label(word("lesson.none"));
         said(ui, v);
@@ -70,48 +53,6 @@ fn lesson(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
         .replace("{n}", &(at + 1).to_string())
         .replace("{total}", &l.steps.len().to_string());
     ui.label(RichText::new(count).color(pal.alert).strong());
-    let (text, hint) = v.session.with_tutor(|t, view| {
-        let vars = t.vars(view);
-        let hint = t.hinted().then(|| t.content().hint(step.text_key, &vars));
-        (t.content().step_text(step.text_key, &vars), hint)
-    });
-    ui.label(RichText::new(text).color(pal.text));
-    if let Some(hint) = hint {
-        let hint = format!("{} {hint}", v.session.tutor().ui("lesson.hint"));
-        ui.label(RichText::new(hint).color(pal.mine));
-    }
-    ui.horizontal_wrapped(|ui| {
-        let tutor = v.session.tutor();
-        // Of this step: a press on the one before does not answer this one.
-        let id = pane.with(("step", l.id, step.id));
-        let button = |ui: &mut Ui, key: &str| {
-            held(ui, id.with(key), |ui| ui.button(tutor.ui(key)).clicked())
-        };
-        match step.waits_for {
-            Waits::Read if button(ui, "lesson.next") => done = Some(Done::Read),
-            Waits::Look(look) if button(ui, look_key(look)) => begin = Some(look),
-            _ => {}
-        }
-        if button(ui, "lesson.skip") {
-            done = Some(Done::Skip);
-        }
-        if button(ui, "lesson.leave") {
-            done = Some(Done::Leave);
-        }
-    });
-    v.wanted.look = v.wanted.look.or(begin);
-    match done {
-        Some(Done::Read) => v.session.with_tutor(|t, view| t.read(view)),
-        Some(Done::Skip) => v.session.with_tutor(|t, view| t.skip(view)),
-        Some(Done::Leave) => v.session.with_tutor(|t, _| t.leave()),
-        None => {}
-    }
-}
-
-enum Done {
-    Read,
-    Skip,
-    Leave,
 }
 
 /// What the lesson said last.
@@ -124,7 +65,9 @@ fn said(ui: &mut Ui, v: &Viewer<'_>) {
 /// After the title of a lesson on what is off in this session.
 fn mark(v: &Viewer<'_>, l: &Lesson) -> String {
     let tutor = v.session.tutor();
-    if l.brokers && !tutor.guide().day().brokers {
+    if let Some(day) = l.macro_day.filter(|_| !l.on_its_day(tutor.guide().day())) {
+        format!(" ({})", tutor.ui("lesson.macro").replace("{day}", day))
+    } else if l.brokers && !tutor.guide().day().brokers {
         format!(" ({})", tutor.ui("lesson.brokers"))
     } else {
         String::new()
@@ -135,20 +78,34 @@ fn list(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
     let pal = palette(ui);
     title(ui, v, "lesson.list");
     let mut begin = None;
+    let coaching = v.session.tutor().coaching();
+    if coaching {
+        let busy = v.session.tutor().ui("coach.busy");
+        ui.label(RichText::new(busy).color(pal.alert));
+    }
     for l in LESSONS {
         let tutor = v.session.tutor();
         let text = tutor.content().lesson(l);
         let done = tutor.guide().is_done(l.id);
+        let playable = l.playable(tutor.guide().day(), v.session.sim().time());
+        // On its day, after its last print.
+        let late = match l.on_its_day(tutor.guide().day()) && !playable {
+            true => format!(" ({})", tutor.ui("lesson.macro_late")),
+            false => String::new(),
+        };
         ui.horizontal_wrapped(|ui| {
             let word = tutor.ui(if done { "lesson.again" } else { "lesson.begin" });
             let label = format!("{word} {}", text.title);
             let id = pane.with(("lesson", l.id));
-            if held(ui, id, |ui| labelled_button(ui, &word, &label)) {
+            let pressed = ui.add_enabled_ui(!coaching && playable, |ui| {
+                held(ui, id, |ui| labelled_button(ui, &word, &label))
+            });
+            if pressed.inner {
                 begin = Some(l);
             }
             // A mark, not only a colour.
             let name = format!(
-                "{}{}{}",
+                "{}{}{}{late}",
                 if done { "x " } else { "" },
                 text.title,
                 mark(v, l)

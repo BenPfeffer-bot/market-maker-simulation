@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use infl_core::{BrokerId, Instrument, PlatformKind, PlatformLine, SimTime, SpreadId};
+use infl_core::{BrokerId, FlyId, Instrument, PlatformKind, PlatformLine, SimTime, SpreadId};
 use serde::Deserialize;
 
 use crate::Scenario;
@@ -45,7 +45,6 @@ struct RawPlatform {
     kind: PlatformKind,
     broker: u8,
     open: String,
-    lines: Vec<PlatformLine>,
 }
 
 /// A platform of the day.
@@ -59,7 +58,7 @@ pub struct PlatformSpec {
     pub invites_at: SimTime,
     pub opens_at: SimTime,
     pub closes_at: SimTime,
-    /// Sorted.
+    /// Every line of the day its kind holds, sorted.
     pub lines: Vec<PlatformLine>,
 }
 
@@ -117,13 +116,43 @@ fn check(raw: RawPlatforms, scenario: &Scenario) -> Result<Vec<PlatformSpec>, St
     for (k, p) in all.iter().enumerate() {
         for other in all[..k].iter().filter(|o| p.opens_at < o.closes_at) {
             let theirs = other.instruments();
+            let (a, b) = (&other.name, &p.name);
             if let Some(i) = p.instruments().into_iter().find(|i| theirs.contains(i)) {
-                let (a, b) = (&other.name, &p.name);
                 return Err(format!("{a} and {b} overlap and share {i}"));
+            }
+            // Their lines come with the session, unknown here: a linker and a nominals platform
+            // both list the cash breakevens, two of fixings or of rolls the same lines (review C4).
+            if shares_session_lines(p.kind, other.kind) {
+                return Err(format!("{a} and {b} overlap and share their lines"));
             }
         }
     }
     Ok(all)
+}
+
+/// Two platforms of these kinds would list some of the same lines that the session adds.
+fn shares_session_lines(a: PlatformKind, b: PlatformKind) -> bool {
+    use PlatformKind::*;
+    matches!(
+        (a, b),
+        (IlBonds | Nominals, IlBonds | Nominals) | (Fixings, Fixings) | (Rolls, Rolls)
+    )
+}
+
+/// Every line traded on the day: its pillars and the listed spreads and flies of them, sorted.
+fn every_line(scenario: &Scenario) -> Vec<PlatformLine> {
+    let pillars: Vec<Instrument> = scenario
+        .inflation_open
+        .iter()
+        .map(|(t, _)| Instrument::HicpZc(*t))
+        .collect();
+    let spreads = SpreadId::listed().into_iter().map(PlatformLine::Spread);
+    let flies = FlyId::listed().into_iter().map(PlatformLine::Fly);
+    let outrights = pillars.iter().map(|i| PlatformLine::Outright(*i));
+    let mut lines: Vec<PlatformLine> = outrights.chain(spreads).chain(flies).collect();
+    lines.retain(|l| l.instruments().iter().all(|i| pillars.contains(i)));
+    lines.sort();
+    lines
 }
 
 /// `id`: not known yet.
@@ -159,30 +188,20 @@ fn spec(
             return refuse(format!("too close to the print at {}", print.time));
         }
     }
-    if raw.lines.is_empty() {
-        return refuse("no line".into());
+    let mut lines = every_line(scenario);
+    lines.retain(|l| raw.kind.holds(*l));
+    // A linker, nominals, fixings or rolls platform's lines are the session's, when it has
+    // them.
+    let bonds = matches!(
+        raw.kind,
+        PlatformKind::IlBonds
+            | PlatformKind::Nominals
+            | PlatformKind::Fixings
+            | PlatformKind::Rolls
+    );
+    if lines.is_empty() && !bonds {
+        return refuse(format!("a platform of {} has no line yet", raw.kind));
     }
-    let traded = |i: &Instrument| {
-        let mut pillars = scenario.inflation_open.iter();
-        pillars.any(|(t, _)| Instrument::HicpZc(*t) == *i)
-    };
-    for (k, line) in raw.lines.iter().enumerate() {
-        if !raw.kind.holds(*line) {
-            return refuse(format!("a platform of {} holds no {line}", raw.kind));
-        }
-        if raw.lines[..k].contains(line) {
-            return refuse(format!("{line} is there twice"));
-        }
-        let listed = match line {
-            PlatformLine::Outright(_) => true,
-            PlatformLine::Spread(s) => SpreadId::listed().contains(s),
-        };
-        if !listed || !line.instruments().iter().all(traded) {
-            return refuse(format!("{line} is not traded"));
-        }
-    }
-    let mut lines = raw.lines;
-    lines.sort();
     Ok(PlatformSpec {
         id: 0,
         name,
@@ -220,24 +239,49 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_day_has_ten_swap_platforms_dark_and_flash() {
+    fn the_shipped_day_has_four_swap_platforms_and_six_of_the_other_kinds() {
         let all = shipped();
         assert_eq!(all.len(), 10);
         let ids: Vec<u64> = all.iter().map(|p| p.id).collect();
         assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-        let dark = all.iter().filter(|p| p.kind == PlatformKind::SwapsDark);
-        assert_eq!(dark.count(), 5);
+        let count = |kind| all.iter().filter(|p| p.kind == kind).count();
+        assert_eq!(count(PlatformKind::SwapsDark), 3);
+        assert_eq!(count(PlatformKind::SwapsFlash), 1);
+        assert_eq!(count(PlatformKind::IlBonds), 2);
+        assert_eq!(count(PlatformKind::Nominals), 2);
+        assert_eq!(count(PlatformKind::Fixings), 1);
+        assert_eq!(count(PlatformKind::Rolls), 1);
         let first = &all[0];
         assert_eq!(first.invites_at, SimTime::from_hms(7, 40, 0));
         assert_eq!(first.opens_at, SimTime::from_hms(7, 45, 0));
         assert_eq!(first.closes_at, SimTime::from_hms(7, 50, 0));
-        assert_eq!((first.name.as_str(), first.broker), ("Front", BrokerId(1)));
-        for p in &all {
-            assert!(p.lines.windows(2).all(|w| w[0] < w[1]), "{}", p.name);
+        assert_eq!((first.name.as_str(), first.broker), ("Swaps", BrokerId(1)));
+    }
+
+    #[test]
+    fn every_platform_lists_every_line_of_the_day() {
+        let pillars: Vec<PlatformLine> = day()
+            .inflation_open
+            .iter()
+            .map(|(t, _)| Instrument::HicpZc(*t).into())
+            .collect();
+        let spreads = SpreadId::listed().into_iter().map(PlatformLine::Spread);
+        let flies = FlyId::listed().into_iter().map(PlatformLine::Fly);
+        let mut every: Vec<PlatformLine> =
+            pillars.into_iter().chain(spreads).chain(flies).collect();
+        every.sort();
+        assert_eq!(every.len(), 18);
+        for p in shipped() {
+            let bonds = matches!(
+                p.kind,
+                PlatformKind::IlBonds
+                    | PlatformKind::Nominals
+                    | PlatformKind::Fixings
+                    | PlatformKind::Rolls
+            );
+            let lines = if bonds { Vec::new() } else { every.clone() };
+            assert_eq!(p.lines, lines, "#{} {}", p.id, p.name);
         }
-        let spreads = |l: &&PlatformLine| matches!(l, PlatformLine::Spread(_));
-        assert_eq!(all[2].lines.iter().filter(spreads).count(), 4);
-        assert_eq!(all[3].lines.len(), 12);
     }
 
     #[test]
@@ -245,32 +289,25 @@ mod tests {
         refused("schema_version = 1", "schema_version = 2", "schema_version");
         refused("window_min = 5", "window_min = 0", "window_min");
         refused("invite_min = 5", "invite_min = -1", "invite_min");
-        refused("name = \"Front\"", "name = \" \"", "no name");
+        refused("name = \"Swaps\"", "name = \" \"", "no name");
         refused("broker = 1", "broker = 4", "no broker 4");
         refused("open = \"07:45\"", "open = \"7h45\"", "7h45");
         refused("open = \"07:45\"", "open = \"07:03\"", "before the open");
         refused("open = \"16:30\"", "open = \"18:28\"", "after the close");
         refused("open = \"10:15\"", "open = \"10:52\"", "print");
         refused("open = \"10:15\"", "open = \"11:09\"", "print");
-        refused("[\"1y\", \"2y\", \"3y\", \"4y\", \"5y\"]", "[]", "no line");
-        refused("\"1y\", \"2y\"", "\"2y\", \"2y\"", "2y is there twice");
-        refused("\"1y\", \"2y\"", "\"6y\", \"2y\"", "6y is not traded");
-        refused("\"2s5s\"", "\"2s7s\"", "2s7s is not traded");
-        refused("\"1y\", \"2y\"", "\"bund\", \"2y\"", "bund");
-        refused("\"swaps_flash\"", "\"il_bonds\"", "holds no");
+        refused("broker = 1", "broker = 1\nlines = [\"5y\"]", "lines");
     }
 
     #[test]
-    fn windows_that_share_a_tenor_do_not_overlap() {
-        // Front (1y to 5y) and Belly (5y to 12y).
-        refused("open = \"08:30\"", "open = \"07:49\"", "share 5y");
-        // Back to back is fine, and so are two that share nothing: Long and Front.
-        let fine = |from: &str, to: &str| {
-            let text = SHIPPED.replacen(from, to, 1);
-            platforms_from_str(&text, &day()).unwrap()
-        };
-        fine("open = \"08:30\"", "open = \"07:50\"");
-        let moved = fine("open = \"13:30\"", "open = \"07:47\"");
-        assert_eq!(moved[1].name, "Long", "in order of time");
+    fn windows_do_not_overlap() {
+        refused("open = \"08:30\"", "open = \"07:49\"", "share 1y");
+        // Back to back is fine.
+        let text = SHIPPED.replacen("open = \"08:30\"", "open = \"07:50\"", 1);
+        let moved = platforms_from_str(&text, &day()).unwrap();
+        assert_eq!(moved[1].opens_at, SimTime::from_hms(7, 50, 0));
+        // The bond kinds' lines come with the session: a nominals platform inside the linkers'
+        // window would freeze the breakevens twice.
+        refused("open = \"10:15\"", "open = \"11:47\"", "share their lines");
     }
 }

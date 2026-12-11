@@ -5,7 +5,7 @@ mod common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use common::{DAY, Store, fixings, play, scenarios};
+use common::{DAY, Store, fixings, fr_fixings, play, scenarios};
 use egui::Key;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -16,6 +16,7 @@ use infl_app::start::{Choices, DayPlan, Part, StartScreen};
 use infl_app::store::{GAME_KEY, Saved};
 use infl_app::tutor::Show;
 use infl_core::SimTime;
+use infl_guide::Tutorial;
 use infl_voice::{Lang, Persona};
 
 fn at(h: i64, m: i64) -> SimTime {
@@ -31,8 +32,10 @@ type Opened = Rc<RefCell<Vec<(u64, Setup)>>>;
 /// A game whose sessions have no journal, and what they were opened with.
 fn opener(opened: &Opened) -> infl_app::game::Opener {
     let opened = opened.clone();
-    Box::new(move |seed, setup| {
+    Box::new(move |seed, mut setup| {
         opened.borrow_mut().push((seed, setup.clone()));
+        // As the app's opener (`main.rs`).
+        setup.fr_fixings = fr_fixings();
         let persona = Persona::plain(Lang::Fr);
         Session::open_game(
             &scenarios(),
@@ -48,7 +51,11 @@ fn opener(opened: &Opened) -> infl_app::game::Opener {
 
 type Game = Harness<'static, GameApp>;
 
-fn screen_of(saved: Saved, size: [f32; 2]) -> (Game, Opened) {
+/// These are about normal games: the tutorial was skipped before them (see `tests/tutorial.rs`).
+fn screen_of(mut saved: Saved, size: [f32; 2]) -> (Game, Opened) {
+    if saved.tutorial == Tutorial::NotStarted {
+        saved.tutorial = Tutorial::Skipped;
+    }
     let opened = Opened::default();
     let ctx = egui::Context::default();
     let game = GameApp::new(opener(&opened), day(), saved, &ctx);
@@ -98,7 +105,7 @@ fn type_in(h: &mut Game, label: &str, text: &str) {
 #[test]
 fn the_parts_of_the_day() {
     let d = day();
-    let hours = |p| d.hours(p).unwrap();
+    let hours = |p| d.hours(p, false).unwrap();
     assert_eq!(hours(Part::Whole), (at(7, 0), at(18, 30)));
     assert_eq!(hours(Part::Morning), (at(7, 0), at(12, 30)));
     assert_eq!(hours(Part::Flash), (at(10, 30), at(12, 0)));
@@ -108,7 +115,7 @@ fn the_parts_of_the_day() {
         prints: Vec::new(),
         ..d.clone()
     };
-    assert_eq!(quiet.hours(Part::Flash), None);
+    assert_eq!(quiet.hours(Part::Flash, false), None);
 
     let own = |from: &str, to: &str| {
         let choices = Choices {
@@ -116,7 +123,7 @@ fn the_parts_of_the_day() {
             own: [from.into(), to.into()],
             ..Choices::default()
         };
-        choices.hours(&d)
+        choices.hours(&d, false)
     };
     assert_eq!(own(" 9:15", "10:00"), Ok((at(9, 15), at(10, 0))));
     for (from, to) in [
@@ -143,7 +150,7 @@ fn the_pace_is_told_before_it_starts() {
             auctions,
             ..Choices::default()
         };
-        choices.estimate(&d, false).unwrap()
+        choices.estimate(&d, false, false).unwrap()
     };
     let (accel, wall) = of(Part::Whole, Pace::Accel(60), true);
     assert_eq!(accel, 60);
@@ -157,7 +164,7 @@ fn the_pace_is_told_before_it_starts() {
         pace: Pace::Accel(60),
         ..Choices::default()
     };
-    let (_, wall) = all.estimate(&d, true).unwrap();
+    let (_, wall) = all.estimate(&d, true, false).unwrap();
     assert!((wall - 1_125.0).abs() < 0.01, "{wall}");
     // As fast as it goes, and no further.
     assert_eq!(of(Part::Whole, Pace::Wall(5), true).0, 60);
@@ -169,9 +176,10 @@ fn the_pace_is_told_before_it_starts() {
     assert!((wall - 900.0).abs() < 0.01, "{wall}");
     // What the session does is what was told.
     let choices = Choices::default();
-    let setup = choices
+    let mut setup = choices
         .setup(&d, Saved::default().session, Show::All)
         .unwrap();
+    setup.fr_fixings = fr_fixings();
     let persona = Persona::plain(Lang::Fr);
     let s = Session::open_game(
         &scenarios(),
@@ -365,4 +373,33 @@ fn pictures() {
         let out = common::root().join(format!("target/infl-app-start-{name}.png"));
         image.save(out).unwrap();
     }
+}
+
+/// The whole synthetic macro day at ×60, no auctions. Off: the 11:00 flash, 15 min at ×2, 450 s,
+/// and 41,400 − 900 s at ×60, 675 s: 1,125 s. With `macro` ticked, the session's Pacer also slows
+/// for the ECB decision (importance 3, 15 min) and six prints of importance 2 (08:00, 09:00, 10:00,
+/// 12:30, 15:00, 16:00; 5 min each): 60 min at ×2, 1,800 s, and 37,800 s at ×60, 630 s: 2,430 s.
+#[test]
+fn the_estimate_slows_for_the_macro_windows_once_ticked() {
+    let dir = common::tmp("start_macro_synthetic");
+    let day_dir = dir.join(DAY);
+    std::fs::create_dir_all(&day_dir).unwrap();
+    std::fs::copy(scenarios().join("banks.toml"), dir.join("banks.toml")).unwrap();
+    for e in std::fs::read_dir(scenarios().join(DAY)).unwrap() {
+        let path = e.unwrap().path();
+        std::fs::copy(&path, day_dir.join(path.file_name().unwrap())).unwrap();
+    }
+    let prints = include_str!("../../infl-sim/tests/fixtures/macro_synthetic.toml");
+    std::fs::write(day_dir.join("macro.toml"), prints).unwrap();
+    let d = DayPlan::load(&dir, DAY, &fixings(), Some(5)).unwrap();
+    let choices = Choices {
+        part: Part::Whole,
+        pace: Pace::Accel(60),
+        auctions: false,
+        ..Choices::default()
+    };
+    let (_, off) = choices.estimate(&d, false, false).unwrap();
+    assert!((off - 1_125.0).abs() < 0.01, "{off}");
+    let (_, on) = choices.estimate(&d, false, true).unwrap();
+    assert!((on - 2_430.0).abs() < 0.01, "{on}");
 }

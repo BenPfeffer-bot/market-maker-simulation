@@ -92,12 +92,12 @@ fn a_platform_is_joined_traded_replayed_and_debriefed() {
     .concat();
     let (out, path) = play("platforms.jsonl", &[], &input);
     for want in [
-        "platform #1 Front (swaps flash, BRK1) 07:45:00 to 07:50:00: join 1 / decline 1",
-        "you join #1 Front",
-        "#1 Front open until 07:50:00, mids frozen",
-        "#1 Front: your interest, buy 2y 25mm",
+        "platform #1 Swaps (swaps flash, BRK1) 07:45:00 to 07:50:00: join 1 / decline 1",
+        "you join #1 Swaps",
+        "#1 Swaps open until 07:50:00, mids frozen",
+        "#1 Swaps: your interest, buy 2y 25mm",
         "axe #1 on the board: buyer of 25mm 10y",
-        "#1 Front closed",
+        "#1 Swaps closed",
         "closed, joined",
     ] {
         assert!(out.contains(want), "{want}\n{out}");

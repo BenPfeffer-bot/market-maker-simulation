@@ -33,7 +33,7 @@ use crate::PricingError;
 use crate::asw::{AswKind, SwapValue, act_360, dirty_at_z, iota};
 use crate::bond::{Cashflows, settlement};
 use crate::breakeven::{
-    cash_breakeven, fly, forward_breakeven, forward_yield, matched_swap_breakeven,
+    cash_breakeven, fisher_breakeven, fly, forward_breakeven, forward_yield, matched_swap_breakeven,
 };
 use crate::linker::{deseasonalised, index_ratio, project};
 
@@ -63,10 +63,16 @@ pub struct LinkerQuote {
     pub comparator: String,
     /// Index ratio of settlement.
     pub ratio: f64,
+    /// EUR lost per basis point of real yield for 1mm of real face, before the index ratio:
+    /// set beside the comparator's `dv01_per_mm`, the longer real duration of back-loaded
+    /// indexed flows (Deacon et al., ch. 2.2). The bond's `dv01_per_mm` is this times `ratio`.
+    pub real_dv01_per_mm: f64,
     /// Real yield without the seasonality of the index, decimal.
     pub adjusted_yield: f64,
     /// Nominal yield of the comparator less the real yield, decimal.
     pub breakeven: f64,
+    /// The same by the Fisher quotient (see [`fisher_breakeven`]), decimal.
+    pub fisher_breakeven: f64,
     /// The same on the adjusted yield, decimal.
     pub adjusted_breakeven: f64,
     /// Inflation swap rate over the same references, decimal.
@@ -164,19 +170,31 @@ impl BondMarket {
         Ok(market)
     }
 
+    /// The universe and its levels.
+    pub fn setup(&self) -> &BondSetup {
+        &self.setup
+    }
+
+    /// Settlement date of the day's trades.
+    pub fn settle(&self) -> NaiveDate {
+        self.settle
+    }
+
     /// The sheet at the opening.
     pub fn open(&self) -> Result<BondSheet, PricingError> {
-        self.quote(&self.inputs.swaps, &|_| 0.0)
+        self.quote(&self.inputs.swaps, &|_| 0.0, &|_| 0.0)
     }
 
     /// The sheet when the swaps are at `swaps`; `drivers_bp` is what the drivers explain of
-    /// their move at a maturity in years, in bp.
+    /// their move at a maturity in years, in bp; `fr_ea_bp` how far the FR–EA swap spread has
+    /// moved since the opening there (French CPI news), which only the FRCPIxT projection takes.
     pub fn quote(
         &self,
         swaps: &[(Tenor, f64)],
         drivers_bp: &dyn Fn(f64) -> f64,
+        fr_ea_bp: &dyn Fn(f64) -> f64,
     ) -> Result<BondSheet, PricingError> {
-        let curves = Curves::new(self, swaps, drivers_bp)?;
+        let curves = Curves::new(self, swaps, drivers_bp, fr_ea_bp)?;
         let nominals = self.setup.bonds.iter().filter(|b| b.indexation.is_none());
         let nominals: Vec<Priced> = nominals
             .map(|t| self.nominal(t, &curves))
@@ -293,8 +311,10 @@ impl BondMarket {
                 index: x.index,
                 comparator: x.comparator.clone(),
                 ratio: at_settle,
+                real_dv01_per_mm: flows.dv01(annual_yield) * PER_MM,
                 adjusted_yield,
                 breakeven,
+                fisher_breakeven: fisher_breakeven(nominal.annual_yield, annual_yield),
                 adjusted_breakeven: cash_breakeven(nominal.annual_yield, adjusted_yield),
                 swap_breakeven,
                 proceeds_iota_bp: iota(proceeds_bp, nominal.proceeds_bp),
@@ -337,6 +357,7 @@ impl Curves {
         market: &BondMarket,
         swaps: &[(Tenor, f64)],
         drivers_bp: &dyn Fn(f64) -> f64,
+        fr_ea_bp: &dyn Fn(f64) -> f64,
     ) -> Result<Self, PricingError> {
         let (inputs, levels) = (&market.inputs, &market.setup.levels);
         let years = |t: &Tenor| f64::from(t.n_years());
@@ -345,7 +366,10 @@ impl Curves {
         let discount = DiscountCurve::new(inputs.trade_date, zeros.collect())?;
 
         let frcpi = SpreadCurve::new(levels.frcpi_spread.clone())?;
-        let french = swaps.iter().map(|(t, r)| (*t, r + BP * frcpi.at(years(t))));
+        let french = swaps.iter().map(|(t, r)| {
+            let y = years(t);
+            (*t, r + BP * frcpi.at(y) + BP * fr_ea_bp(y))
+        });
         let base = YearMonth::of(market.settle).add_months(-3);
         let build = |pillars, data: &IndexData| {
             InflationCurve::new(base, pillars, data.seasonality, data.fixings.clone())

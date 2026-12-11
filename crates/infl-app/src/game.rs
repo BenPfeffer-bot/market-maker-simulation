@@ -66,12 +66,21 @@ impl GameApp {
                         Ok(session) => {
                             let mut saved = std::mem::take(&mut start.saved);
                             saved.choices = Some(start.choices.clone());
-                            // The one after has another market.
-                            self.day.seed = seed.wrapping_add(1);
-                            let desk = DeskApp::restored(session, saved);
+                            let course = start.course.take();
+                            if course.is_none() {
+                                // The one after has another market.
+                                self.day.seed = seed.wrapping_add(1);
+                            }
+                            let mut desk = DeskApp::restored(session, saved);
+                            if let Some(at) = course {
+                                desk.start_course(at);
+                            }
                             self.screen = Screen::Desk(Box::new(desk));
                         }
-                        Err(e) => start.refused(e),
+                        Err(e) => {
+                            start.course = None;
+                            start.refused(e);
+                        }
                     }
                 }
                 false
@@ -101,6 +110,7 @@ impl GameApp {
                 store::write(storage, store::GAME_KEY, &start.choices);
                 store::write(storage, store::SESSION_KEY, &start.saved.session);
                 store::write(storage, store::TIPS_KEY, &start.saved.tips);
+                store::write(storage, store::TUTORIAL_KEY, &start.saved.tutorial);
             }
         }
     }

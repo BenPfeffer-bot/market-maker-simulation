@@ -1,0 +1,217 @@
+# Templates of the generated wire (`infl_data::wire`), our own
+# words. Each template is `id = "<trigger>.<n>"` with an English and a French text of at most 220
+# characters once filled; `{slot}` names what the code fills in (the slots of each trigger are
+# listed in `wire.rs`, TRIGGERS). The variant of an item is picked by a hash of (seed, item key),
+# so adding a template only changes the items of its own trigger. Items quote the print figures
+# and the game's Brent and risk-off score, never another traded price.
+
+# A print ahead of its time: consensus and prior only, never the actual.
+[[templates]]
+id = "preview.1"
+en = "{label} for {month} due in {mins} min: {consensus} expected, {prior} last time"
+fr = "{label} de {month} dans {mins} min : consensus {consensus}, après {prior} le mois précédent"
+
+[[templates]]
+id = "preview.2"
+en = "Coming up in {mins} min, {label} ({month}): the poll looks for {consensus} after {prior}"
+fr = "Dans {mins} min, {label} ({month}) : le consensus attend {consensus}, contre {prior} précédemment"
+
+[[templates]]
+id = "preview.3"
+en = "{mins} min to {label} for {month}. Consensus {consensus}, prior {prior}"
+fr = "{label} de {month} attendu dans {mins} min. Consensus {consensus}, précédent {prior}"
+
+# The same for a release that refers to no month (ECB decision or speech, EIA stocks).
+[[templates]]
+id = "preview_event.1"
+en = "{label} due in {mins} min: {consensus} expected, {prior} last time"
+fr = "{label} dans {mins} min : consensus {consensus}, {prior} la dernière fois"
+
+[[templates]]
+id = "preview_event.2"
+en = "Coming up in {mins} min, {label}: the market looks for {consensus} (prior {prior})"
+fr = "Dans {mins} min, {label} : le marché attend {consensus} (précédent {prior})"
+
+# A print at its time.
+[[templates]]
+id = "result.1"
+en = "{label} {actual} in {month}, {consensus} expected, {prior} before"
+fr = "{label} à {actual} en {month}, pour un consensus de {consensus} (précédent {prior})"
+
+[[templates]]
+id = "result.2"
+en = "{label} out at {actual} for {month} against {consensus} expected; prior {prior}"
+fr = "{label} de {month} publié à {actual}, contre {consensus} attendu ; {prior} le mois d'avant"
+
+[[templates]]
+id = "result_event.1"
+en = "{label}: {actual}, {consensus} expected (prior {prior})"
+fr = "{label} : {actual}, pour {consensus} attendu (précédent {prior})"
+
+[[templates]]
+id = "result_event.2"
+en = "{label} out: {actual} against {consensus} expected; {prior} last time"
+fr = "{label} publié : {actual} contre {consensus} attendu ; {prior} la dernière fois"
+
+# The EA flash with its core in the same second.
+[[templates]]
+id = "result_ea.1"
+en = "{label} {actual} y/y in {month}, {consensus} expected; core {core} against {core_consensus}"
+fr = "{label} à {actual} sur un an en {month}, consensus {consensus} ; sous-jacent {core} pour {core_consensus} attendu"
+
+[[templates]]
+id = "result_ea.2"
+en = "{label} for {month} prints {actual} against {consensus} expected, with core at {core} ({core_consensus} expected)"
+fr = "{label} de {month} publié à {actual} contre {consensus} attendu, sous-jacent à {core} ({core_consensus} attendu)"
+
+# After a national flash, what it says of the EA flash still to come (read-across).
+[[templates]]
+id = "read_across_up.1"
+en = "{label} {actual} vs {consensus}: {ea} now seen {shift} above its {ea_consensus} consensus"
+fr = "{label} à {actual} contre {consensus} : l'{ea} est désormais vu {shift} au-dessus de son consensus de {ea_consensus}"
+
+[[templates]]
+id = "read_across_up.2"
+en = "Read-across from {label} ({actual}, {consensus} expected) lifts the bar for {ea} by {shift} from its {ea_consensus} consensus"
+fr = "Après l'{label} ({actual}, {consensus} attendu), l'{ea} est attendu {shift} plus haut que les {ea_consensus} du consensus"
+
+[[templates]]
+id = "read_across_down.1"
+en = "{label} {actual} vs {consensus}: {ea} now seen {shift} below its {ea_consensus} consensus"
+fr = "{label} à {actual} contre {consensus} : l'{ea} est désormais vu {shift} sous son consensus de {ea_consensus}"
+
+[[templates]]
+id = "read_across_down.2"
+en = "Read-across from {label} ({actual}, {consensus} expected) lowers the bar for {ea} by {shift} from its {ea_consensus} consensus"
+fr = "Après l'{label} ({actual}, {consensus} attendu), l'{ea} est attendu {shift} plus bas que les {ea_consensus} du consensus"
+
+[[templates]]
+id = "read_across_flat.1"
+en = "{label} {actual} vs {consensus}: little read-across for {ea}"
+fr = "{label} à {actual} contre {consensus} : peu d'enseignement pour l'{ea}"
+
+# The game's Brent.
+[[templates]]
+id = "brent_round_up.1"
+en = "Brent through {level}"
+fr = "Le Brent franchit {level}"
+
+[[templates]]
+id = "brent_round_up.2"
+en = "Brent pushes above {level}"
+fr = "Le Brent passe au-dessus de {level}"
+
+[[templates]]
+id = "brent_round_down.1"
+en = "Brent slips below {level}"
+fr = "Le Brent repasse sous {level}"
+
+[[templates]]
+id = "brent_round_down.2"
+en = "Brent gives up {level}"
+fr = "Le Brent cède {level}"
+
+[[templates]]
+id = "brent_jump.1"
+en = "Brent up {pct} in half an hour, now {level}"
+fr = "Le Brent prend {pct} en une demi-heure, à {level}"
+
+[[templates]]
+id = "brent_jump.2"
+en = "Sharp bid in crude: Brent {pct} higher over 30 min at {level}"
+fr = "Forte demande sur le brut : le Brent gagne {pct} en 30 min, à {level}"
+
+[[templates]]
+id = "brent_drop.1"
+en = "Brent down {pct} in half an hour, now {level}"
+fr = "Le Brent perd {pct} en une demi-heure, à {level}"
+
+[[templates]]
+id = "brent_drop.2"
+en = "Crude under pressure: Brent {pct} lower over 30 min at {level}"
+fr = "Le brut sous pression : le Brent recule de {pct} en 30 min, à {level}"
+
+[[templates]]
+id = "brent_high.1"
+en = "Brent sets a session high at {level}"
+fr = "Le Brent inscrit un plus haut de séance à {level}"
+
+[[templates]]
+id = "brent_high.2"
+en = "New high of the day for Brent: {level}"
+fr = "Nouveau plus haut du jour pour le Brent : {level}"
+
+[[templates]]
+id = "brent_low.1"
+en = "Brent sets a session low at {level}"
+fr = "Le Brent touche un plus bas de séance à {level}"
+
+[[templates]]
+id = "brent_low.2"
+en = "New low of the day for Brent: {level}"
+fr = "Nouveau plus bas du jour pour le Brent : {level}"
+
+[[templates]]
+id = "brent_level.1"
+en = "Brent at {level}, {change} on the previous settle"
+fr = "Le Brent à {level}, {change} sur la clôture précédente"
+
+[[templates]]
+id = "brent_level.2"
+en = "Crude check: Brent {level} ({change} on the previous settle)"
+fr = "Point sur le brut : Brent à {level} ({change} sur la clôture précédente)"
+
+[[templates]]
+id = "brent_level.3"
+en = "Brent holds around {level}, {change} on the previous settle"
+fr = "Le Brent se tient vers {level}, {change} sur la clôture précédente"
+
+# The game's risk-off score (a z-score).
+[[templates]]
+id = "risk_up.1"
+en = "Risk appetite fades: the risk-off gauge is up {move} in 30 min, at {level}"
+fr = "L'appétit pour le risque recule : l'indicateur d'aversion gagne {move} en 30 min, à {level}"
+
+[[templates]]
+id = "risk_down.1"
+en = "Risk tone improves: the risk-off gauge is down {move} in 30 min, at {level}"
+fr = "Le climat s'améliore : l'indicateur d'aversion perd {move} en 30 min, à {level}"
+
+# The calendar: auctions 30 min ahead (never a result), the week ahead at the open.
+[[templates]]
+id = "auction.1"
+en = "Reminder: {country} {title} at {time}{details}"
+fr = "Rappel : {country} {title} à {time}{details}"
+
+[[templates]]
+id = "auction.2"
+en = "Supply at {time}: {country} {title}{details}"
+fr = "Offre de papier à {time} : {country} {title}{details}"
+
+[[templates]]
+id = "week_ahead.1"
+en = "Week ahead: {list}"
+fr = "La semaine à venir : {list}"
+
+# What a print is called on the wire, by kind (infl_core::PrintKind::name).
+[labels]
+hicp_flash_headline = { en = "EA HICP flash", fr = "IPCH flash zone euro" }
+hicp_flash_core = { en = "EA core HICP flash", fr = "IPCH sous-jacent flash zone euro" }
+de_hicp_flash = { en = "German HICP flash", fr = "IPCH flash allemand" }
+fr_hicp_flash = { en = "French HICP flash", fr = "IPCH flash français" }
+it_hicp_flash = { en = "Italian HICP flash", fr = "IPCH flash italien" }
+es_hicp_flash = { en = "Spanish HICP flash", fr = "IPCH flash espagnol" }
+hicp_final = { en = "EA HICP final", fr = "IPCH définitif zone euro" }
+de_hicp_final = { en = "German HICP final", fr = "IPCH définitif allemand" }
+fr_hicp_final = { en = "French HICP final", fr = "IPCH définitif français" }
+it_hicp_final = { en = "Italian HICP final", fr = "IPCH définitif italien" }
+es_hicp_final = { en = "Spanish HICP final", fr = "IPCH définitif espagnol" }
+fr_cpi_flash = { en = "French CPI flash", fr = "IPC provisoire français" }
+fr_cpi_final = { en = "French CPI final", fr = "IPC définitif français" }
+ea_ppi = { en = "EA producer prices m/m", fr = "prix à la production zone euro sur un mois" }
+negotiated_wages = { en = "Negotiated wages y/y", fr = "salaires négociés sur un an" }
+pmi_composite_flash = { en = "Composite PMI flash", fr = "PMI composite flash" }
+ecb_rate = { en = "ECB rate decision", fr = "décision de taux de la BCE" }
+ecb_speech = { en = "ECB speech", fr = "discours BCE" }
+us_cpi_core = { en = "US core CPI m/m", fr = "IPC sous-jacent américain sur un mois" }
+eia_crude_stocks = { en = "EIA crude stocks", fr = "stocks de brut EIA" }

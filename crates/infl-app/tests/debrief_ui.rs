@@ -3,14 +3,14 @@
 
 mod common;
 
-use common::{fixings, open, play, play_out, root, scenarios, tmp};
+use common::{fixings, open, open_prefs, play, play_out, root, scenarios, tmp};
 use egui::{Event, Key};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use infl_app::app::{DeskApp, Screen};
 use infl_app::debrief::{DebriefApp, DebriefView, Source, Tab, Unit, debrief_journal, eur};
-use infl_app::session::JournalTo;
-use infl_core::SimTime;
+use infl_app::session::{JournalTo, SessionPrefs};
+use infl_core::{PrintKind, SimTime};
 
 /// Wall seconds per frame.
 const DT: f64 = 0.1;
@@ -434,6 +434,81 @@ fn render_debrief_with_packages() {
             img.save(&out).unwrap();
             println!("wrote {}", out.display());
         }
+    }
+}
+
+/// The attribution tab sets the flash against what the curve priced at the open, with the
+/// line the CLI prints (`infl_sim::debrief::PricedPrint::text`).
+#[test]
+fn the_attribution_tells_the_print_against_the_open() {
+    let mut h = desk(false, true);
+    type_line(&mut h, "debrief");
+    click(&mut h, Tab::Attribution.name());
+    assert_shows(&h, &["PRICED AT THE OPEN VS THE PRINTS"]);
+    let view = h.state().debrief.as_ref().expect("the debrief is open");
+    let line = view.debrief.prints[0].text();
+    assert_shows(&h, &[line.as_str()]);
+    assert!(view.debrief.moves.is_empty());
+    assert!(!shows(&h, "MACRO PRINTS"), "macro off: no line per print");
+}
+
+/// With `macro` on, the attribution tab has a line per print, the line the CLI prints
+/// (`infl_sim::debrief::PrintMove::text`): on 3 March, the EA flash headline and core.
+#[test]
+fn the_attribution_tells_each_macro_print() {
+    let prefs = SessionPrefs {
+        macro_prints: true,
+        ..SessionPrefs::default()
+    };
+    let mut s = open_prefs(11, JournalTo::Off, prefs);
+    play_out(&mut s, false);
+    let mut h = harness(DeskApp::new(s, None), |ui, app: &mut DeskApp| app.show(ui));
+    type_line(&mut h, "debrief");
+    click(&mut h, Tab::Attribution.name());
+    assert_shows(&h, &["MACRO PRINTS: surprise, the model's jump"]);
+    let moves = &view(&h).debrief.moves;
+    let kinds: Vec<_> = moves.iter().map(|m| m.print.kind).collect();
+    assert_eq!(
+        kinds,
+        [PrintKind::HicpFlashHeadline, PrintKind::HicpFlashCore]
+    );
+    for m in moves {
+        assert_shows(&h, &[m.text().as_str()]);
+    }
+    assert!(moves[0].text().starts_with("11:00:00 EA HICP flash 1.9 vs 1.7 (eff. 1.70) +0.20pp +2.0sd | model jump 1y +14.0 10y +1.4 | screen 1y "));
+}
+
+/// The attribution tab with the print lines at both sizes, macro off and on, to
+/// `target/infl-app-debrief-attribution{,-macro}-{1600x950,900x600}.png`. Needs a GPU adapter.
+#[test]
+#[ignore]
+fn render_debrief_prints() {
+    for macro_prints in [false, true] {
+        let prefs = SessionPrefs {
+            macro_prints,
+            ..SessionPrefs::default()
+        };
+        let mut s = open_prefs(11, JournalTo::Off, prefs);
+        play_out(&mut s, false);
+        let h = harness(DeskApp::new(s, None), |ui, app: &mut DeskApp| app.show(ui));
+        render_attribution(h, if macro_prints { "-macro" } else { "" });
+    }
+}
+
+/// The attribution tab at both sizes, to `target/infl-app-debrief-attribution{tag}-<size>.png`.
+fn render_attribution(mut h: Harness<'static, DeskApp>, tag: &str) {
+    type_line(&mut h, "debrief");
+    click(&mut h, Tab::Attribution.name());
+    for size in [[1600.0_f32, 950.0], [900.0, 600.0]] {
+        h.set_size(egui::Vec2::from(size));
+        h.step();
+        h.step();
+        let out = root().join(format!(
+            "target/infl-app-debrief-attribution{tag}-{}x{}.png",
+            size[0], size[1]
+        ));
+        h.render().expect("wgpu render").save(&out).unwrap();
+        println!("wrote {}", out.display());
     }
 }
 

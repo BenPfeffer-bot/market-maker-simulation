@@ -1,0 +1,134 @@
+# Macro prints of the training day, read only with the journal header flag `macro` (schema:
+# infl-scenario `macro_prints`). Times are CET.
+#
+# EVERY PRINT IS SYNTHETIC, made for the lesson `macro`: none was published, none is a poll.
+# Consensus levels are round, plausible placeholders; every actual is drawn per seed
+# (status = "synthetic"), so surprises have mean zero and a replayed seed gives the same day.
+# The day brings its own EA flash (scenario.toml has no print): drawn per seed, it makes the
+# national flashes, drawn given it, unbiased news about it. The DE flash at 10:00 comes before
+# it and the IT flash in its second, so the read-across shows; the ECB rate and the EA flash are
+# of importance 3; the EIA crude stocks move Brent.
+#
+# Copied from the macro test day `crates/infl-sim/tests/fixtures/macro_synthetic.toml`, whose
+# prints of importance >= 2 sit outside the windows of the day's platforms (platforms.toml).
+
+[[prints]]
+id = "SYN_PMI_FLASH"
+time = "08:00"
+kind = "pmi_composite_flash"
+reference_month = "2026-03"
+consensus = 50.5
+prior = 50.2
+importance = 2
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_EA_PPI"
+time = "09:00"
+kind = "ea_ppi"
+reference_month = "2026-01"
+consensus = 0.3
+prior = 0.4
+importance = 2
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_DE_FLASH"
+time = "10:00"
+kind = "de_hicp_flash"
+reference_month = "2026-02"
+consensus = 2.0
+prior = 2.1
+importance = 2
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_IT_FLASH"
+time = "11:00"
+kind = "it_hicp_flash"
+reference_month = "2026-02"
+consensus = 1.2
+prior = 1.0
+importance = 2
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_WAGES"
+time = "12:30"
+kind = "negotiated_wages"
+reference_month = "2025-12"
+consensus = 3.0
+prior = 3.1
+importance = 2
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_ECB_RATE"
+time = "14:15"
+kind = "ecb_rate"
+reference_month = "2026-03"
+consensus = 0.0
+prior = 0.0
+importance = 3
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_US_CPI_CORE"
+time = "15:00"
+kind = "us_cpi_core"
+reference_month = "2026-02"
+consensus = 0.3
+prior = 0.3
+importance = 2
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_EIA_CRUDE"
+time = "16:00"
+kind = "eia_crude_stocks"
+reference_month = "2026-02"
+consensus = 1.0
+prior = -2.0
+importance = 2
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_ECB_SPEECH"
+time = "17:00"
+kind = "ecb_speech"
+reference_month = "2026-03"
+consensus = 0.0
+prior = 0.0
+importance = 1
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_EA_FLASH"
+time = "11:00"
+kind = "hicp_flash_headline"
+reference_month = "2026-02"
+consensus = 1.7
+prior = 1.7
+importance = 3
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_EA_FLASH_CORE"
+time = "11:00"
+kind = "hicp_flash_core"
+reference_month = "2026-02"
+consensus = 2.2
+prior = 2.2
+importance = 3
+source = "training day: made up for the lesson, not a published figure"
+status = "synthetic"

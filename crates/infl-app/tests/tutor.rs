@@ -9,7 +9,7 @@ use infl_app::command_bar::{Routed, route};
 use infl_app::session::{JournalTo, Session};
 use infl_app::tutor::{Show, TipPrefs, desk_view, programme};
 use infl_core::{Instrument, Party, Side, SimTime};
-use infl_guide::{Content, LESSONS, Look, Target};
+use infl_guide::{Content, LESSONS, Look, Target, Vars};
 
 /// Plays with resting orders, a position, and RFQs that come.
 fn busy() -> Session {
@@ -44,11 +44,19 @@ fn the_view_of_the_tutor_is_what_the_player_may_see() {
             axes,
             at_brokers,
             touch,
+            spreads: listed,
+            flies,
+            fr,
+            bonds,
+            bonds_held,
         } = desk_view(sim);
         assert_eq!((t, over), (sim.time(), false));
         assert!(std::ptr::eq(book, sim.player_book()));
         assert!(std::ptr::eq(limits, sim.limits()));
-        assert!((pnl - sim.player_pnl()).abs() < 1e-9, "the official one");
+        assert!(
+            (pnl - sim.player_total_pnl()).abs() < 1e-9,
+            "the official one"
+        );
         // Of the platforms, what the player's own list says.
         let platforms = sim.platforms();
         let windows = platforms.iter().filter(|p| p.window.is_some()).count();
@@ -69,7 +77,26 @@ fn the_view_of_the_tutor_is_what_the_player_may_see() {
         let seen: Vec<_> = orders.iter().map(|o| (o.on, o.side, o.px.0)).collect();
         assert_eq!(seen, own);
         assert!(!own.is_empty());
-        // The others' touch, not the fair.
+        // The spreads and flies as SPREADS shows them, the player's own orders included.
+        let both =
+            |b: &infl_venue::OrderBook| [Side::Buy, Side::Sell].map(|k| b.best(k).map(|p| p.0));
+        assert_eq!(listed.is_empty(), sim.spreads().is_empty());
+        for (spread, (b, o)) in listed {
+            let book = sim.spread_book(spread).unwrap();
+            assert_eq!(both(book), [Some(b), Some(o)]);
+        }
+        assert_eq!(flies.is_empty(), sim.flies().is_empty());
+        for (fly, (b, o)) in flies {
+            let book = sim.fly_book(fly).unwrap();
+            assert_eq!(both(book), [Some(b), Some(o)]);
+        }
+        // The FR lines and the bond screens are those of RUNS and BONDS: none, both off here.
+        assert_eq!(fr.is_empty(), sim.fr_lines().is_empty());
+        for (instr, (b, o)) in fr {
+            assert_eq!(both(sim.fr_book(instr).unwrap()), [Some(b), Some(o)]);
+        }
+        assert_eq!(bonds.is_empty(), !sim.bonds_on());
+        assert!(bonds_held.is_empty(), "bonds off");
         for (instr, px) in touch {
             let book = sim.order_book(sim.pillar_of(instr).unwrap());
             assert_eq!(book.touch_excluding(Party::Player), Some(px));
@@ -104,6 +131,51 @@ fn the_touch_leaves_out_the_players_orders() {
     let book = s.sim().order_book(s.sim().pillar_of(ten).unwrap());
     assert_eq!(book.best(Side::Buy).unwrap().0.0, bid.0 + 1);
     assert_eq!(desk_view(s.sim()).touch[&ten], before);
+}
+
+#[test]
+fn the_spread_and_fly_prices_are_those_spreads_shows() {
+    let prefs = infl_app::session::SessionPrefs {
+        flies: true,
+        ..Default::default()
+    };
+    let mut s = common::open_prefs(11, JournalTo::Off, prefs);
+    play(&mut s, SimTime::from_hms(8, 30, 0), false);
+    s.submit("x1").unwrap();
+    let spread: infl_core::SpreadId = "5s10s".parse().unwrap();
+    let fly: infl_core::FlyId = "5s10s30s".parse().unwrap();
+    let book = s.sim().spread_book(spread).unwrap();
+    let (bid, offer) = (
+        book.best(Side::Buy).unwrap().0,
+        book.best(Side::Sell).unwrap().0,
+    );
+    assert!(offer.0 - bid.0 > 2, "room inside");
+    // The player alone at the best bid of the 5s10s and the best offer of the fly.
+    s.submit(&format!(
+        "bid 5s10s {} 10",
+        infl_core::Bp8(bid.0 + 1).to_bp_string()
+    ))
+    .unwrap();
+    let fly_book = s.sim().fly_book(fly).unwrap();
+    let (fly_bid, fly_offer) = (
+        fly_book.best(Side::Buy).unwrap().0,
+        fly_book.best(Side::Sell).unwrap().0,
+    );
+    assert!(fly_offer.0 - fly_bid.0 > 2, "room inside");
+    let fly_px = infl_core::Bp8(fly_offer.0 - 1).to_bp_string();
+    s.submit(&format!("offer 5s10s30s {fly_px} 10")).unwrap();
+    let shown = |book: &infl_venue::OrderBook| {
+        let [b, o] = [Side::Buy, Side::Sell].map(|side| s.best(book, side).unwrap().0);
+        (b, o)
+    };
+    let v = desk_view(s.sim());
+    assert_eq!(
+        v.spreads[&spread],
+        shown(s.sim().spread_book(spread).unwrap())
+    );
+    assert_eq!(v.spreads[&spread].0.0, bid.0 + 1, "the player's bid");
+    assert_eq!(v.flies[&fly], shown(s.sim().fly_book(fly).unwrap()));
+    assert_eq!(v.flies[&fly].1.0, fly_offer.0 - 1, "the player's offer");
 }
 
 /// The scenario of the day with another flash.
@@ -294,15 +366,10 @@ fn every_line_told_is_one_of_the_command_bar() {
     let tips = tips.flat_map(|t| [&t.situation, &t.reflex, &t.trap]);
     let mut n = 0;
     for text in steps.chain(tips) {
-        let text = text.replace("{rfq}", "12").replace("{what}", "10y");
-        // As a day with platforms fills them.
-        let text = text.replace("{platform}", "2").replace("{line}", "10y");
+        let text = Vars::example().fill(text);
         for line in text.split('`').skip(1).step_by(2) {
             let routed = route(line);
-            assert!(
-                matches!(routed, Ok(Routed::Trade(_) | Routed::Accel(_))),
-                "`{line}`"
-            );
+            assert!(routed.is_ok_and(|r| r != Routed::Empty), "`{line}`");
             n += 1;
         }
     }

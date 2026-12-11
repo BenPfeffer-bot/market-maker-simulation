@@ -352,3 +352,97 @@ fn golden_a_one_sided_fly_is_a_hard_bound_with_an_offer_that_does_not_bind() {
     // The 30y left its offer, below the 151.05 that the fly and the forward leave it.
     assert!(level("30y") < 151.06, "30y {}", level("30y"));
 }
+
+// The fly 5s10s30s bid and the 5y5y offer both bound about 2·z10 − z5, the forward but for its
+// convexity: a valley one ten-thousandth wide. Moved alike from the reference (what the
+// smoothness wants), the fly is 480.4 − 246.2 − 168 = 66.2 under its bid at 80.94 and the
+// forward about 234.2 over its offer at 231.62, so both bind: 2·z10 − z5 at the forward's offer
+// and the 30y at about 231.62 − 80.94 = 150.68, inside the 20s30s offer (2.22 over a 20y bid at
+// 149.07). Nothing else moves the 15y off the middle of its two-way, 150.9525. Linear steps
+// alone crossed the valley by ±17,000 bp, kept 3e-5 of each and stopped after 1,000 with the
+// 20s30s 0.03 over its offer.
+#[test]
+fn golden_two_bounds_along_the_same_valley_both_hold() {
+    let offer = |bp: f64| Quote {
+        bid: None,
+        offer: at(bp),
+    };
+    let b = board(
+        &[
+            (2, 140.0),
+            (5, 246.2),
+            (10, 240.2),
+            (15, 153.0),
+            (20, 158.0),
+            (30, 168.0),
+        ],
+        &[
+            ("15y", two_way(149.875, 152.03)),
+            ("20y", bid(149.07)),
+            ("20s30s", offer(2.22)),
+            ("5s10s30s", bid(80.94)),
+            ("5y5y", offer(231.62)),
+        ],
+    );
+    let mids = b.mids();
+    let level = |name: &str| mids.level(p(name)).unwrap();
+    assert!(
+        (level("5s10s30s") - 80.94).abs() < 1e-3,
+        "fly {}",
+        level("5s10s30s")
+    );
+    assert!(
+        (level("5y5y") - 231.62).abs() < 1e-3,
+        "5y5y {}",
+        level("5y5y")
+    );
+    assert!(level("20s30s") < 2.22 && level("20y") > 149.07);
+    assert!((level("30y") - 150.68).abs() < 0.01, "30y {}", level("30y"));
+    mid(&b, 15, 150.9525, Basis::TwoWay);
+}
+
+// The same valley with the 30y pinned: one-sided quotes only, around a curve of 150 at 2y, 15y,
+// 20y and 30y, 166.08 at 5y and 164.66 at 10y, which meets them all. The fly bid wants
+// 2·z10 − z5 at least 13.10 over the 30y, the 5y5y offer at most 163.35, so the 30y must go
+// below about 150.25, well under its offer at 151.785. Started from the reference, the 30y
+// lands 0.002 over its offer and is held there as an equality; the linear step then runs the
+// valley by ±20,000 bp, the section keeps 1e-4 of it, and after 1,000 steps the fly is 0.77
+// under its bid and the 5y5y 0.77 over its offer. The damped step lets the 30y go.
+#[test]
+fn golden_a_bound_held_as_an_equality_is_let_go() {
+    let offer = |bp: f64| Quote {
+        bid: None,
+        offer: at(bp),
+    };
+    let b = board(
+        &[
+            (2, 140.0),
+            (5, 159.0839),
+            (10, 162.6564),
+            (15, 153.0),
+            (20, 158.0),
+            (30, 168.0),
+        ],
+        &[
+            ("10y", bid(163.7798)),
+            ("20y", offer(152.3788)),
+            ("30y", offer(151.785)),
+            ("20s30s", offer(2.343)),
+            ("5s10s30s", bid(13.1039)),
+            ("5y5y", offer(163.3541)),
+        ],
+    );
+    let mids = b.mids();
+    let level = |name: &str| mids.level(p(name)).unwrap();
+    // Every quote holds, to the 0.02 bp of the property.
+    assert!(
+        level("5s10s30s") > 13.1039 - 0.02,
+        "fly {}",
+        level("5s10s30s")
+    );
+    assert!(level("5y5y") < 163.3541 + 0.02, "5y5y {}", level("5y5y"));
+    assert!(level("10y") > 163.7798 - 0.02 && level("20y") < 152.3788 + 0.02);
+    assert!(level("20s30s") < 2.343 + 0.02);
+    // The 30y left its offer, below the 150.25 that the fly and the forward leave it.
+    assert!(level("30y") < 150.26, "30y {}", level("30y"));
+}

@@ -67,7 +67,27 @@ impl YearMonth {
     pub fn first_day(self) -> NaiveDate {
         NaiveDate::from_ymd_opt(self.year, self.month, 1).expect("valid month")
     }
+
+    /// A month as the desk types a fixing: `mar27` (March 2027), any case, in the 2000s.
+    pub fn parse_short(s: &str) -> Option<Self> {
+        let s = s.to_ascii_lowercase();
+        let (name, yy) = (s.get(..3)?, s.get(3..)?);
+        if yy.len() != 2 || !yy.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let month = SHORT.iter().position(|m| *m == name)? as u32 + 1;
+        Self::new(2000 + yy.parse::<i32>().ok()?, month)
+    }
+
+    /// As [`Self::parse_short`] reads it: `mar27`.
+    pub fn short(self) -> String {
+        format!("{}{:02}", SHORT[self.month as usize - 1], self.year % 100)
+    }
 }
+
+const SHORT: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
 
 impl fmt::Display for YearMonth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -90,6 +110,17 @@ impl FromStr for YearMonth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fixing_month_is_typed_short() {
+        assert_eq!(YearMonth::parse_short("Mar27"), YearMonth::new(2027, 3));
+        assert_eq!(YearMonth::new(2026, 12).unwrap().short(), "dec26");
+        for bad in [
+            "mar2027", "xyz27", "mar", "mar2x", "dbr33", "10y", "mar-1", "mar+1",
+        ] {
+            assert_eq!(YearMonth::parse_short(bad), None, "{bad}");
+        }
+    }
 
     fn ym(s: &str) -> YearMonth {
         s.parse().unwrap()

@@ -11,16 +11,18 @@ use egui::{
 };
 use egui_extras::{Column as Width, TableBuilder, TableRow};
 use infl_core::{Side, SimTime};
+use infl_guide::{Look, Spot};
 use infl_risk::TradeRole;
 use infl_sim::debrief::{TradeLine, trade_lines};
 use serde::{Deserialize, Serialize};
 
 use super::columns::{PAD, Widths, char_width, chars, longest, resize};
 use super::{Viewer, held, product_px, spread_px, toggle};
+use crate::marks::{self, Rank};
 use crate::menu::{labelled_button, menu_item};
 use crate::prefs::{Palette, palette};
 use crate::session::Session;
-use crate::view::{RfqRow, RfqStatus};
+use crate::view::{BondFill, RfqRow, RfqStatus};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tab {
@@ -307,7 +309,42 @@ pub fn order_rows(s: &Session) -> Vec<Row> {
         let rank = 1_000.0 * f64::from(i.long().n_years()) + f64::from(i.short().n_years());
         row(o.id, i.to_string(), rank, o.side, px, o.size_mm)
     });
-    let mut rows: Vec<Row> = outrights.chain(spreads).collect();
+    let flies = s.sim().player_fly_orders().into_iter().map(|(f, o)| {
+        let px = Cell::number(spread_px(o.px), o.px.0 as f64);
+        // After the spreads, by their legs.
+        let years = [f.long(), f.belly(), f.short()].map(|t| f64::from(t.n_years()));
+        let rank = 1e6 * (1.0 + years[0]) + 1_000.0 * years[1] + years[2];
+        row(o.id, f.to_string(), rank, o.side, px, o.size_mm)
+    });
+    // After the HICPxT outrights; their prices are spreads but for the FR ZC.
+    let fr = s.sim().player_fr_orders().into_iter().map(|(i, o)| {
+        let px = crate::price::product_px(i.into(), o.px);
+        let px = Cell::number(px, o.px.0 as f64);
+        let rank = 100.0 + f64::from(i.tenor().n_years());
+        row(o.id, i.to_string(), rank, o.side, px, o.size_mm)
+    });
+    let bonds = s.sim().player_bond_order_lines().into_iter().enumerate();
+    let bonds = bonds.map(|(k, (code, book, side, o))| {
+        let line = crate::lines::Line::Bond { code, book };
+        let px = Cell::number(spread_px(o.px), o.px.0 as f64);
+        row(o.id, line.to_string(), 1e9 + k as f64, side, px, o.size_mm)
+    });
+    // The fixings and the rolls (review C3), after the bonds.
+    let rates = s.sim().player_rate_orders().into_iter().enumerate();
+    let rates = rates.map(|(k, (line, o))| {
+        let px = Cell::number(spread_px(o.px), o.px.0 as f64);
+        row(
+            o.id,
+            line.to_string(),
+            2e9 + k as f64,
+            o.side,
+            px,
+            o.size_mm,
+        )
+    });
+    let mut rows: Vec<Row> = outrights.chain(spreads).chain(flies).chain(fr).collect();
+    rows.extend(bonds);
+    rows.extend(rates);
     rows.sort_by_key(|r| r.id);
     rows
 }
@@ -315,8 +352,34 @@ pub fn order_rows(s: &Session) -> Vec<Row> {
 /// The oldest first; a package is one row.
 pub fn trade_rows(s: &Session) -> Vec<Row> {
     let lines = trade_lines(s.sim().player_book().trades());
-    let rows = lines.iter().enumerate().map(|(n, l)| trade_row(n, l));
-    rows.collect()
+    let swaps = lines
+        .iter()
+        .enumerate()
+        .map(|(n, l)| (l.t, trade_row(n, l)));
+    // The bonds are not in the swap book: in time among the swaps.
+    let bonds = s.view().bond_fills.iter().enumerate();
+    let bonds = bonds.map(|(k, f)| (f.t, bond_row(lines.len() + k, f, s)));
+    let mut rows: Vec<(SimTime, Row)> = swaps.chain(bonds).collect();
+    rows.sort_by_key(|(t, _)| *t);
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+fn bond_row(n: usize, f: &BondFill, s: &Session) -> Row {
+    let line = f.line(s.sim());
+    let you = format!("{} {} {line}", f.side, f.size_mm);
+    let role = if f.took { "bond took" } else { "bond made" };
+    Row {
+        id: n as u64,
+        side: f.side,
+        instrument: line.to_string(),
+        cells: vec![
+            time(f.t),
+            Cell::text(you).tone(Tone::Mine),
+            Cell::number(spread_px(f.px), f.px.0 as f64),
+            Cell::text(role),
+        ],
+        open: false,
+    }
 }
 
 fn trade_row(n: usize, l: &TradeLine) -> Row {
@@ -377,6 +440,21 @@ pub fn arrange(mut rows: Vec<Row>, view: &BlotterView) -> Vec<Row> {
 }
 
 pub fn blotter(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, pane: Id) {
+    let row = ui.text_style_height(&egui::TextStyle::Monospace) + palette(ui).gap + 2.0;
+    // Too short for its controls and a few rows, it scrolls as a whole: else its controls push
+    // the table out of the pane, where no row can be seen.
+    if ui.available_height() < 6.0 * row {
+        ScrollArea::vertical()
+            .id_salt(pane.with("page"))
+            .auto_shrink(false)
+            .show(ui, |ui| page(ui, v, view, pane, true));
+    } else {
+        page(ui, v, view, pane, false);
+    }
+}
+
+/// `short`: in a pane that scrolls, the table as high as its rows.
+fn page(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, pane: Id, short: bool) {
     let pal = palette(ui);
     let (rfqs, orders) = (rfq_rows(v.session), order_rows(v.session));
     let trades = trade_rows(v.session);
@@ -413,7 +491,7 @@ pub fn blotter(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, pane: Id
         ui.label(RichText::new(text).color(pal.dim));
         return;
     }
-    table(ui, v, view, &rows, pane);
+    table(ui, v, view, &rows, pane, short);
 }
 
 fn filters(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, pane: Id) {
@@ -437,16 +515,26 @@ fn filters(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, pane: Id) {
     let what = view.instrument.clone().unwrap_or_else(|| "all".into());
     ui.menu_button(format!("instrument: {what}"), |ui| {
         let sim = v.session.sim();
-        let outrights = sim.pillars().iter().map(|t| t.to_string());
+        // As the rows name them: the swap lines, the spreads and flies, the bonds.
+        let lines = crate::lines::lines(v.session).into_iter();
+        let (swaps, bonds): (Vec<_>, Vec<_>) =
+            lines.partition(|l| matches!(l, crate::lines::Line::Swap(_)));
         let spreads = sim.spreads().into_iter().map(|s| s.to_string());
+        let flies = sim.flies().into_iter().map(|f| f.to_string());
         if menu_item(ui, "all", "instrument all") {
             view.instrument = None;
         }
-        for name in outrights.chain(spreads) {
-            if menu_item(ui, &name, &format!("instrument {name}")) {
-                view.instrument = Some(name);
+        let swaps = swaps.iter().map(ToString::to_string);
+        let bonds = bonds.iter().map(ToString::to_string);
+        // Some forty lines with the FR lines and the bonds: taller than a small window.
+        let tall = ui.ctx().content_rect().height() * 0.6;
+        ScrollArea::vertical().max_height(tall).show(ui, |ui| {
+            for name in swaps.chain(spreads).chain(flies).chain(bonds) {
+                if menu_item(ui, &name, &format!("instrument {name}")) {
+                    view.instrument = Some(name);
+                }
             }
-        }
+        });
     });
     if view.filtered() && ui.button("clear filters").clicked() {
         view.filter.clear();
@@ -467,7 +555,14 @@ enum Shown<'a> {
     Leg(String, String),
 }
 
-fn table(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, rows: &[Row], pane: Id) {
+fn table(
+    ui: &mut Ui,
+    v: &mut Viewer<'_>,
+    view: &mut BlotterView,
+    rows: &[Row],
+    pane: Id,
+    short: bool,
+) {
     let pal = palette(ui);
     let records = v.session.sim().player_book().trades();
     let lines = trade_lines(records);
@@ -513,10 +608,26 @@ fn table(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, rows: &[Row], 
     let mut sort = None;
     let mut clicked = Clicked::default();
     let mut cancel = None;
+    // The row of the RFQ a lesson step is about, and where its request and its result are.
+    let about = match tab {
+        Tab::Rfqs => rfq_about(v.session.view().rfqs.values()),
+        _ => [None; 2],
+    };
+    let about = about.map(|id| {
+        let id = id?;
+        let at = shown
+            .iter()
+            .position(|s| matches!(s, Shown::Row(r) if r.id == id))?;
+        Some((id, at))
+    });
+    let wanted = [Spot::Rfq, Spot::RfqResult].map(|s| marks::wanted(ui.ctx(), s));
+    let mut parts = [Part::default(); 2];
+    // Its row was not drawn this frame.
+    let mut unseen = [false; 2];
     let clear = &mut v.clear;
     ScrollArea::horizontal()
         .id_salt("blotter")
-        .auto_shrink(false)
+        .auto_shrink([false, short])
         .show(ui, |ui| {
             let seen = ui.clip_rect();
             // The cells have their own room.
@@ -525,7 +636,9 @@ fn table(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, rows: &[Row], 
                 .id_salt(pane.with(("table", tab as u8)))
                 .striped(true)
                 .cell_layout(Layout::left_to_right(Align::Center))
-                .auto_shrink(false)
+                .auto_shrink([false, short])
+                // In a short blotter the page scrolls, with every row in it.
+                .vscroll(!short)
                 .max_scroll_height(f32::INFINITY)
                 .min_scrolled_height(0.0);
             // Where a row opens or is cancelled.
@@ -537,7 +650,11 @@ fn table(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, rows: &[Row], 
             for w in first.iter().chain(&widths) {
                 table = table.column(Width::exact(w * unit + PAD).clip(true));
             }
-            table
+            let asked = wanted.iter().zip(about).find_map(|(w, a)| a.filter(|_| *w));
+            if let Some((_, at)) = asked {
+                table = table.scroll_to_row(at, None);
+            }
+            let body = table
                 .header(height, |mut row| {
                     if first.is_some() {
                         row.col(|_| {});
@@ -581,7 +698,16 @@ fn table(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, rows: &[Row], 
                                     _ => {}
                                 });
                             }
-                            cells(&mut row, r, tab, &pal, pane, &mut clicked, clear);
+                            let drawn = cells(&mut row, r, tab, &pal, pane, &mut clicked, clear);
+                            // The request (side, tenor, size), then what became of it.
+                            let cols = [3..=5, 7..=9];
+                            for ((part, cols), a) in parts.iter_mut().zip(cols).zip(about) {
+                                if a.is_some_and(|(id, _)| id == r.id) {
+                                    for (rect, seen) in &drawn[cols] {
+                                        part.add(*rect, *seen);
+                                    }
+                                }
+                            }
                         }
                         Shown::Leg(what, px) => {
                             row.col(|_| {});
@@ -594,7 +720,40 @@ fn table(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, rows: &[Row], 
                         }
                     });
                 });
+            // Not drawn, out of sight: where its row is, from its rank.
+            for ((part, a), unseen) in parts.iter_mut().zip(about).zip(&mut unseen) {
+                let Some((_, at)) = a.filter(|_| !part.rect.is_positive()) else {
+                    continue;
+                };
+                let top =
+                    body.inner_rect.top() - body.state.clamped_offset().y + at as f32 * height;
+                let x = body.inner_rect.x_range();
+                let row = Rect::from_x_y_ranges(x, top..=top + height);
+                *part = Part {
+                    rect: row,
+                    seen: false,
+                };
+                *unseen = true;
+            }
+            // Sideways here, where the table scrolls so.
+            let spots = [Spot::Rfq, Spot::RfqResult]
+                .into_iter()
+                .zip(parts)
+                .zip(unseen);
+            for ((spot, part), unseen) in spots {
+                if part.rect.is_positive() && !unseen {
+                    let at = if part.seen { part.rect } else { Rect::NOTHING };
+                    marks::reveal(ui, spot, Rank::First, at, part.rect);
+                }
+            }
         });
+    // Down out here, where a short blotter scrolls as a whole: the sideways area above takes
+    // what is asked of it on both axes.
+    for (wanted, part) in wanted.into_iter().zip(parts) {
+        if wanted && part.rect.is_positive() && !part.seen {
+            ui.scroll_to_rect(part.rect, None);
+        }
+    }
     if let Some(n) = sort {
         view.sort_by(n);
     }
@@ -602,10 +761,16 @@ fn table(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut BlotterView, rows: &[Row], 
         v.bar.set(line);
     }
     if let Some(n) = clicked.trade {
-        // Of a package, its long leg.
-        let record = lines.get(n as usize).and_then(|l| l.legs.last());
-        let book = record.and_then(|k| v.session.sim().player_book().trades().get(*k));
-        v.wanted.book = book.map(|t| t.instr.to_string());
+        match lines.get(n as usize) {
+            // Of a package, its long leg.
+            Some(l) => {
+                let record = l.legs.last();
+                let book = record.and_then(|k| v.session.sim().player_book().trades().get(*k));
+                v.wanted.book = book.map(|t| t.instr.to_string());
+            }
+            // The bonds come after the swaps (`trade_rows`): their screens are in BONDS.
+            None => v.wanted.look = Some(Look::Bonds),
+        }
     }
     if let Some(id) = cancel {
         v.bar.send(format!("cxl {id}"));
@@ -627,6 +792,39 @@ fn header(ui: &mut Ui, pal: &Palette, view: &BlotterView, n: usize, name: &str) 
     r
 }
 
+/// The RFQs the steps of a lesson are about: the request to quote, the first open one not
+/// quoted, else the last quoted; and the result to read, of the last one quoted.
+fn rfq_about<'a>(rows: impl Iterator<Item = &'a RfqRow> + Clone) -> [Option<u64>; 2] {
+    let open = |r: &&RfqRow| r.status == RfqStatus::Open && r.my_quote.is_none();
+    let first = rows.clone().filter(open).map(|r| r.id).min();
+    let quoted = rows.filter(|r| r.my_quote.is_some()).map(|r| r.id).max();
+    [first.or(quoted), quoted]
+}
+
+/// Cells of a row, put together: where, and wholly in sight.
+#[derive(Clone, Copy)]
+struct Part {
+    rect: Rect,
+    seen: bool,
+}
+
+impl Default for Part {
+    fn default() -> Self {
+        Self {
+            rect: Rect::NOTHING,
+            seen: true,
+        }
+    }
+}
+
+impl Part {
+    fn add(&mut self, rect: Rect, seen: bool) {
+        self.rect = self.rect.union(rect);
+        self.seen &= seen;
+    }
+}
+
+/// Draws the cells of a row; where each is, and if it is wholly in sight.
 fn cells(
     row: &mut TableRow<'_, '_>,
     r: &Row,
@@ -635,9 +833,12 @@ fn cells(
     pane: Id,
     clicked: &mut Clicked,
     clear: &mut Vec<Rect>,
-) {
+) -> Vec<(Rect, bool)> {
+    let mut drawn = Vec::new();
     for (n, c) in r.cells.iter().enumerate() {
-        row.col(|ui| {
+        let mut seen = false;
+        let (rect, _) = row.col(|ui| {
+            seen = ui.clip_rect().expand(0.5).contains_rect(ui.max_rect());
             if tab == Tab::Rfqs && r.open {
                 // Its countdown and what it counts for.
                 clear.push(ui.max_rect().intersect(ui.clip_rect()));
@@ -648,7 +849,10 @@ fn cells(
                     let label = Label::new(text).truncate().selectable(false);
                     let label = label.sense(Sense::click());
                     let trade = held(ui, pane.with(("trade", r.id)), |ui| ui.add(label));
-                    if trade.on_hover_text("click: its line in the book").clicked() {
+                    if trade
+                        .on_hover_text("click: its line in the book, or a bond's in BONDS")
+                        .clicked()
+                    {
                         clicked.trade = Some(r.id);
                     }
                     return;
@@ -666,7 +870,9 @@ fn cells(
                 }
             });
         });
+        drawn.push((rect, seen));
     }
+    drawn
 }
 
 fn aligned(ui: &mut Ui, number: bool, add: impl FnOnce(&mut Ui)) {
@@ -679,5 +885,37 @@ fn aligned(ui: &mut Ui, number: bool, add: impl FnOnce(&mut Ui)) {
     } else {
         ui.add_space(PAD / 2.0);
         add(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use infl_core::{Bp8, Instrument, Party, Side, SimTime, Tenor};
+
+    use super::*;
+
+    fn rfq(id: u64, my_quote: Option<Bp8>, status: RfqStatus) -> RfqRow {
+        RfqRow {
+            id,
+            t: SimTime::from_hms(9, 0, 0),
+            client: Party::Client(1),
+            instr: Instrument::HicpZc(Tenor::years(10).unwrap()),
+            client_side: Side::Buy,
+            size_mm: 25,
+            deadline: SimTime::from_hms(9, 1, 0),
+            dealers_in_comp: 4,
+            my_quote,
+            status,
+        }
+    }
+
+    #[test]
+    fn the_result_is_of_the_rfq_quoted_not_of_the_next_one() {
+        let quoted = rfq(1, Some(Bp8(1680)), RfqStatus::Open);
+        let next = rfq(2, None, RfqStatus::Open);
+        let rows = [quoted, next];
+        assert_eq!(rfq_about(rows.iter()), [Some(2), Some(1)]);
+        assert_eq!(rfq_about(rows[..1].iter()), [Some(1), Some(1)]);
+        assert_eq!(rfq_about(rows[1..].iter()), [Some(2), None]);
     }
 }

@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use infl_core::{Bp8, Party, Side, SimTime, SpreadId, spread_px_text};
-use rand::Rng;
+use rand::RngExt;
 use rand_chacha::ChaCha8Rng;
 
 use crate::budget::Budget;
@@ -304,7 +304,11 @@ mod tests {
 
     /// Flat, acting at t ≡ 0 modulo 10 s.
     fn dealer(prints: &[SimTime], seed: u64) -> Dealer {
-        Dealer::new(0, 4, rng(1), rng(2), prints, &mut rng(3), rng(seed))
+        let prints: Vec<_> = prints
+            .iter()
+            .map(|t| (*t, infl_core::Window::FLASH))
+            .collect();
+        Dealer::new(0, 4, rng(1), rng(2), &prints, &mut rng(3), rng(seed))
     }
 
     /// Holding `mm` of the tenor of `pillar`.

@@ -6,10 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use infl_core::{Instrument, Side, SpreadId};
+use infl_core::{FLY_LOT_MM, FlyId, Instrument, Side, SpreadId, fly_legs};
 
 use crate::MarketView;
-use crate::params::{idb_clip_mm, spread_clip_mm};
+use crate::params::{fly_clip_mm, idb_clip_mm, spread_clip_mm};
 
 /// Guards a whole number of mm against the rounding of the division.
 const EPS_MM: f64 = 1e-6;
@@ -22,6 +22,8 @@ pub(crate) struct Budget {
     used: BTreeMap<(Instrument, Side), f64>,
     /// What it shows of a typical clip; all of it if none.
     pub share: Option<f64>,
+    /// The listed flies it quotes; none if the broker does not quote them.
+    pub flies: Vec<FlyId>,
 }
 
 impl Budget {
@@ -53,6 +55,25 @@ impl Budget {
                 }
             }
         }
+        // The belly carries the risk of a clip of the fly, each wing half of it.
+        let mut fly_risks = Vec::new();
+        for f in &self.flies {
+            let clip = self.clip(fly_clip_mm(f.belly().n_years()), divisor) as f64;
+            let Some((pv01, _)) = self.lines.get(&Instrument::HicpZc(f.belly())) else {
+                continue;
+            };
+            let risk = clip * pv01;
+            fly_risks.extend(
+                f.instruments()
+                    .into_iter()
+                    .zip([risk / 2.0, risk, risk / 2.0]),
+            );
+        }
+        for (leg, risk) in fly_risks {
+            if let Some((_, budget)) = self.lines.get_mut(&leg) {
+                *budget = budget.max(risk);
+            }
+        }
     }
 
     /// One of its resting orders traded `mm` of `instr`.
@@ -79,6 +100,35 @@ impl Budget {
         legs.map(|(leg, side)| self.mm(self.left(leg, side), spread.long_leg()))
             .min()
             .unwrap_or(0)
+    }
+
+    /// The most it shows of a fly, EUR mm of the belly, in whole lots: a wing carries half the
+    /// belly's risk, booked as [`fly_legs`] rounds it.
+    pub fn fly_mm(&self, fly: FlyId, side: Side) -> i64 {
+        let belly = Instrument::HicpZc(fly.belly());
+        let legs = fly.legs(side);
+        let per = legs.iter().zip([2.0, 1.0, 2.0]);
+        let most = per
+            .map(|((leg, side), per)| self.mm(self.left(*leg, *side).map(|r| r * per), belly))
+            .min()
+            .unwrap_or(0);
+        // A rounded wing may carry more than half: the largest size whose wings fit as booked.
+        let fits = |size: i64| {
+            [legs[0], legs[2]].iter().all(|(wing, side)| {
+                let pv01 = |i| self.lines.get(i).map(|(pv01, _)| *pv01);
+                match (self.left(*wing, *side), pv01(wing), pv01(&belly)) {
+                    (Some(left), Some(w), Some(b)) => {
+                        fly_legs(size, b, w) as f64 <= left / w + EPS_MM
+                    }
+                    _ => true,
+                }
+            })
+        };
+        if most == i64::MAX {
+            return most; // nothing used: no bound
+        }
+        let mut lots = (1..=most / FLY_LOT_MM).rev().map(|n| n * FLY_LOT_MM);
+        lots.find(|s| fits(*s)).unwrap_or(0)
     }
 
     /// EUR mm of `instr`, rounded down, that carry `risk`.
@@ -201,5 +251,65 @@ mod tests {
         // (`golden_what_is_left_after_a_fill`).
         b.fill(zc(10), Sell, 1);
         assert_eq!(b.outright_mm(zc(10), Sell), 20);
+    }
+    #[test]
+    fn golden_fly_budget_by_leg() {
+        // 5s10s30s, 20mm of 10y: 18,400 EUR/bp on the 10y, 9,200 on each wing; the outright
+        // clips are larger (5y 12,000, 10y 23,000, 30y 24,340), so the lines stay.
+        let pillars = [5, 10, 30].map(|y| Tenor::years(y).unwrap());
+        let view = MarketView {
+            t: SimTime(0),
+            pillars: &pillars,
+            fair_bp: &[0.0; 3],
+            open_bp: &[0.0; 3],
+            best: &[(None, None); 3],
+            pv01: &[480.0, 920.0, 2_434.0],
+            brent: None,
+            auction: None,
+            spreads: &[],
+        };
+        let fly: FlyId = "5s10s30s".parse().unwrap();
+        let mut b = Budget {
+            flies: vec![fly],
+            ..Budget::default()
+        };
+        b.renew(&view, 1);
+        let risks = |b: &Budget| [5, 10, 30].map(|y| b.lines[&zc(y)].1.round() as i64);
+        assert_eq!(risks(&b), risks(&budget(1, &[])));
+        assert_eq!(b.fly_mm(fly, Sell), i64::MAX, "nothing used");
+        // Selling the fly sells the 10y: 10mm sold leave 23,000 − 9,200 = 13,800: 15mm of 10y,
+        // one lot of 10mm.
+        b.fill(zc(10), Sell, 10);
+        assert_eq!(b.fly_mm(fly, Sell), 10);
+        assert_eq!(b.fly_mm(fly, Buy), i64::MAX, "the other direction");
+        // 4mm of 30y bought: 24,340 − 9,736 = 14,604 left on that wing, for 2 × 14,604 / 920 =
+        // 31.7mm of belly: the belly is the tighter leg.
+        b.fill(zc(30), Buy, 4);
+        assert_eq!(b.fly_mm(fly, Sell), 10);
+        // 8mm more (12mm, 29,208): nothing is left on the wing.
+        b.fill(zc(30), Buy, 8);
+        assert_eq!(b.fly_mm(fly, Sell), 0);
+    }
+
+    #[test]
+    fn a_fly_fits_its_budget_with_its_wings_rounded() {
+        // 2s5s10s, belly 5y 480, wing 10y 920 EUR/bp per mm, on the 10y bought.
+        // 2,500 EUR/bp left: half the belly's DV01 allows 2 × 2,500 / 480 = 10.4 → one lot of
+        // 10mm, but its 10y wing is booked at round(10 × 480 / 1,840 = 2.61) = 3mm, 2,760 EUR/bp:
+        // no lot fits.
+        let fly: FlyId = "2s5s10s".parse().unwrap();
+        let ten = zc(10);
+        let mut b = Budget {
+            flies: vec![fly],
+            ..Budget::default()
+        };
+        for (y, pv01) in [(2, 195.0), (5, 480.0), (10, 920.0)] {
+            b.lines.insert(zc(y), (pv01, 23_000.0));
+        }
+        b.used.insert((ten, Buy), 23_000.0 - 2_500.0);
+        assert_eq!(b.fly_mm(fly, Sell), 0);
+        // 3,000 left: 12.5 → 10mm, wing 3mm = 2,760 fits.
+        b.used.insert((ten, Buy), 23_000.0 - 3_000.0);
+        assert_eq!(b.fly_mm(fly, Sell), 10);
     }
 }

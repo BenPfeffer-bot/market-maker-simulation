@@ -9,10 +9,11 @@ pub fn spread_px(p: Bp8) -> String {
     format!("{sign}{p}")
 }
 
-/// A price of `what`, in decimal bp: outrights as `208.750`, spreads signed as `+8.500`.
+/// A price of `what`, in decimal bp: outrights as `208.750`, spreads signed as `+8.500`, an
+/// FR–EA spread among them.
 pub fn product_px(what: Product, px: Bp8) -> String {
     match what {
-        Product::Outright(_) => px.to_string(),
-        Product::Spread(_) => spread_px(px),
+        Product::Outright(i) if !i.is_package() => px.to_string(),
+        Product::Outright(_) | Product::Spread(_) | Product::Fly(_) => spread_px(px),
     }
 }

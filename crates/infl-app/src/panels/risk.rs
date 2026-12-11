@@ -2,10 +2,12 @@
 //!
 //! Every colour comes with a sign or a word.
 
+use crate::marks::{self, Rank};
+use infl_guide::Spot;
 use std::collections::BTreeMap;
 
 use egui::{Align2, Grid, RichText, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo};
-use infl_core::{Instrument, Tenor};
+use infl_core::{CpiIndex, Instrument};
 use infl_data::ReplaySource;
 use infl_risk::BUCKETS;
 use infl_sim::Sim;
@@ -13,10 +15,10 @@ use infl_sim::Sim;
 use super::{Viewer, eur_k};
 use crate::prefs::{Palette, palette};
 
-/// One tenor of the player's book.
+/// One swap line of the player's book: an HICPxT pillar or an FR ZC.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rung {
-    pub tenor: Tenor,
+    pub instr: Instrument,
     /// EUR mm, + = long inflation.
     pub position: i64,
     /// EUR per bp.
@@ -25,24 +27,24 @@ pub struct Rung {
     pub pnl: f64,
 }
 
-/// Every tenor, traded or not. Sums to the book's DV01 and to the player's PnL.
+/// Every pillar, then every FR ZC (with `frcpi`), traded or not. Sums to the swap book's DV01
+/// and to its PnL; an FR–EA spread is booked as its two legs.
 pub fn ladder(sim: &Sim<ReplaySource>) -> Vec<Rung> {
     let book = sim.player_book();
     let mut pnl: BTreeMap<Instrument, f64> = BTreeMap::new();
     for t in book.trades() {
-        let signed = (t.side.sign() * t.size_mm) as f64 * book.pv01_table().get(t.instr.tenor());
+        let signed = (t.side.sign() * t.size_mm) as f64 * book.pv01_table().of(t.instr);
         *pnl.entry(t.instr).or_default() += signed * (sim.mark_bp(t.instr) - t.px.as_bp());
     }
-    sim.pillars()
-        .iter()
-        .map(|tenor| {
-            let i = Instrument::HicpZc(*tenor);
-            Rung {
-                tenor: *tenor,
-                position: book.position(i),
-                dv01: book.dv01(i),
-                pnl: pnl.get(&i).copied().unwrap_or(0.0),
-            }
+    let pillars = sim.pillars().iter().map(|t| Instrument::HicpZc(*t));
+    let fr = sim.fr_lines().into_iter().filter(|i| !i.is_package());
+    pillars
+        .chain(fr)
+        .map(|i| Rung {
+            instr: i,
+            position: book.position(i),
+            dv01: book.dv01(i),
+            pnl: pnl.get(&i).copied().unwrap_or(0.0),
         })
         .collect()
 }
@@ -205,7 +207,8 @@ pub fn risk(ui: &mut Ui, v: &mut Viewer<'_>) {
 fn contents(ui: &mut Ui, v: &mut Viewer<'_>) {
     let pal = palette(ui);
     let sim = v.session.sim();
-    let pnl = v.session.pnl();
+    // The stop-loss is on the swaps (`Sim::check_risk`).
+    let pnl = v.session.swap_pnl();
     if sim.limits().stopped_out() {
         let text = RichText::new("STOPPED OUT: reduce only");
         ui.label(text.color(pal.bad).strong());
@@ -215,11 +218,23 @@ fn contents(ui: &mut Ui, v: &mut Viewer<'_>) {
     let left = format!("{} to the stop-loss", eur_k(stop.left()));
     ui.label(RichText::new(left).color(stop.status().colour(&pal)));
     let exit = format!("exit PnL {}", eur_k(v.session.exit_pnl()));
+    let (exit, how) = match sim.bonds_on() {
+        true => (
+            format!("{exit} (swaps only)"),
+            "if every swap were closed now: touch, less own impact; the bonds are not in it",
+        ),
+        false => (
+            exit,
+            "if everything were closed now: touch, less own impact",
+        ),
+    };
     ui.label(RichText::new(exit).color(pal.dim))
-        .on_hover_text("if everything were closed now: touch, less own impact");
+        .on_hover_text(how);
     ui.separator();
-    ui.label(RichText::new("DV01 EUR/bp, limits").color(pal.dim));
-    Grid::new("limits")
+    let title = ui
+        .label(RichText::new("DV01 EUR/bp, limits").color(pal.dim))
+        .rect;
+    let grid = Grid::new("limits")
         .num_columns(3)
         .min_col_width(0.0)
         .min_row_height(0.0)
@@ -234,6 +249,15 @@ fn contents(ui: &mut Ui, v: &mut Viewer<'_>) {
                 ui.end_row();
             }
         });
+    let block = title.union(grid.response.rect);
+    marks::reveal(ui, Spot::Dv01, Rank::First, block, block);
+    if sim.frcpi() {
+        by_index(ui, &pal, sim);
+    }
+    if sim.bonds_on() {
+        ui.separator();
+        bonds(ui, &pal, sim);
+    }
     ui.separator();
     let rungs = ladder(sim);
     ui.label(
@@ -255,7 +279,7 @@ fn contents(ui: &mut Ui, v: &mut Viewer<'_>) {
                 rung(ui, &pal, r);
             }
             let total = Rung {
-                tenor: rungs[0].tenor,
+                instr: rungs[0].instr,
                 position: 0,
                 dv01: rungs.iter().map(|r| r.dv01).sum(),
                 pnl: rungs.iter().map(|r| r.pnl).sum(),
@@ -269,9 +293,87 @@ fn contents(ui: &mut Ui, v: &mut Viewer<'_>) {
         });
 }
 
+/// The DV01 of each bucket on each index: the limits are on their sum.
+fn by_index(ui: &mut Ui, pal: &Palette, sim: &Sim<ReplaySource>) {
+    let book = sim.player_book();
+    let text = "DV01 by index, EUR/bp (the limits are on the sum)";
+    ui.label(RichText::new(text).color(pal.dim));
+    Grid::new("by index")
+        .striped(true)
+        .spacing([8.0, pal.gap])
+        .show(ui, |ui| {
+            ui.label("");
+            for b in BUCKETS
+                .iter()
+                .map(|b| format!("{b}y"))
+                .chain(["tot".into()])
+            {
+                ui.label(RichText::new(format!("{b:>6}")).color(pal.dim));
+            }
+            ui.end_row();
+            for index in [CpiIndex::HicpXt, CpiIndex::FrCpiXt] {
+                let d = book.dv01_buckets_of(index);
+                let total: f64 = d.iter().sum();
+                let name = ui.label(index.to_string());
+                let text = format!("{index} DV01 total {}", dv01_k(total));
+                name.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+                for x in d.into_iter().chain([total]) {
+                    ui.label(format!("{:>6}", dv01_k(x)));
+                }
+                ui.end_row();
+            }
+        });
+}
+
+/// The player's bonds, their DV01 on their yield, and their risk by bucket beside the swaps',
+/// as `infl-cli play`'s `br` shows it.
+fn bonds(ui: &mut Ui, pal: &Palette, sim: &Sim<ReplaySource>) {
+    let r = sim.player_bond_risk();
+    let text = "bonds: face EUR mm (+ long the bond), DV01 EUR/bp of its yield";
+    ui.label(RichText::new(text).color(pal.dim));
+    let held: Vec<_> = r.positions.iter().filter(|p| p.face_mm != 0).collect();
+    if held.is_empty() {
+        ui.label(RichText::new("no bonds").color(pal.dim));
+    }
+    Grid::new("bonds held")
+        .striped(true)
+        .spacing([12.0, pal.gap])
+        .show(ui, |ui| {
+            for p in held {
+                let name = ui.label(RichText::new(&p.code).strong());
+                let text = format!("{} {:+}mm DV01 {}", p.code, p.face_mm, dv01_k(p.dv01));
+                name.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+                ui.label(RichText::new(format!("{:>+6}mm", p.face_mm)).color(pal.mine));
+                ui.label(format!("{:>9}", dv01_k(p.dv01)));
+                ui.end_row();
+            }
+        });
+    let swaps = sim.player_book().dv01_buckets();
+    Grid::new("bond buckets")
+        .striped(true)
+        .spacing([8.0, pal.gap])
+        .show(ui, |ui| {
+            for h in ["", "swaps infl.", "bonds infl.", "bonds nom."] {
+                ui.label(RichText::new(format!("{h:>11}")).color(pal.dim));
+            }
+            ui.end_row();
+            for (k, b) in BUCKETS.iter().enumerate() {
+                ui.label(format!("{b}y"));
+                for x in [swaps[k], r.inflation[k], r.nominal[k]] {
+                    ui.label(format!("{:>11}", dv01_k(x)));
+                }
+                ui.end_row();
+            }
+        });
+    let pnl = sim.player_bond_pnl();
+    let text = format!("bond PnL {} (at the screens' mids)", eur_k(pnl));
+    let colour = if pnl < 0.0 { pal.down } else { pal.up };
+    ui.label(RichText::new(text).color(colour));
+}
+
 fn rung(ui: &mut Ui, pal: &Palette, r: &Rung) {
     let idle = r.position == 0 && r.pnl.abs() < 1e-9;
-    let name = RichText::new(r.tenor.to_string());
+    let name = RichText::new(r.instr.to_string());
     let name = ui.label(if idle {
         name.color(pal.dim)
     } else {
@@ -286,7 +388,7 @@ fn rung(ui: &mut Ui, pal: &Palette, r: &Rung) {
     }
     let text = format!(
         "{} {:+} DV01 {} PnL {}",
-        r.tenor,
+        r.instr,
         r.position,
         dv01_k(r.dv01),
         eur_k(r.pnl)

@@ -7,7 +7,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use infl_core::{
-    Bp8, DriverId, Event, EventRecord, Instrument, MacroPrint, Party, Side, SimTime, SpreadId,
+    BondBook, BondId, Bp8, DriverId, Event, EventRecord, Instrument, MacroPrint, Party, Side,
+    SimTime,
 };
 use infl_sim::PlatformTape;
 use infl_sim::debrief::{Product, humanise};
@@ -107,7 +108,7 @@ pub struct HodLine {
     pub acked: bool,
 }
 
-/// A trade as seen on the screen, outright or spread.
+/// A trade as seen on the screen, outright or package.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TapeTrade {
     pub t: SimTime,
@@ -183,18 +184,17 @@ impl AuctionPrint {
     }
 }
 
-/// A package as the desk may see it: the parties are dropped, except the player's side. The
-/// legs are kept for the player's own only.
+/// A package, spread or fly, as the desk may see it: the parties are dropped, except the
+/// player's side. The legs are kept for the player's own only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PackagePrint {
     trade_id: u64,
-    spread: SpreadId,
+    what: Product,
     aggressor_side: Side,
     px: Bp8,
     size_mm: i64,
-    short_mm: i64,
-    short_px: Bp8,
-    long_px: Bp8,
+    /// (EUR mm, price) of each leg, shortest first.
+    legs: Vec<(i64, Bp8)>,
     /// The player's side, if it is theirs.
     mine: Option<Side>,
 }
@@ -202,21 +202,58 @@ pub(crate) struct PackagePrint {
 impl PackagePrint {
     /// The only place of the desk that reads the parties of a package.
     pub(crate) fn of(e: &Event) -> Option<Self> {
-        let Event::SpreadTrade {
-            trade_id,
-            spread,
-            aggressor,
-            aggressor_side,
-            passive,
-            px,
-            size_mm,
-            short_mm,
-            short_px,
-            long_px,
-            ..
-        } = e
-        else {
-            return None;
+        let (trade_id, what, aggressor, aggressor_side, passive, px, size_mm, legs) = match e {
+            Event::SpreadTrade {
+                trade_id,
+                spread,
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                short_mm,
+                short_px,
+                long_px,
+                ..
+            } => (
+                trade_id,
+                Product::Spread(*spread),
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                vec![(*short_mm, *short_px), (*size_mm, *long_px)],
+            ),
+            Event::FlyTrade {
+                trade_id,
+                fly,
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                short_mm,
+                long_mm,
+                short_px,
+                belly_px,
+                long_px,
+                ..
+            } => (
+                trade_id,
+                Product::Fly(*fly),
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                vec![
+                    (*short_mm, *short_px),
+                    (*size_mm, *belly_px),
+                    (*long_mm, *long_px),
+                ],
+            ),
+            _ => return None,
         };
         let mine = match (aggressor, passive) {
             (Party::Player, _) => Some(*aggressor_side),
@@ -225,13 +262,11 @@ impl PackagePrint {
         };
         Some(Self {
             trade_id: *trade_id,
-            spread: *spread,
+            what,
             aggressor_side: *aggressor_side,
             px: *px,
             size_mm: *size_mm,
-            short_mm: *short_mm,
-            short_px: *short_px,
-            long_px: *long_px,
+            legs,
             mine,
         })
     }
@@ -239,7 +274,7 @@ impl PackagePrint {
     fn tape(&self, t: SimTime) -> TapeTrade {
         TapeTrade {
             t,
-            what: Product::Spread(self.spread),
+            what: self.what,
             aggressor_side: self.aggressor_side,
             px: self.px,
             size_mm: self.size_mm,
@@ -254,31 +289,31 @@ impl PackagePrint {
     }
 
     fn squawk(&self, t: SimTime) -> SquawkLine {
-        let Self {
-            spread, size_mm, ..
-        } = self;
+        let Self { what, size_mm, .. } = self;
         let px = spread_px(self.px);
         let Some(side) = self.mine else {
             let word = tape_word(self.aggressor_side);
             return SquawkLine {
                 t,
                 kind: SquawkKind::Market,
-                text: format!("{spread} {word} at {px}, {size_mm}"),
+                text: format!("{what} {word} at {px}, {size_mm}"),
                 legs: None,
             };
         };
-        let [(short, short_side), (long, long_side)] = spread.legs(side);
-        let (short_mm, short_px, long_px) = (self.short_mm, self.short_px, self.long_px);
+        let instruments = match what {
+            Product::Spread(s) => s.legs(side).to_vec(),
+            Product::Fly(f) => f.legs(side).to_vec(),
+            Product::Outright(_) => unreachable!("a package is a spread or a fly"),
+        };
+        let legs = instruments.iter().zip(&self.legs);
+        let legs = legs.map(|((instr, side), (mm, px))| format!("{side} {mm} {instr} at {px}"));
         SquawkLine {
             t,
             kind: SquawkKind::Mine,
-            text: format!("{spread} DONE with you: {side} {size_mm} at {px}"),
+            text: format!("{what} DONE with you: {side} {size_mm} at {px}"),
             legs: Some(PackageLegs {
                 trade_id: self.trade_id,
-                text: format!(
-                    "{short_side} {short_mm} {short} at {short_px}, \
-                     {long_side} {size_mm} {long} at {long_px}"
-                ),
+                text: legs.collect::<Vec<_>>().join(", "),
             }),
         }
     }
@@ -307,7 +342,115 @@ pub struct DeskView {
     /// When the last macro print came out.
     last_print: Option<SimTime>,
     /// Reads the events of the platforms and of the board.
-    platforms: PlatformTape,
+    pub(crate) platforms: PlatformTape,
+    /// The player's bond trades, oldest first: they are not in the swap book.
+    pub bond_fills: Vec<BondFill>,
+}
+
+/// A bond trade of the player: a linker at its real yield, or a cash breakeven, in bp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BondFill {
+    pub t: SimTime,
+    /// The linker (of a breakeven, its linker).
+    pub bond: BondId,
+    pub book: BondBook,
+    /// The player's side of the bond.
+    pub side: Side,
+    pub px: Bp8,
+    /// EUR mm of face of the linker.
+    pub size_mm: i64,
+    /// The player took the price.
+    pub took: bool,
+}
+
+impl BondFill {
+    /// The player's fill in a bond event, if any.
+    pub fn of(t: SimTime, e: &Event) -> Option<Self> {
+        let (bond, book, aggressor, aggressor_side, passive, px, size_mm) = match e {
+            Event::BondTrade {
+                aggressor,
+                aggressor_side,
+                passive,
+                leg,
+                ..
+            } => (
+                leg.bond,
+                BondBook::Linker,
+                aggressor,
+                aggressor_side,
+                passive,
+                leg.yield_px,
+                leg.face_mm,
+            ),
+            Event::BreakevenTrade {
+                linker,
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                ..
+            } => (
+                *linker,
+                BondBook::Breakeven,
+                aggressor,
+                aggressor_side,
+                passive,
+                *px,
+                *size_mm,
+            ),
+            Event::IotaTrade {
+                linker,
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                ..
+            } => (
+                *linker,
+                BondBook::Iota,
+                aggressor,
+                aggressor_side,
+                passive,
+                *px,
+                *size_mm,
+            ),
+            _ => return None,
+        };
+        let (side, took) = match (aggressor, passive) {
+            (Party::Player, _) => (*aggressor_side, true),
+            (_, Party::Player) => (aggressor_side.opposite(), false),
+            _ => return None,
+        };
+        Some(Self {
+            t,
+            bond,
+            book,
+            side,
+            px,
+            size_mm,
+            took,
+        })
+    }
+
+    /// Its line, as the command bar names it: `DBRI33`, `OATEI29BE`.
+    pub fn line(&self, sim: &infl_sim::Sim<infl_data::ReplaySource>) -> crate::lines::Line {
+        let code = sim.bond_code(self.bond).unwrap_or("?").to_owned();
+        crate::lines::Line::Bond {
+            code,
+            book: self.book,
+        }
+    }
+
+    /// What the broker says of it.
+    pub fn squawk(&self, sim: &infl_sim::Sim<infl_data::ReplaySource>) -> String {
+        let (line, side, mm) = (self.line(sim), self.side, self.size_mm);
+        format!(
+            "{line} DONE with you: {side} {mm} at {} bp",
+            spread_px(self.px)
+        )
+    }
 }
 
 /// Tape wording for a trade (CONTEXT.md: an offer is lifted, a bid is hit).
@@ -427,14 +570,7 @@ impl DeskView {
                         released: true,
                     });
                 }
-                self.say(
-                    t,
-                    SquawkKind::Info,
-                    format!(
-                        "{}: {:.1}% vs {:.1}% exp. (prior {:.1}%)",
-                        p.id, p.actual, p.consensus, p.prior
-                    ),
-                );
+                self.say(t, SquawkKind::Info, p.summary());
             }
             Event::Headline(h) => self.headlines.push((t, h.text.clone())),
             Event::RfqIn {
@@ -562,6 +698,86 @@ impl DeskView {
                 // The squawk line is the broker's call (session → announcer).
                 push_capped(&mut self.tape, print, TAPE_CAP);
             }
+            Event::FrTrade {
+                instr,
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                ..
+            } => {
+                let mine = match (aggressor, passive) {
+                    (Party::Player, _) => Some(*aggressor_side),
+                    (_, Party::Player) => Some(aggressor_side.opposite()),
+                    _ => None,
+                };
+                let what = Product::from(*instr);
+                let print = TapeTrade {
+                    t,
+                    what,
+                    aggressor_side: *aggressor_side,
+                    px: *px,
+                    size_mm: *size_mm,
+                    mine: mine.is_some(),
+                };
+                push_capped(&mut self.tape, print, TAPE_CAP);
+                // The announcer calls the HICPxT pillars only: the player hears of its own here.
+                if let Some(side) = mine {
+                    let px = crate::price::product_px(what, *px);
+                    let text = format!("{instr} DONE with you: {side} {size_mm} at {px}");
+                    self.say(t, SquawkKind::Mine, text);
+                }
+            }
+            e @ (Event::BondTrade { .. }
+            | Event::BreakevenTrade { .. }
+            | Event::IotaTrade { .. }) => {
+                if let Some(fill) = BondFill::of(t, e) {
+                    self.bond_fills.push(fill);
+                }
+            }
+            // A fixing or a roll is said (review C3); the grid's `yours` holds the position.
+            Event::RateTrade {
+                line,
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                ..
+            } => {
+                let mine = match (aggressor, passive) {
+                    (Party::Player, _) => Some(*aggressor_side),
+                    (_, Party::Player) => Some(aggressor_side.opposite()),
+                    _ => None,
+                };
+                if let Some(side) = mine {
+                    let px = infl_core::spread_px_text(*px);
+                    let text = format!("{line} DONE with you: {side} {size_mm} at {px} bp");
+                    self.say(t, SquawkKind::Mine, text);
+                }
+            }
+            // shortcut: a switch is said, not listed with the bond fills (one bond a fill);
+            // list it there when the panel shows packages.
+            Event::SwitchTrade {
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                ..
+            } => {
+                let mine = match (aggressor, passive) {
+                    (Party::Player, _) => Some(*aggressor_side),
+                    (_, Party::Player) => Some(aggressor_side.opposite()),
+                    _ => None,
+                };
+                if let Some(side) = mine {
+                    let px = infl_core::spread_px_text(*px);
+                    let text = format!("switch DONE with you: {side} {size_mm} at {px} bp");
+                    self.say(t, SquawkKind::Mine, text);
+                }
+            }
             Event::CommandRejected { reason, .. } => {
                 self.say(t, SquawkKind::Error, format!("rejected: {reason}"));
             }
@@ -583,7 +799,7 @@ impl DeskView {
                     self.say(t, kind, line);
                 }
             }
-            e @ Event::SpreadTrade { .. } => {
+            e @ (Event::SpreadTrade { .. } | Event::FlyTrade { .. }) => {
                 if let Some(p) = PackagePrint::of(e) {
                     push_capped(&mut self.tape, p.tape(t), TAPE_CAP);
                     self.push_squawk(p.squawk(t));
@@ -787,6 +1003,39 @@ mod tests {
     }
 
     #[test]
+    fn a_release_is_announced_in_the_unit_of_its_kind() {
+        let said = |p: MacroPrint| {
+            let mut v = DeskView::default();
+            v.apply(&rec(Event::MacroRelease(p)));
+            v.squawk.back().unwrap().text.clone()
+        };
+        // The EA flash as it always read.
+        assert_eq!(
+            said(print(1.9)),
+            "EA flash HICP: 1.9% vs 1.7% exp. (prior 1.8%)"
+        );
+        let other = |kind, actual, consensus| MacroPrint {
+            id: "X".into(),
+            kind,
+            actual,
+            consensus,
+            prior: consensus,
+        };
+        assert_eq!(
+            said(other(PrintKind::EcbRate, 25.0, 0.0)),
+            "X: 25.0bp vs 0.0bp exp. (prior 0.0bp)"
+        );
+        assert_eq!(
+            said(other(PrintKind::EiaCrudeStocks, -2.1, 1.0)),
+            "X: -2.1mb vs 1.0mb exp. (prior 1.0mb)"
+        );
+        assert_eq!(
+            said(other(PrintKind::PmiCompositeFlash, 51.2, 50.5)),
+            "X: 51.2 vs 50.5 exp. (prior 50.5)"
+        );
+    }
+
+    #[test]
     fn macro_calendar_fills_in_on_release() {
         let mut v = DeskView::new([(SimTime(11 * SimTime::HOUR), print(f64::NAN))]);
         assert!(!v.calendar[0].released);
@@ -979,6 +1228,44 @@ mod tests {
             assert_eq!(l.legs.as_ref().map(|l| l.text.as_str()), Some(legs));
             assert!(v.tape.back().unwrap().mine);
         }
+    }
+
+    // 2·1706 − 1792 − 1680 = −60 eighths = −7.5 bp; 1706 = 213.250 bp, 1680 = 210.000 bp.
+    fn fly_package(aggressor: Party, passive: Party) -> Event {
+        Event::FlyTrade {
+            trade_id: 11,
+            fly: "2s5s10s".parse().unwrap(),
+            aggressor,
+            aggressor_side: Side::Buy,
+            passive,
+            passive_order: 5,
+            px: Bp8(-60),
+            size_mm: 20,
+            short_mm: 24,
+            long_mm: 5,
+            short_px: Bp8(1792),
+            belly_px: Bp8(1706),
+            long_px: Bp8(1680),
+        }
+    }
+
+    #[test]
+    fn fly_packages_print_on_the_tape_and_the_squawk() {
+        let mut v = DeskView::default();
+        v.apply(&rec(fly_package(Party::Player, Party::Dealer(2))));
+        let l = v.squawk.back().unwrap();
+        let mine = "2s5s10s DONE with you: BUY 20 at -7.500";
+        assert_eq!((l.kind, l.text.as_str()), (SquawkKind::Mine, mine));
+        let legs = "SELL 24 2y at 224.000, BUY 20 5y at 213.250, SELL 5 10y at 210.000";
+        assert_eq!(l.legs.as_ref().map(|l| l.text.as_str()), Some(legs));
+        let tape = v.tape.back().unwrap();
+        assert!(tape.mine && tape.what == Product::Fly("2s5s10s".parse().unwrap()));
+        let mut v = DeskView::default();
+        v.apply(&rec(fly_package(Party::Dealer(1), Party::Dealer(2))));
+        let l = v.squawk.back().unwrap();
+        let market = "2s5s10s lifted at -7.500, 20";
+        assert_eq!((l.kind, l.text.as_str()), (SquawkKind::Market, market));
+        assert!(!v.tape.back().unwrap().mine);
     }
 
     // Who they were makes no difference on the desk, and their legs are theirs.

@@ -32,6 +32,10 @@ about = "Couvrir avec une autre maturité, puis avec un spread."
 title = "Le flash HICP"
 about = "Quoi faire avant, pendant et après."
 
+[lessons.macro]
+title = "Un chiffre macro et le marché"
+about = "La carte d'un chiffre, son aperçu, la surprise en sd, la lecture croisée, sa ligne au bilan."
+
 [lessons.carry]
 title = "Carry et fixings"
 about = "En mots : ce que paie un swap, et ce que le simulateur laisse de côté."
@@ -48,7 +52,7 @@ about = "Comment un broker vérifie un prix avant d'en ouvrir un autre."
 basis = "simulator"
 quote = "The price a dealer pays / receives for inflation"
 also = ["shown and typed in bp, three decimals", "one eighth of a basis point"]
-text = "Le [[Bid / Offer|bid]] est le prix auquel un [[Dealer]] achète de l'inflation, l'offer celui auquel il en vend. Acheter, c'est payer le taux fixe et recevoir l'inflation. Les prix sont en points de base, au [[Eighth|huitième]] : `bid 10y 244.875 25` veut dire acheteur à deux cent quarante-quatre sept huitièmes pour vingt-cinq millions."
+text = "Le [[Bid / Offer|bid]] est le prix auquel un [[Dealer]] achète de l'inflation, l'offer celui auquel il en vend. Acheter, c'est payer le taux fixe et recevoir l'inflation. Les prix sont en points de base, au [[Eighth|huitième]] : `bid 10y {bid10} 25` veut dire acheteur du dix ans à ce prix, pour vingt-cinq millions."
 hint = "Lis, puis tape `suite`."
 
 [steps."ecran.voir"]
@@ -60,7 +64,7 @@ hint = "Tape `s`."
 basis = "simulator"
 quote = "What a trader says to take a called price: mine = I buy (lift), yours = I sell (hit)."
 also = ["mark = IDB mid excluding the player's own quotes"]
-text = "[[Mine / Yours|Mine]], c'est « j'achète à ton offer ». Achète dix millions de dix ans : `mine 10y 10`. Regarde ensuite ton [[PnL]] : tu as payé l'écart entre le mid et l'offer."
+text = "[[Mine / Yours|Mine]], c'est « j'achète à ton offer » : le mot qu'on lance au broker pour prendre le prix qu'il vient d'annoncer, avant qu'un autre le prenne. Achète dix millions de dix ans : `mine 10y 10`. Regarde ensuite ton [[PnL]] : tu as payé l'écart entre le mid et l'offer."
 hint = "Tape `mine 10y 10`. S'il n'y a plus d'offer, laisse passer une minute avec `w 1m`."
 
 [steps."ecran.yours"]
@@ -84,24 +88,24 @@ hint = "Lis, puis tape `suite`."
 
 [steps."risque.prendre"]
 basis = "method"
-text = "Prends une position, par exemple `mine 10y 10`."
+text = "Prends une position, pour voir ce que le risque mesure : par exemple `mine 10y 10`."
 hint = "`mine 10y 10` suffit."
 
 [steps."risque.voir"]
 basis = "method"
-text = "Ouvre ton risque : `r`. Chaque ligne est un [[Bucket]] : une maturité entre deux buckets est partagée entre ses deux voisins."
+text = "Ouvre ton risque : `r`. Chaque ligne est un [[Bucket]] : une maturité entre deux buckets est partagée entre ses deux voisins. On regroupe ainsi le risque parce que des maturités proches bougent presque ensemble."
 hint = "Tape `r`."
 
 [steps."risque.limites"]
 basis = "simulator"
 quote = "150k EUR/bp per bucket, 300k total, stop-loss 500k EUR, warn at 80%"
 also = ["reduce-only for the rest of the day"]
-text = "Tes [[Limit|limites]] : {bucket_limit} euros par point de base dans un bucket, {total_limit} au total, et un stop à {stop_loss} euros de perte. À {warn} % tu reçois un [[Warning]], à cent c'est un [[Breach]]. Au stop, c'est le [[Stop-out]] : tu ne peux plus que réduire, jusqu'à la fin de la journée."
+text = "Ta banque borne ce que tu peux porter, pour qu'une mauvaise journée reste petite. Tes [[Limit|limites]] : {bucket_limit} euros par point de base dans un bucket, {total_limit} au total, et un stop à {stop_loss} euros de perte. À {warn} % tu reçois un [[Warning]], à cent c'est un [[Breach]]. Au stop, c'est le [[Stop-out]] : tu ne peux plus que réduire, jusqu'à la fin de la journée."
 hint = "Lis, puis tape `suite`."
 
 [steps."risque.plat"]
 basis = "method"
-text = "Reviens à plat : ferme chaque ligne de ta position."
+text = "Reviens à plat : ferme chaque ligne de ta position. Sans avis sur le marché, ne rien porter est le plus sûr : chaque point de base qui passe se paie sur ce que tu gardes."
 hint = "`r` montre ce qui reste. Si tu es long de dix millions de dix ans : `yours 10y 10`."
 
 [steps."rfq.demande"]
@@ -118,8 +122,8 @@ hint = "Entrée avance jusqu'à la prochaine RFQ. `rfqs` montre celles qui sont 
 
 [steps."rfq.coter"]
 basis = "method"
-text = "Le client achète : tu vends, donc tu cotes au-dessus du [[Mid]]. Il vend : tu achètes, donc au-dessous. Regarde l'écran à côté de la demande et réponds, par exemple `q 12 244.875` pour la douze. Trop près du mid, tu travailles pour rien ; trop loin, un autre gagne."
-hint = "Le numéro de la RFQ est derrière le dièse. Si elle est passée, attends la suivante avec Entrée."
+text = "Le client achète : tu vends, donc tu cotes au-dessus du [[Mid]]. Il vend : tu achètes, donc au-dessous. Regarde l'écran à côté de la demande et réponds, par exemple `q {open_rfq} {rfq_quote}` : le prix que l'écran ferait au client. Trop près du mid, tu travailles pour rien ; trop loin, un autre gagne."
+hint = "Le numéro de la RFQ est derrière le dièse. Pour ne pas coter : `pass {open_rfq}`. Si elle est passée, attends la suivante avec Entrée."
 
 [steps."rfq.fin"]
 basis = "simulator"
@@ -188,7 +192,7 @@ hint = "Lis, puis tape `suite`."
 basis = "simulator"
 quote = "15k EUR/bp within 15 min of the flash"
 also = ["curve jump `κ(τ)·(actual − consensus)`", "an N-year ZC rate moves by ≈ p·s%/N"]
-text = "Au chiffre, seul l'écart au consensus déplace les prix, et il frappe surtout les maturités courtes. Ramène ton DV01 de 2y plus 5y sous {front} euros par point de base : c'est ce que ton [[Head of desk (HoD)|chef de desk]] accepte juste avant."
+text = "Au chiffre, seul l'écart au consensus, ce que le marché attendait, déplace les prix, et il frappe surtout les maturités courtes : une surprise s'y paie en une seconde, sans le temps de sortir. Ramène ton DV01 de 2y plus 5y sous {front} euros par point de base : c'est ce que ton [[Head of desk (HoD)|chef de desk]] accepte juste avant."
 hint = "`r` montre les buckets. Vends ou achète du court jusqu'à passer dessous."
 
 [steps."flash.retirer"]
@@ -211,13 +215,58 @@ hint = "Lis, puis tape `suite`."
 
 [steps."flash.revenir"]
 basis = "method"
-text = "Reviens dans le marché avec un [[Two-way]], plus large que d'habitude, autour du nouveau mid. La forme : `10y 208/212 10`."
+text = "Reviens dans le marché avec un [[Two-way]], plus large que d'habitude, autour du nouveau mid. Par exemple un point de base de plus de chaque côté de l'écran : `10y {wide_bid10}/{wide_offer10} 10`."
 hint = "Regarde `s`. S'il n'y a pas encore de prix, laisse passer une minute avec `w 1m`."
 
 [steps."flash.ranger"]
 basis = "method"
 text = "Retire ce qui te reste dans le marché : `cxl all`."
 hint = "Tape `cxl all`."
+
+[steps."macro.carte"]
+basis = "simulator"
+quote = "Its surprise is weighed against the usual surprise of its kind."
+also = ["no curve loading: the Brent path jumps by −0.4 % per sd at the print"]
+text = "Un [[Macro print|chiffre macro]] fait bouger la courbe par sa surprise : l'écart entre le chiffre et le consensus, ce que le marché attendait. Ouvre le panneau MACRO et clique sur le prochain chiffre, celui de {next_print} : sa carte donne le consensus, la surprise habituelle de ce genre de chiffre (sd), et ce que fait bouger une surprise d'un sd. Pour la plupart des chiffres, c'est le 1y et le 10y. Pour les stocks de brut, c'est le Brent : la courbe suit le pétrole, selon sa sensibilité au Brent."
+hint = "Si le panneau MACRO n'est pas à l'écran, le bouton « ouvrir MACRO » du bandeau l'ouvre. Clique ensuite sur la ligne du prochain chiffre : sa carte s'ouvre."
+
+[steps."macro.fil"]
+basis = "simulator"
+quote = "a preview gives the consensus, never the actual"
+text = "Avant le chiffre, le [[Generated wire|fil généré]] en donne un aperçu dans le panneau NEWS : le consensus et le chiffre précédent, jamais le résultat. Ouvre-le et cherche l'aperçu du chiffre de {next_print}."
+hint = "Clique sur le bouton « ouvrir NEWS » du bandeau."
+
+[steps."macro.couper"]
+basis = "simulator"
+quote = "also before every importance-3 macro print"
+also = ["an N-year ZC rate moves by ≈ p·s%/N"]
+text = "Au chiffre, la courbe saute en une seconde, surtout sur les maturités courtes : pas le temps de sortir. Avant les chiffres les plus importants, ton [[Head of desk (HoD)|chef de desk]] veut ton DV01 de 2y plus 5y sous {front} euros par point de base. Prends l'habitude avant chaque chiffre."
+hint = "`r` montre les buckets. Vends ou achète du court jusqu'à passer dessous."
+
+[steps."macro.sortie"]
+basis = "simulator"
+quote = "Every macro print pulls quotes"
+text = "Avance jusqu'au chiffre : `until {next_print}`, en t'arrêtant pour les RFQ si tu veux. Regarde l'écran juste avant : les [[Dealer|dealers]] retirent leurs prix, l'écran se vide, puis la courbe saute."
+hint = "Répète `until {next_print}` : l'attente s'arrête à chaque RFQ."
+
+[steps."macro.lire"]
+basis = "simulator"
+quote = "z = (actual − consensus)/sd_k clipped to ±4"
+also = ["other macro funds chase the realised move for 30 / 10 min", "no curve loading: the Brent path jumps by −0.4 % per sd at the print"]
+text = "Sur la carte, la surprise est maintenant en sd : l'écart au consensus divisé par la surprise habituelle de ce genre de chiffre. Le saut vaut cette surprise fois le mouvement par sd de la carte : celui de chaque maturité, ou pour les stocks de brut, celui du Brent, que la courbe suit ensuite. Compare avec l'écran : il peut aller plus loin, des clients suivent le mouvement un moment."
+hint = "Lis, puis tape `suite`."
+
+[steps."macro.read_across"]
+basis = "simulator"
+quote = "It counts once: what the national print moved, the flash no longer moves."
+also = ["The flash's surprise is measured from it."]
+text = "Un flash national sorti avant le [[Flash|flash]] de la zone euro du même mois en dit déjà une partie : c'est la [[Read-across|lecture croisée]]. Le consensus du flash devient le [[Effective consensus|consensus effectif]], et sa surprise se mesure à partir de lui : ce que le chiffre national a fait bouger ne bouge pas deux fois. La carte du flash donne ce consensus effectif."
+hint = "Lis, puis tape `suite`."
+
+[steps."macro.debrief"]
+basis = "method"
+text = "À la clôture, tape `debrief` : le bilan de la journée a une ligne par chiffre macro, avec sa surprise, le saut que le jeu a appliqué, le mouvement de l'écran et ce que tu portais. Trouve celle du chiffre que tu as regardé."
+hint = "La journée doit être finie : `x60` va plus vite. Puis tape `debrief`."
 
 [steps."carry.indice"]
 basis = "convention"
@@ -272,7 +321,7 @@ hint = "Tape `until {next_auction}` : l'attente s'arrête à chaque RFQ."
 [steps."enchere.sombre"]
 basis = "simulator"
 quote = "Dark: nothing of the interests is shown. Flashing: the lines with interest flash."
-text = "Deux sortes : sombre, rien ne se voit des intérêts ; flash, les lignes qui en portent [[Flashing|clignotent]], sans côté ni taille. Sombre, tu ne montres rien et tu n'apprends rien ; flash, tu sais où il y a quelqu'un, et les autres savent que tu es là."
+text = "Deux sortes : sombre, rien ne se voit des intérêts ; [[Platform|flash]], les lignes qui en portent [[Flashing|clignotent]], sans côté ni taille. Sombre, tu ne montres rien et tu n'apprends rien ; [[Platform|flash]], tu sais où il y a quelqu'un, et les autres savent que tu es là."
 hint = "Lis, puis tape `suite`."
 
 [steps."enchere.interet"]
@@ -307,15 +356,15 @@ hint = "Lis, puis tape `suite`."
 
 [steps."courtiers.donner"]
 basis = "method"
-text = "Donne un prix à un [[Broker]] : un bid un huitième au-dessus du meilleur, ou une offer un huitième au-dessous. La forme : `show 10y 245.125 bid 25`, ou `show 10y 245.125 bid 25 @2` pour le deuxième broker."
-hint = "Regarde le meilleur bid et la meilleure offer du dix ans, puis par exemple `show 10y 245.125 bid 25` avec le prix du moment."
+text = "Donne un prix à un [[Broker]] : un bid un huitième au-dessus du meilleur, ou une offer un huitième au-dessous. La forme : `show 10y {better10} bid 25`, ou `show 10y {better10} bid 25 @2` pour le deuxième broker."
+hint = "Regarde le meilleur bid et la meilleure offer du dix ans, puis par exemple `show 10y {better10} bid 25`."
 
 [steps."courtiers.suite"]
 basis = "simulator"
 quote = "any other is opened at once and kills nothing"
 also = ["10 s after a repeat to say private or spin, then private", "To take back a price given to a broker and not shown yet."]
 text = "Laisse venir la réponse. Ton prix est ouvert tout de suite s'il ne demande pas de [[Check]] ; sinon on traite avec toi, on te dit [[Repeat]], ou il est ouvert faute de réponse. Tant qu'il n'est pas montré, tu peux le [[Withdraw|reprendre]]."
-hint = "Laisse passer quelques secondes. Après un repeat : `spin 4` l'ouvre, `private 4` n'en montre rien, avec le numéro de ton prix."
+hint = "Laisse passer quelques secondes. Après un repeat : `spin 4` l'ouvre, `private 4` n'en montre rien, avec le numéro de ton prix. Avant, `withdraw 4` le reprend."
 
 [steps."courtiers.check"]
 basis = "simulator"
@@ -334,6 +383,455 @@ basis = "simulator"
 quote = "or \"spin\" (the bid is opened to the market)"
 text = "L'acheteur choisit : son bid n'était que pour cette offer, et rien n'est montré ; ou « [[Spin]] », et le bid est ouvert à tout le marché."
 hint = "Lis, puis tape `suite`."
+
+# ---------- the tutorial: chapters of the course only ----------
+
+[lessons.premiers]
+title = "Premiers pas"
+about = "Pour qui n'a jamais traité l'inflation : ce qui s'échange, un prix, un achat, une revente, et le PnL qui suit. Déjà trader ? Passe ce chapitre."
+
+[lessons.bureau]
+title = "Le bureau"
+about = "Où regarder, où taper, et comment régler l'allure du marché."
+
+[lessons.ordres]
+title = "Laisser des ordres"
+about = "Un bid ou une offer qui attend, un two-way, et comment les retirer."
+
+[lessons.spreads]
+title = "Les spreads ZC"
+about = "Traiter la pente entre deux maturités en une seule fois."
+
+[lessons.encheres]
+title = "Les enchères simples"
+about = "Le panneau des enchères, et les enchères sans plateforme."
+
+[lessons.couleur]
+title = "Couleur et work-ups"
+about = "Demander ce qui se passe à un courtier, et en reprendre après un trade."
+
+[lessons.voix]
+title = "La voix des courtiers"
+about = "Entendre les appels, changer de langue, couper le son."
+
+[lessons.flies]
+title = "Les flies"
+about = "Traiter la courbure : un ventre contre ses deux ailes, en lots."
+
+[lessons.linkers]
+title = "L'inflation française et les linkers"
+about = "Les swaps sur l'inflation française, les obligations indexées et leurs points morts."
+
+[lessons.outils]
+title = "Les autres panneaux"
+about = "PnL, livre, nouvelles, fiches, obligations, mathématiques, guide."
+
+[lessons.cloture]
+title = "La clôture et le débrief"
+about = "Finir la journée et relire ce qui s'est passé."
+
+[steps."premiers.bienvenue"]
+basis = "method"
+text = "Bienvenue. Ce bandeau te guide pas à pas : la flèche montre où regarder, le reste de l'écran s'assombrit. Quand une étape se lit, clique sur « suite » ; quand elle demande un geste, fais-le et le bandeau avance seul. Le marché attend pendant que tu lis. Ce chapitre montre le métier en quatre gestes : comprendre ce qui s'échange, lire un prix, acheter, revendre."
+hint = "Clique sur « suite », à droite du bandeau."
+
+[steps."premiers.swap"]
+basis = "convention"
+quote = "single exchange at maturity: inflation leg N·(I_end/I_base − 1) against fixed leg N·((1 + K)^N − 1)"
+also = ["Pay fixed, receive inflation: long inflation."]
+source = "ISDA 2008 Inflation Derivatives Definitions"
+text = "Ce qui s'échange ici, c'est un [[Swap ZC|swap d'inflation]] : un pari entre deux parties sur la hausse des prix dans la zone euro. À l'échéance, dans dix ans par exemple, l'une paie un taux fixe convenu le jour du trade, l'autre paie l'inflation vraiment constatée, et seul l'écart change de mains. Acheter, c'est payer le fixe et recevoir l'inflation : tu gagnes si les prix montent plus vite que ce taux."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."premiers.prix"]
+basis = "simulator"
+quote = "The price a dealer pays / receives for inflation"
+also = ["shown and typed in bp, three decimals"]
+text = "Le prix d'un swap est ce taux fixe, écrit en [[Point de base|points de base]] : cent points de base font un pour cent par an. Chaque ligne de RUNS est une [[Maturité|maturité]] ; celle du 10y dure dix ans. L'[[Bid / Offer|offer]], pointée par la flèche, est le taux auquel tu peux acheter tout de suite ; le bid, à sa gauche, celui auquel tu peux vendre. L'offer est toujours au-dessus : l'écart entre les deux est le prix de l'immédiateté."
+hint = "Regarde le bid et l'offer du 10y, puis clique sur « suite »."
+
+[steps."premiers.euros"]
+basis = "simulator"
+quote = "linear: PV01 per mm from the full pricer at the open × move in bp"
+text = "Une taille se dit en millions d'euros. Sur dix millions de 10y, chaque point de base vaut environ {dv_ten} euros : si tu achètes et que le taux monte d'un point de base, tu gagnes ce montant ; s'il baisse d'autant, tu le perds. Ce montant s'appelle le [[DV01]] : c'est la mesure de ton risque."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."premiers.acheter"]
+basis = "method"
+text = "Achète dix millions de 10y à l'offer : `lift 10y 10`, puis valide. Pas besoin de tout taper : écris « li » dans la barre de commande, Tab complète en lift, puis la barre propose la maturité et la taille. Lift veut dire « je lève l'offer » : tu paies le prix le plus haut parce que tu achètes tout de suite, sans attendre qu'un vendeur vienne à toi."
+hint = "La ligne du 10y doit montrer plus dix. D'où tu en es, tape `{to_ten}` puis valide. S'il n'y a plus d'offer, laisse passer une minute."
+
+[steps."premiers.position"]
+basis = "method"
+text = "Ta [[Position|position]] apparaît dans RUNS, sur la ligne du 10y, dans la colonne pos à gauche du bid pointé : plus dix, pour dix millions achetés. Tu es [[Long / Court|long]] d'inflation : tu gagnes si le taux du 10y monte, tu perds s'il baisse."
+hint = "Regarde ta position sur la ligne du 10y, puis clique sur « suite »."
+
+[steps."premiers.pnl"]
+basis = "simulator"
+quote = "mark = IDB mid excluding the player's own quotes"
+text = "Ton [[PnL]], ton résultat en euros, est dans le panneau PnL et en haut, à droite de l'heure. Il est déjà un peu négatif. Ta position se compte au [[Mid|mid]], le milieu entre le bid et l'offer, et tu as payé l'offer : en entrant, tu as laissé la moitié de la [[Largeur|largeur]]. Pour gagner, il faut que le marché monte de plus que ça."
+hint = "Regarde ton PnL, puis clique sur « suite »."
+
+[steps."premiers.sortir"]
+basis = "method"
+text = "Revends ces dix millions au bid : `hit 10y 10`. Si rien n'a bougé, l'aller-retour t'a coûté toute la largeur, payée à ceux qui avaient laissé ces prix. C'est leur métier, et bientôt le tien : laisser des prix que les autres viennent prendre."
+hint = "Pour finir à plat, tape {flatten} ; valide chaque commande."
+
+[steps."premiers.suite"]
+basis = "method"
+text = "C'est le métier en petit : un prix, un trade, un risque, un résultat. Les chapitres suivants font le tour du bureau, puis montrent comment laisser des prix, mesurer ton risque et coter les clients. Un mot inconnu ? Le glossaire du GUIDE l'explique, et le panneau MATHS refait les calculs avec les prix de l'écran."
+hint = "Clique sur « suite » pour passer au chapitre suivant."
+
+[steps."bureau.bienvenue"]
+basis = "method"
+text = "Bienvenue au desk. Ce bandeau te guide pas à pas : il dit quoi regarder et quoi faire. La flèche montre l'endroit, le reste de l'écran est assombri. Quand une étape se lit, clique sur « suite » ; quand elle demande d'agir, fais-le et le bandeau avance tout seul. Le marché est en pause pendant que tu lis."
+hint = "Clique sur « suite », à droite du bandeau."
+
+[steps."bureau.horloge"]
+basis = "method"
+text = "En haut, l'heure du marché et son allure : `x1` est le temps réel. LIVE veut dire que le marché tourne, PAUSED qu'il attend. Plus loin sur la ligne : ton [[PnL]] et les messages de ton chef."
+hint = "Regarde l'heure en haut, puis clique sur « suite »."
+
+[steps."bureau.commande"]
+basis = "method"
+text = "En bas, la barre de commande. Tout ce que tu envoies au marché s'y tape, puis se valide au clavier. Tape le début d'un mot : la barre propose la suite, Tab la complète, les flèches choisissent dans la liste. Ce qu'elle répond s'affiche juste à côté : vert, c'est passé ; rouge, c'est refusé et rien n'est parti."
+hint = "Clique dans la barre pour y écrire, puis clique sur « suite »."
+
+[steps."bureau.vite"]
+basis = "method"
+text = "Une journée de marché est longue, et ses heures calmes passent vite en accéléré. Accélère le marché : tape `x10` dans la barre de commande et valide. `x1` remet le temps réel ; on peut aller jusqu'à `x60`. Le marché ralentit tout seul autour d'un [[Print|chiffre]] publié ou d'une [[Auction|enchère]], pour que tu ne les manques pas."
+hint = "Tape `x10` puis valide."
+
+[steps."bureau.pause"]
+basis = "method"
+text = "Mets le marché en pause : `pause`. En pause, aucun ordre ne part : la barre te le dit."
+hint = "Tape `pause` puis valide."
+
+[steps."bureau.reprendre"]
+basis = "method"
+text = "Relance-le : `go`. La barre d'espace fait la même chose quand la barre de commande est vide."
+hint = "Tape `go` puis valide."
+
+[steps."bureau.runs"]
+basis = "method"
+text = "Le panneau RUNS est l'écran des [[Dealer|dealers]] : une ligne par maturité, avec le meilleur [[Bid / Offer|bid]], la meilleure offer, le [[Mid]] et ta position. Une étoile après la maturité veut dire qu'un de tes ordres y attend."
+hint = "Regarde le panneau éclairé, puis clique sur « suite »."
+
+[steps."bureau.prix"]
+basis = "method"
+text = "Voici le bid du 10y : le prix auquel tu peux vendre tout de suite. Un clic sur un prix prépare la ligne dans la barre de commande, sans rien envoyer : tu relis, tu changes la taille, puis tu valides."
+hint = "Regarde le prix pointé par la flèche, puis clique sur « suite »."
+
+[steps."bureau.idb"]
+basis = "method"
+text = "Le panneau IDB montre la profondeur d'une maturité chez l'[[IDB]] : tous les prix des deux côtés, avec leurs tailles, pas seulement le meilleur. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir IDB » du bandeau."
+
+[steps."bureau.profondeur"]
+basis = "method"
+text = "En haut les bids, en face les offers, le meilleur en premier. Plus un prix est loin du meilleur, plus il faut traiter gros pour l'atteindre. Un clic sur une maturité du panneau RUNS change la ligne montrée ici."
+hint = "Regarde la profondeur, puis clique sur « suite »."
+
+[steps."bureau.grille"]
+basis = "method"
+text = "La grille des [[Broker|brokers]] montre les mêmes maturités telles que chaque broker les voit. Ouvre-la avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir BROKER GRID » du bandeau."
+
+[steps."bureau.blotter"]
+basis = "method"
+text = "Le BLOTTER tient trois listes : les [[RFQ]] qui te sont adressées, tes ordres qui attendent, tes trades. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir BLOTTER » du bandeau."
+
+[steps."bureau.chef"]
+basis = "method"
+text = "Ton [[Head of desk (HoD)|chef de desk]] t'écrit dans ce panneau : un avertissement quand tu approches d'une [[Limit|limite]] de risque, une consigne avant un [[Print|chiffre]]. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir HoD CHAT » du bandeau."
+
+[steps."bureau.ack"]
+basis = "method"
+text = "Quand tu as lu ses messages, dis-le : `ack`. Le compteur à côté du titre du panneau revient à zéro."
+hint = "Tape `ack` puis valide."
+
+[steps."bureau.squawk"]
+basis = "method"
+text = "Le [[Squawk]] écrit ce que disent les brokers, au fil de l'eau, et les réponses du desk. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir SQUAWK » du bandeau."
+
+[steps."bureau.aide"]
+basis = "method"
+text = "Si tu oublies une commande, `help` écrit toutes les formes dans le squawk."
+hint = "Tape `help` puis valide."
+
+[steps."bureau.panneaux"]
+basis = "method"
+text = "Le menu Panels ouvre n'importe quel panneau. Un clic droit sur l'onglet d'un panneau le duplique ou le détache dans sa propre fenêtre ; on glisse les onglets pour ranger le bureau."
+hint = "Regarde le menu Panels, en haut à gauche, puis clique sur « suite »."
+
+[steps."bureau.espaces"]
+basis = "method"
+text = "Le menu Workspace change tout le bureau d'un coup : un rangement pour faire le marché, un autre pour les courtiers, et ceux que tu enregistres."
+hint = "Regarde le menu Workspace, puis clique sur « suite »."
+
+[steps."bureau.reglages"]
+basis = "method"
+text = "Settings règle l'apparence, les raccourcis du clavier, les astuces et la voix."
+hint = "Regarde Settings, puis clique sur « suite »."
+
+[steps."ordres.poser"]
+basis = "method"
+text = "Prendre un prix coûte la largeur ; en laisser un, c'est attendre qu'un autre vienne le prendre et gagner cet écart à sa place. Un ordre peut donc attendre dans le marché. Laisse un bid un peu sous le meilleur bid du 10y, par exemple `bid 10y {under10} 25` ; une offer se dit `offer 10y {over10} 25`. Un bid au-dessus de la meilleure offer traiterait tout de suite."
+hint = "Clique sur le bid du 10y : la ligne se prépare, baisse un peu le prix, puis valide."
+
+[steps."ordres.voir"]
+basis = "method"
+text = "Tes ordres sont dans le BLOTTER, onglet Orders, chacun avec son numéro. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir BLOTTER » du bandeau."
+
+[steps."ordres.annuler"]
+basis = "method"
+text = "Retire ton ordre : `cxl 7` avec son numéro, ou tous d'un coup avec `cxl all`."
+hint = "Tape `cxl all` puis valide."
+
+[steps."ordres.deux"]
+basis = "method"
+text = "Un [[Two-way]] est un bid et une offer d'un coup, sur la même maturité. C'est le geste du market maker : acheteur et vendeur à la fois, il gagne la largeur quand un vendeur puis un acheteur passent. La forme : `10y {under10}/{over10} 25`, autour du mid."
+hint = "Regarde le bid et l'offer du 10y, puis tape un two-way un peu plus large qu'eux."
+
+[steps."ordres.ranger"]
+basis = "method"
+text = "Retire ce qui reste : `cxl all`. Un ordre oublié peut traiter quand tu ne regardes plus."
+hint = "Tape `cxl all` puis valide."
+
+[steps."ordres.trades"]
+basis = "method"
+text = "L'onglet Trades du BLOTTER garde chacun de tes trades : l'heure, le sens, le prix, la taille, et avec qui. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir BLOTTER » du bandeau."
+
+[steps."spreads.panneau"]
+basis = "method"
+text = "Le panneau SPREADS montre les [[Spread|spreads]] entre deux maturités, les [[Fly|flies]] et les [[Forward|forwards]] tirés de l'écran, et les spreads ZC qu'on peut traiter. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir SPREADS / FWD » du bandeau."
+
+[steps."spreads.prix"]
+basis = "method"
+text = "Le prix du 5s10s est le 10y moins le 5y, en points de base. L'acheter, c'est être long du 10y et court du 5y, la taille étant celle du 10y : tu traites la pente, pas le niveau."
+hint = "Regarde la ligne 5s10s, puis clique sur « suite »."
+
+[steps."spreads.traiter"]
+basis = "method"
+text = "Traite un petit spread : `lift 5s10s 10` pour l'acheter, `hit 5s10s 10` pour le vendre. Les deux jambes partent ensemble."
+hint = "Tape `lift 5s10s 10` puis valide."
+
+[steps."spreads.ordres"]
+basis = "method"
+text = "Un spread se laisse aussi en ordre : `bid 5s10s {bid5s10s} 25`, `offer 5s10s {offer5s10s} 25`, ou les deux, `5s10s {bid5s10s}/{offer5s10s} 25`, ici aux prix du broker. Le prix peut être négatif quand la courbe s'inverse."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."spreads.matrice"]
+basis = "method"
+text = "La MATRIX croise toutes les maturités : chaque case est un spread entre une ligne et une colonne. Ouvre-la avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir MATRIX » du bandeau."
+
+[steps."spreads.plat"]
+basis = "method"
+text = "Avant la suite, remets ton risque à plat : traite dans l'autre sens ce que tu portes, maturité par maturité."
+hint = "Regarde le DV01 de chaque bucket et traite dans l'autre sens, par exemple `hit 5s10s 10` si tu as acheté le spread."
+
+[steps."encheres.panneau"]
+basis = "method"
+text = "Le panneau AUCTIONS donne les [[Platform|plateformes]] du jour, leurs heures et leurs lignes, et le [[Board|tableau]] des axes. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir AUCTIONS » du bandeau."
+
+[steps."encheres.simples"]
+basis = "method"
+text = "Sans plateformes, une case de l'écran de départ, le broker tient quatre [[Auction|enchères]] simples où tout le monde est invité. On y poste un [[Interest|intérêt]] avec `int 10y buy 25`, on le retire avec `pull 10y`, ou tous avec `pull all`. Une fenêtre s'ouvre alors au-dessus du bureau."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."couleur.panneau"]
+basis = "method"
+text = "Le panneau BROKERS garde ta conversation avec chaque [[Broker]] : tes prix montrés, ses questions, ses réponses. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir BROKERS » du bandeau."
+
+[steps."couleur.demander"]
+basis = "method"
+text = "Demande la [[Colour|couleur]] à un broker : `ask 10y`, ou `ask 10y @2` pour le deuxième. Il dit ce qu'il voit, sans nom, et ça ne t'engage à rien."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."couleur.workup"]
+basis = "method"
+text = "Après un trade à l'écran vient parfois un [[Work-up]] : chacun peut en reprendre au même prix, à son tour. `more 25` en reprend, `no` n'en veut plus, `in` demande à être le prochain. La question s'affiche au-dessus de la barre de commande."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."voix.appels"]
+basis = "method"
+text = "Les brokers parlent : chaque appel est dit à voix haute et écrit dans le squawk, éclairé ici."
+hint = "Regarde le squawk, puis clique sur « suite »."
+
+[steps."voix.langue"]
+basis = "method"
+text = "Change la langue des appels : `voice en` pour l'anglais, `voice fr` pour le français."
+hint = "Tape `voice en` puis valide."
+
+[steps."voix.muet"]
+basis = "method"
+text = "`mute` coupe le son, `unmute` le remet ; le squawk écrit toujours tout. Une touche, à choisir dans Settings, te laisse parler aux brokers en la tenant enfoncée."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."flies.panneau"]
+basis = "simulator"
+quote = "buy = long the belly, short both wings"
+text = "Sous les spreads, le panneau SPREADS montre les [[Fly|flies]] que le broker cote : 2s5s10s et 5s10s30s. Le prix d'un 5s10s30s est deux fois le 10y, moins le 5y et le 30y, en points de base ; il peut être négatif. L'acheter, c'est être long du ventre, le 10y, et court des deux ailes."
+hint = "Regarde les lignes des flies dans SPREADS, puis clique sur « suite »."
+
+[steps."flies.lots"]
+basis = "simulator"
+quote = "every fly order, the dealers' too, in whole lots of 10mm of the belly"
+also = ["each wing half the belly's DV01"]
+text = "La taille d'une fly est celle de son ventre, et chaque aile porte la moitié de son DV01. Elle se traite en lots entiers de dix millions de ventre, ordres et exécutions."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."flies.traiter"]
+basis = "method"
+text = "Achète un lot de la fly : `lift 5s10s30s 10`. `hit 5s10s30s 10` la vendrait. Les trois jambes partent ensemble, et ta position apparaît sur le 5y, le 10y et le 30y."
+hint = "Tape `lift 5s10s30s 10` puis valide."
+
+[steps."flies.ordres"]
+basis = "method"
+text = "Une fly se laisse aussi en ordre, aux prix du broker : `bid 5s10s30s {bid5s10s30s} 10`, `offer 5s10s30s {offer5s10s30s} 10`, ou les deux, `5s10s30s {bid5s10s30s}/{offer5s10s30s} 10`. Un clic sur un prix de fly dans SPREADS prépare la ligne."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."flies.plat"]
+basis = "method"
+text = "Remets ton risque à plat : revends d'abord la fly, `hit 5s10s30s 10`, puis solde ce qui reste, maturité par maturité."
+hint = "Regarde le DV01 de chaque bucket et traite dans l'autre sens."
+
+[steps."linkers.francais"]
+basis = "simulator"
+quote = "listed 2y 5y 10y 15y 20y 30y"
+text = "Sous les swaps de la zone euro, RUNS montre l'inflation française : ses swaps zéro coupon, de fr2y à fr30y, et à chaque maturité son [[Spread|spread]] contre la zone euro, frea, en points de base, le français moins l'européen. La ligne éclairée est le 10y français."
+hint = "Regarde la section française de RUNS, puis clique sur « suite »."
+
+[steps."linkers.fr_traiter"]
+basis = "method"
+text = "Achète dix millions de 10y français : `lift fr10y 10`. `hit frea10y 10` vendrait le spread : court du français, long de l'européen, deux jambes de même nominal. Ta position apparaît dans ton risque, où le DV01 par indice sépare l'indice européen du français."
+hint = "Tape `lift fr10y 10` puis valide."
+
+[steps."linkers.fr_ordres"]
+basis = "method"
+text = "Un ordre s'écrit aux prix de l'écran : `bid fr10y {bidfr10y} 10`, ou les deux côtés, `fr10y {bidfr10y}/{offerfr10y} 10` ; le spread de même, `frea10y {bidfrea10y}/{offerfrea10y} 10`. Un clic sur un prix de RUNS prépare la ligne."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."linkers.feuille"]
+basis = "simulator"
+quote = "read only, synthetic levels of"
+text = "Le panneau BONDS montre en haut les écrans des [[Linker|linkers]] : chacun en rendement réel, et son [[Breakeven|point mort]] cash en points de base. Ceux-là se traitent. En dessous, la feuille calcule le reste à partir des swaps de l'écran ; elle se lit seulement, et ses niveaux sont synthétiques. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir BONDS » du bandeau."
+
+[steps."linkers.obligations"]
+basis = "simulator"
+quote = "linkers in real yield and cash breakevens in bp, both on the quarter of a bp"
+text = "Un linker se traite par son code, en rendement réel, au quart de point de base. Achète dix millions de la ligne éclairée : `lift DBRI33 10` prend l'offre, le rendement le plus bas. Ta position et son DV01 apparaissent dans ton risque, sous les obligations."
+hint = "Tape `lift DBRI33 10` puis valide."
+
+[steps."linkers.point_mort"]
+basis = "method"
+text = "Son point mort se traite sur la même ligne, avec le suffixe du point mort : `hit DBRI33BE 10` le vend, court du linker et long de son comparable nominal. Un ordre se laisse aux prix de l'écran, `bid DBRI33BE {bidDBRI33BE} 10`. Un clic sur un prix de BONDS prépare la ligne."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."linkers.plat"]
+basis = "method"
+text = "Remets ton risque à plat : revends le 10y français, `hit fr10y 10`, et le linker, `hit DBRI33 10`. Le DV01 par bucket compte les swaps ; les obligations ont leurs lignes à part dans ton risque."
+hint = "Regarde le DV01 de chaque bucket et traite dans l'autre sens."
+
+[steps."outils.pnl"]
+basis = "method"
+text = "Le panneau PnL suit ton [[PnL]] au mid et ton [[Exit PnL|PnL de sortie]], ce que tu aurais en sortant tout de suite. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir PnL » du bandeau."
+
+[steps."outils.livre"]
+basis = "method"
+text = "Le BOOK détaille ce que tu tiens, ligne par ligne, avec ton prix moyen et tes notes. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir BOOK » du bandeau."
+
+[steps."outils.activite"]
+basis = "method"
+text = "Le panneau ACTIVITY raconte la journée : tes ordres, tes trades, ce qui a été refusé et pourquoi. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir ACTIVITY » du bandeau."
+
+[steps."outils.macro"]
+basis = "method"
+text = "Le panneau MACRO donne le calendrier des chiffres du jour, avec le consensus. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir MACRO » du bandeau."
+
+[steps."outils.news"]
+basis = "method"
+text = "Le panneau NEWS déroule les dépêches du jour. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir NEWS » du bandeau."
+
+[steps."outils.brent"]
+basis = "method"
+text = "Le panneau BRENT suit le pétrole, qui pèse sur l'inflation courte. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir BRENT » du bandeau."
+
+[steps."outils.fiches"]
+basis = "method"
+text = "Les SHEETS sont les fiches des instruments : comment chacun est calculé et coté. Ouvre-les avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir SHEETS » du bandeau."
+
+[steps."outils.bonds"]
+basis = "method"
+text = "Le panneau BONDS montre les obligations d'État du jour, en lecture seule. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir BONDS » du bandeau."
+
+[steps."outils.saison"]
+basis = "method"
+text = "Le panneau de la saisonnalité montre les douze facteurs saisonniers de la courbe, ce que l'indice doit gagner chaque mois et, pour chaque obligation qui suit l'indice, l'inflation que son prix suppose, lue telle quelle puis sans la saison. La leçon Saison du panneau MATHS explique ces chiffres. Ouvre-le avec le bouton du bandeau."
+hint = "Clique dans le bandeau sur le bouton qui ouvre la saisonnalité."
+
+[steps."outils.maths"]
+basis = "method"
+text = "Le panneau MATHS explique les calculs de la courbe, avec une calculette et des exercices. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir MATHS » du bandeau."
+
+[steps."outils.guide"]
+basis = "method"
+text = "Le GUIDE garde les leçons à refaire, les objectifs du jour avec leurs points, et le glossaire de chaque mot. Ouvre-le avec le bouton du bandeau."
+hint = "Clique sur le bouton « ouvrir GUIDE » du bandeau."
+
+[steps."cloture.attendre"]
+basis = "method"
+text = "Laisse le marché aller jusqu'à la clôture, à {close}. `x60` va le plus vite possible."
+hint = "Tape `x60` puis valide, et attends."
+
+[steps."cloture.debrief"]
+basis = "method"
+text = "Le marché est fermé. Ouvre le débrief : `debrief`."
+hint = "Tape `debrief` puis valide."
+
+[steps."cloture.lire"]
+basis = "method"
+text = "Le débrief rejoue ta journée : ton PnL et d'où il vient, chaque trade, ce que tu as payé de bid/offer, et ce que les autres ont fait. Prends le temps de le parcourir."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."cloture.retour"]
+basis = "method"
+text = "Reviens au bureau : `desk`. Le débrief reste à un mot de là tant que la fenêtre est ouverte."
+hint = "Tape `desk` puis valide."
+
+[steps."cloture.fin"]
+basis = "method"
+text = "Le tutoriel est fini. Le bouton de nouvelle partie, en haut à gauche, ramène à l'écran de départ : choisis tes heures, ta banque, ton allure, et joue."
+hint = "Clique sur « suite » pour finir le tutoriel."
+
+[steps."enchere.questions"]
+basis = "method"
+text = "Ton axe a un numéro sur le tableau : `axe off 1` le retire. Quand un dealer pose une question, tu as quelques secondes : `axe quote 4 {bid10}` lui donne un prix, `axe deal 4` traite à son prix, `axe pass 4` ne répond pas."
+hint = "Lis, puis clique sur « suite »."
+
+[steps."courtiers.repondre"]
+basis = "method"
+text = "Quand c'est ton ordre qui est checké, réponds vite : `deal 4` traite au prix montré, `repeat 4` garde ton ordre sans traiter. S'il n'y a qu'un check ouvert, `mine` ou `yours` suffit. La question s'affiche au-dessus de la barre de commande."
+hint = "Lis, puis clique sur « suite »."
 
 # ---------- tips ----------
 # Same rules as the steps. `situation`: what you see; `reflex`: what a market maker asks first;
@@ -742,7 +1240,7 @@ desk = "laisse passer une minute, puis ouvre celui de l'[[IDB]], le panneau RUNS
 
 [[desk]]
 terminal = "Tape `s`."
-desk = "Le bouton « ouvrir l'écran » met le panneau devant."
+desk = "Le bouton « ouvrir RUNS / CURVE » du bandeau met le panneau devant."
 
 [[desk]]
 terminal = "S'il n'y a plus d'offer, laisse passer une minute avec `w 1m`."
@@ -754,7 +1252,7 @@ desk = "Ouvre ton risque : le panneau RISK."
 
 [[desk]]
 terminal = "Tape `r`."
-desk = "Le bouton « ouvrir le risque » met le panneau devant."
+desk = "Le bouton « ouvrir RISK » du bandeau met le panneau devant."
 
 [[desk]]
 terminal = "`r` montre ce qui reste."
@@ -852,21 +1350,14 @@ desk = "Ouvre le panneau RISK, puis"
 "lesson.begin" = "commencer"
 "lesson.again" = "refaire"
 "lesson.brokers" = "quand les courtiers seront actifs"
+"lesson.macro_late" = "trop tard dans la journée pour cette leçon : commence une nouvelle journée d'entraînement"
+"lesson.macro" = "à jouer sur la journée {day}, « macro prints » coché au démarrage"
 "lesson.step" = "étape {n} sur {total}"
 "lesson.next" = "suite"
 "lesson.skip" = "passer"
 "lesson.leave" = "quitter"
 "lesson.hint" = "Indice :"
 "lesson.words" = "Mots :"
-"look.screen" = "ouvrir l'écran"
-"look.risk" = "ouvrir le risque"
-"look.rfqs" = "ouvrir les RFQ"
-"look.orders" = "ouvrir les ordres"
-"look.glossary" = "ouvrir le glossaire"
-"look.auction" = "voir l'enchère"
-"look.messages" = "ouvrir les messages"
-"look.brokers" = "ouvrir les courtiers"
-"look.debrief" = "voir le débrief"
 "said.done" = "fait"
 "said.already" = "c'est déjà le cas"
 "said.skipped" = "étape passée"
@@ -928,6 +1419,27 @@ desk = "Ouvre le panneau RISK, puis"
 "maths.solution_is" = "Solution :"
 "maths.score" = "{right} justes sur {seen}, {run} de suite sur {goal}"
 "maths.mastered" = "maîtrisé"
+"coach.course" = "TUTORIEL · chapitre {chapter} sur {chapters}"
+"coach.lesson" = "LEÇON"
+"coach.chapters" = "chapitres"
+"coach.option" = "option"
+"coach.try" = "essayer"
+"coach.skip_chapter" = "passer ce chapitre"
+"coach.again" = "reprendre ce chapitre"
+"coach.skip_all" = "passer le tutoriel"
+"coach.sure" = "Passer tout le tutoriel ? Tu pourras le rejouer depuis l'écran de départ."
+"coach.yes" = "oui, passer"
+"coach.no" = "non, continuer"
+"coach.open" = "ouvrir {panel}"
+"coach.where" = "Pas à l'écran : {where}"
+"coach.where_panel" = "ouvre le panneau {panel} avec le bouton du bandeau ou le menu Panels."
+"coach.where_price" = "ouvre le panneau RUNS ou IDB, avec la maturité en vue."
+"coach.where_other" = "agrandis la fenêtre ou ramène le panneau dans la fenêtre principale."
+"coach.explore" = "Chapitre en option. Essaie-le, ou passe au suivant."
+"coach.maths" = "leçon : {lesson}"
+"coach.busy" = "Pendant le tutoriel, les leçons attendent : le bandeau mène la suite. Tu peux les reprendre une fois le tutoriel fini ou passé."
+"lesson.wait_price" = "(l'exemple attend un prix à l'écran)"
+"lesson.wait_rfq" = "Pas de RFQ ouverte pour l'instant : attends la suivante, elle arrive dans le BLOTTER. Ensuite tu la cotes."
 
 # ---------- glossary ----------
 # `context`: headword in CONTEXT.md.
@@ -1121,6 +1633,24 @@ context = "Print"
 text = "Une publication macro à heure prévue, avec son chiffre, le consensus et le précédent."
 
 [[glossary]]
+term = "Macro print"
+aliases = ["Chiffre macro"]
+context = "Macro print"
+text = "Une publication autre que le flash qui fait bouger la courbe quand l'option macro est cochée : HICP national ou définitif, CPI français, prix à la production, salaires, PMI, BCE, CPI américain, stocks de pétrole. Sa surprise se compare à la surprise habituelle de son genre."
+
+[[glossary]]
+term = "Effective consensus"
+aliases = ["Consensus effectif"]
+context = "Effective consensus"
+text = "Le consensus du flash une fois comptés les flashs nationaux du même mois sortis dans la journée : le consensus plus la part de chaque surprise nationale que le flash devrait reprendre. La surprise du flash se mesure à partir de lui."
+
+[[glossary]]
+term = "Read-across"
+aliases = ["Lecture croisée"]
+context = "Read-across"
+text = "Ce qu'un flash national dit du flash de la zone euro du même mois, avant sa sortie. Il compte une fois : ce que le chiffre national a fait bouger, le flash ne le refait pas bouger."
+
+[[glossary]]
 term = "Limit"
 aliases = ["Limite"]
 context = "Limit"
@@ -1251,6 +1781,26 @@ text = "Un groupe de maturités pour le risque ; chaque maturité est répartie 
 [[glossary]]
 term = "Mid"
 text = "Le milieu entre le meilleur bid et la meilleure offer des autres."
+
+[[glossary]]
+term = "Point de base"
+aliases = ["Points de base", "bp"]
+text = "Un centième de pour cent : cent points de base font un pour cent. Les prix d'inflation s'écrivent en points de base, au huitième près."
+
+[[glossary]]
+term = "Maturité"
+aliases = ["Maturités", "Tenor"]
+text = "La durée d'un swap, écrite en années : le 10y dure dix ans. Chaque maturité a sa ligne de prix."
+
+[[glossary]]
+term = "Position"
+aliases = ["Positions"]
+text = "Ce que tu as acheté moins ce que tu as vendu sur une ligne, en millions. À plat : rien d'ouvert."
+
+[[glossary]]
+term = "Long / Court"
+aliases = ["Long"]
+text = "Long d'inflation : tu as payé le fixe, tu gagnes si les taux montent. Court : tu as reçu le fixe, tu gagnes s'ils baissent."
 
 [[glossary]]
 term = "Largeur"
@@ -1508,6 +2058,12 @@ text = "Les nouvelles publiques du jour, à l'heure où elles étaient publiques
 term = "Desk talk"
 context = "Desk talk"
 text = "Une ligne du fil inventée pour le jeu, marquée comme telle."
+
+[[glossary]]
+term = "Generated wire"
+aliases = ["Fil généré"]
+context = "Generated wire"
+text = "Les dépêches que le jeu écrit à partir des chiffres et des moteurs du jour, les mêmes pour la même graine : avant-premières, résultats, récapitulatifs. Chacune ne cite que ce qui est sorti à son heure, et un aperçu donne le consensus, jamais le chiffre."
 
 [[glossary]]
 term = "Instrument sheet"

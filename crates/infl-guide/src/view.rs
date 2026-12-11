@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use infl_core::{Bp8, Event, Instrument, LimitState, Party, PlatformLine, Side, SimTime, SpreadId};
+use infl_core::{
+    BondBook, BondId, Bp8, Event, FlyId, Instrument, LimitState, Party, PlatformLine, Side,
+    SimTime, SpreadId,
+};
 use infl_risk::{Book, Limits};
 
 /// What an order rests on.
@@ -58,10 +61,20 @@ pub struct Day {
     /// none: they are the old ones.
     pub platforms: Vec<PlatformPlan>,
     pub spreads: bool,
+    /// The broker lists flies.
+    pub flies: bool,
+    /// FR ZC and the FR–EA spread are on the IDB.
+    pub frcpi: bool,
+    /// Linkers and cash breakevens are on their screens.
+    pub bonds: bool,
     /// The check / repeat / spin protocol.
     pub brokers: bool,
     /// Named banks.
     pub banks: bool,
+    /// The macro prints of `macro.toml` are on: their cards, previews and debrief lines.
+    pub macro_prints: bool,
+    /// The id of the scenario played.
+    pub scenario: String,
 }
 
 impl Day {
@@ -111,6 +124,19 @@ pub struct DeskView<'a> {
     pub at_brokers: usize,
     /// Best bid and offer of the others, where there are both.
     pub touch: BTreeMap<Instrument, (Bp8, Bp8)>,
+    /// Best bid and offer of the broker's listed spreads, where there are both: the player's
+    /// own included, as their rows on SPREADS show them. None when spreads are off.
+    pub spreads: BTreeMap<SpreadId, (Bp8, Bp8)>,
+    /// The same on the broker's listed flies; none when flies are off.
+    pub flies: BTreeMap<FlyId, (Bp8, Bp8)>,
+    /// The same on the FR lines, FR ZC and FR–EA; none when they are off.
+    pub fr: BTreeMap<Instrument, (Bp8, Bp8)>,
+    /// Bid and offer of the bond screens, by the line as the command bar names it (`DBRI33`,
+    /// `DBRI33BE`), where there are both; none when bonds are off.
+    pub bonds: BTreeMap<String, (Bp8, Bp8)>,
+    /// The bonds the player has traded: code (`DBRI33`) and face now, EUR mm, zero once sold
+    /// back; none when bonds are off.
+    pub bonds_held: BTreeMap<BondId, (String, i64)>,
 }
 
 /// Something that happened, as the desk sees it.
@@ -141,6 +167,23 @@ pub enum Fact {
     /// The player lifted or hit.
     Took(Side),
     SpreadTraded,
+    /// The player traded a fly: which, and the player's side.
+    FlyTraded {
+        fly: FlyId,
+        side: Side,
+    },
+    /// The player traded an FR line, FR ZC or FR–EA: which, and the player's side.
+    FrTraded {
+        instr: Instrument,
+        side: Side,
+    },
+    /// The player traded a linker or a cash breakeven: which linker, on which screen, and the
+    /// player's side of the bond.
+    BondTraded {
+        bond: BondId,
+        book: BondBook,
+        side: Side,
+    },
     Interest,
     AuctionClosed,
     /// The player shows an axe.
@@ -178,6 +221,15 @@ pub enum Fact {
         name: String,
         state: LimitState,
     },
+}
+
+/// The player's side of a trade between `aggressor` and `passive`, if the player is in it.
+fn mine(aggressor: Party, aggressor_side: Side, passive: Party) -> Option<Side> {
+    match (aggressor, passive) {
+        (Party::Player, _) => Some(aggressor_side),
+        (_, Party::Player) => Some(aggressor_side.opposite()),
+        _ => None,
+    }
 }
 
 /// Keeps the facts of the player's own RFQs and drops what the player may not see.
@@ -261,6 +313,53 @@ impl Observer {
             Event::SpreadTrade {
                 aggressor, passive, ..
             } if [aggressor, passive].contains(&&Party::Player) => Some(Fact::SpreadTraded),
+            Event::FlyTrade {
+                fly,
+                aggressor,
+                aggressor_side,
+                passive,
+                ..
+            } if [aggressor, passive].contains(&&Party::Player) => {
+                let mine = *aggressor == Party::Player;
+                let side = if mine {
+                    *aggressor_side
+                } else {
+                    aggressor_side.opposite()
+                };
+                Some(Fact::FlyTraded { fly: *fly, side })
+            }
+            Event::FrTrade {
+                instr,
+                aggressor,
+                aggressor_side,
+                passive,
+                ..
+            } => mine(*aggressor, *aggressor_side, *passive).map(|side| Fact::FrTraded {
+                instr: *instr,
+                side,
+            }),
+            Event::BondTrade {
+                aggressor,
+                aggressor_side,
+                passive,
+                leg,
+                ..
+            } => mine(*aggressor, *aggressor_side, *passive).map(|side| Fact::BondTraded {
+                bond: leg.bond,
+                book: BondBook::Linker,
+                side,
+            }),
+            Event::BreakevenTrade {
+                linker,
+                aggressor,
+                aggressor_side,
+                passive,
+                ..
+            } => mine(*aggressor, *aggressor_side, *passive).map(|side| Fact::BondTraded {
+                bond: *linker,
+                book: BondBook::Breakeven,
+                side,
+            }),
             Event::AuctionInterest {
                 by: Party::Player, ..
             } => Some(Fact::Interest),

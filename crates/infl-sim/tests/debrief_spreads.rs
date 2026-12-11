@@ -54,7 +54,9 @@ fn record(years: u32, side: Side, px: i64, size_mm: i64, venue: TradeVenue) -> T
             TradeVenue::Rfq(_) => TradeRole::Rfq,
             TradeVenue::Idb(_) => TradeRole::IdbAggressive,
             TradeVenue::Auction(_) => TradeRole::Auction,
-            TradeVenue::Spread(_) => TradeRole::SpreadPassive,
+            TradeVenue::Spread(_) | TradeVenue::Fly(_) | TradeVenue::Iota(_) => {
+                TradeRole::SpreadPassive
+            }
         },
         mid_bp: 0.0,
         fair_bp: 0.0,

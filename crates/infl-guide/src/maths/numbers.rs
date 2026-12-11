@@ -1,11 +1,19 @@
 //! The market's numbers as the lessons use them.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
-use infl_core::{Instrument, Tenor};
+use chrono::{Datelike, NaiveDate};
+use infl_core::{Bp8, Instrument, Tenor, YearMonth};
+use infl_curves::reference::{daily_reference, reference_months};
+use infl_curves::releases::hicp_final_release;
+use infl_curves::{FixingSeries, InflationCurve, Seasonality};
 use infl_implied::{Product, Pv01};
+use infl_pricing::bond::settlement;
+use infl_pricing::{Direction, Zcis};
 
 use super::bp;
+use super::linkers::linker_dv01_per_mm;
 use crate::content::amount;
 use crate::view::DeskView;
 
@@ -19,6 +27,14 @@ pub struct Numbers {
 
 /// Tenors a lesson cannot do without.
 const NEEDED: [u32; 4] = [2, 5, 10, 30];
+
+/// The zero-par lesson's conclusion on the screen's curve: rising before ten years, falling,
+/// on both sides of the 10y.
+const ZERO_PAR: [&str; 3] = [
+    "tous les taux d'avant dix ans sont sous le 10y, donc un titre à coupons de dix ans montre un breakeven sous le zéro-coupon 10y, sans que personne se trompe.",
+    "tous les taux d'avant dix ans sont au-dessus du 10y, donc un titre à coupons de dix ans montre un breakeven au-dessus du zéro-coupon 10y, sans que personne se trompe.",
+    "des taux d'avant dix ans sont au-dessus du 10y, d'autres en dessous : seuls les flux, chaque taux pesé par son paiement, disent de quel côté du zéro-coupon 10y tombe un titre à coupons de dix ans.",
+];
 
 fn years(n: u32) -> Tenor {
     Tenor::years(n).unwrap_or(Tenor::years(1).expect("one year"))
@@ -64,7 +80,10 @@ impl Numbers {
         let mut touch = BTreeMap::new();
         let mut pv01 = BTreeMap::new();
         for (instr, (bid, offer)) in &v.touch {
-            let Instrument::HicpZc(t) = instr;
+            // The lessons are on the EA swap curve only.
+            let Instrument::HicpZc(t) = instr else {
+                continue;
+            };
             touch.insert(*t, (bid.as_bp(), offer.as_bp()));
             pv01.insert(*t, v.book.pv01_table().get(*t));
         }
@@ -88,6 +107,29 @@ impl Numbers {
             .map(|(t, (b, o))| (*t, (b + o) / 2.0))
             .collect();
         interpolate(&mids, t)
+    }
+
+    /// Where a ten-year coupon bond's breakeven, an average of the zero-coupon rates of its
+    /// dates, sits against the 10y: under it when every tenor of the screen before ten years is
+    /// under the 10y (the mids are straight lines between them, flat before), above when every
+    /// one is above, and only the flows tell otherwise.
+    fn zero_par(&self) -> &'static str {
+        let ten = years(10);
+        let Some(z10) = self.mid(ten) else {
+            return ZERO_PAR[2];
+        };
+        let before: Vec<f64> = self
+            .touch
+            .range(..ten)
+            .filter_map(|(t, _)| self.mid(*t))
+            .collect();
+        if before.iter().all(|z| *z < z10) {
+            ZERO_PAR[0]
+        } else if before.iter().all(|z| *z > z10) {
+            ZERO_PAR[1]
+        } else {
+            ZERO_PAR[2]
+        }
     }
 
     /// Values of the placeholders of the lessons.
@@ -149,62 +191,148 @@ impl Numbers {
             ("roll", format!("{:.2}", 9.0 * (z(9) - z(10)))),
             ("breakeven", bp(at(breakeven))),
             ("s510", bp(z(10) - z(5))),
+            ("zero_par", self.zero_par().to_owned()),
+            ("hedge_swap_dv", amount(25.0 * pv(10))),
+            ("hedge_linker_dv", amount(linker_dv01_per_mm())),
+            (
+                "hedge_mm",
+                format!("{:.0}", 25.0 * pv(10) / linker_dv01_per_mm()),
+            ),
         ];
-        let bonds = bond_example();
         pairs
             .into_iter()
-            .chain(bonds)
+            .chain(BOND_FACTS.iter().cloned())
+            .chain(INDEX_FACTS.iter().cloned())
             .map(|(name, value)| (name.to_owned(), value))
             .collect()
     }
 }
 
-/// The example of the bond lessons: synthetic levels, the same whatever the screen (see
-/// `reference/bonds.md`). A linker of base index 104.475, reference 128.81194, real clean 93.920 and
-/// accrued 0.089; its comparator at 2.722%, its real yield 0.989%, the swap over its references
-/// at 199.0 bp, z-spreads 36.7 and 12.7 bp; a fly 206.0, 192.4, 197.2 bp of adjusted
-/// breakevens; DV01 1,230 EUR/bp per mm for the belly, 700 and 2,150 for the wings.
-fn bond_example() -> Vec<(&'static str, String)> {
-    const BASE: f64 = 104.475;
-    const REFERENCE: f64 = 128.81194;
-    const CLEAN: f64 = 93.920;
-    const ACCRUED: f64 = 0.089;
-    const NOMINAL: f64 = 2.722;
-    const REAL: f64 = 0.989;
-    const SWAP_BE: f64 = 199.0;
-    const Z_LINKER: f64 = 36.7;
-    const Z_COMPARATOR: f64 = 12.7;
-    const FLY: [f64; 3] = [206.0, 192.4, 197.2];
-    const DV01: [f64; 3] = [700.0, 1_230.0, 2_150.0];
-    // Five decimals, as the issuers publish it.
-    let ratio = (REFERENCE / BASE * 1e5).round() / 1e5;
-    let cash_be = (NOMINAL - REAL) * 100.0;
-    let belly = 25.0 * DV01[1];
-    let wing = |dv01: f64| (belly / 2.0 / dv01).round();
+/// The euro-area HICPxT and the French CPI ex-tobacco as the desk loads them, Eurostat and
+/// INSEE (`data/fixings/SOURCES.md`).
+pub(super) const HICPXT: &str = include_str!("../../../../data/fixings/hicpxt_ea_i15.csv");
+pub(super) const FRCPIXT: &str = include_str!("../../../../data/fixings/frcpixt_fr_i15.csv");
+
+/// The day of the shipped scenario, `scenarios/2026-03-03`: the lessons on the index work on it.
+pub(super) fn lesson_day() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 3, 3).expect("a date")
+}
+
+/// Years of monthly changes the desk estimates seasonality on, as `infl-app` does.
+pub(super) const SEASONAL_YEARS: u32 = 10;
+
+pub(super) const MONTHS: [&str; 12] = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+];
+
+/// « janvier 2026 ».
+pub(super) fn month_name(m: YearMonth) -> String {
+    format!("{} {}", MONTHS[m.month() as usize - 1], m.year())
+}
+
+/// « de janvier 2026 », « d'août 2026 ».
+pub(super) fn of_month(m: YearMonth) -> String {
+    let name = month_name(m);
+    if name.starts_with(['a', 'o']) {
+        format!("d'{name}")
+    } else {
+        format!("de {name}")
+    }
+}
+
+/// « 1er mars 2026 », « 5 mars 2026 ».
+pub(super) fn date_name(d: NaiveDate) -> String {
+    let day = match d.day() {
+        1 => "1er".to_owned(),
+        n => n.to_string(),
+    };
+    format!("{day} {} {}", MONTHS[d.month0() as usize], d.year())
+}
+
+/// A curve that only reads published months: the pillar is never reached.
+pub(super) fn published(fixings: FixingSeries) -> InflationCurve {
+    let (last, _) = fixings.last().expect("at least one fixing");
+    InflationCurve::new(last, vec![(years(1), 0.0)], Seasonality::none(), fixings)
+        .expect("the last fixing is the base")
+}
+
+/// The figures of the lessons on the index, worked by the engine on the shipped fixings. The
+/// same whatever the screen.
+static BOND_FACTS: LazyLock<Vec<(&'static str, String)>> =
+    LazyLock::new(super::linkers::bond_facts);
+
+static INDEX_FACTS: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(index_facts);
+
+fn index_facts() -> Vec<(&'static str, String)> {
+    // Only what was published on the lesson day, as the desk sees it.
+    let known = super::linkers::known(HICPXT);
+    let (hicp, s) = (known.fixings, known.seasonality);
+    let fr = super::linkers::known(FRCPIXT).fixings;
+    // Both indices on the last month they both have, and their change over twelve months, in %.
+    let month = hicp
+        .last()
+        .expect("fixings")
+        .0
+        .min(fr.last().expect("fixings").0);
+    let on = |s: &FixingSeries| {
+        let x = s.get(month).expect("published");
+        let before = s.get(month.add_months(-12)).expect("a year of fixings");
+        (x, (x / before - 1.0) * 100.0)
+    };
+    let (h_last, h_yoy) = on(&hicp);
+    let (f_last, f_yoy) = on(&fr);
+    // A linker bought on the lesson day settles two days later and reads an interpolated
+    // reference; a swap traded the same day takes one month's index, no interpolation.
+    let day = lesson_day();
+    let settle = settlement(day);
+    let (first, second, weight) = reference_months(settle);
+    let at = |m: YearMonth| hicp.get(m).expect("published");
+    let reference = daily_reference(&published(hicp.clone()), settle).expect("published");
+    let swap = Zcis::spot_start(day, years(10), Bp8(0), 1, Direction::PayFixed);
+    let base = swap.base_month();
+    let pct = |x: f64| format!("{:.2}", x * 100.0);
+    let december = YearMonth::new(day.year() - 1, 12).expect("december");
+    // Log changes add up; the index moves by e^sum − 1.
+    let to_june = s.cumulative(december, YearMonth::new(day.year(), 6).expect("june"));
+    let june_rise = to_june.exp_m1();
+    let release = |m: YearMonth| hicp_final_release(m).map_or_else(String::new, date_name);
     vec![
-        ("base", format!("{BASE:.3}")),
-        ("reference", format!("{REFERENCE:.5}")),
-        ("ratio", format!("{ratio:.5}")),
-        ("clean", format!("{CLEAN:.3}")),
-        ("accrued", format!("{ACCRUED:.3}")),
-        ("cash", format!("{:.3}", (CLEAN + ACCRUED) * ratio)),
-        ("nominal", format!("{NOMINAL:.3}")),
-        ("real", format!("{REAL:.3}")),
-        ("cash_be", format!("{cash_be:.1}")),
-        ("swap_be", format!("{SWAP_BE:.1}")),
-        ("iota_y", format!("{:.1}", SWAP_BE - cash_be)),
-        ("z_linker", format!("{Z_LINKER:.1}")),
-        ("z_comparator", format!("{Z_COMPARATOR:.1}")),
-        ("iota_z", format!("{:.1}", Z_LINKER - Z_COMPARATOR)),
-        ("fly_short", format!("{:.1}", FLY[0])),
-        ("fly_belly", format!("{:.1}", FLY[1])),
-        ("fly_long", format!("{:.1}", FLY[2])),
-        ("bfly", format!("{:.1}", 2.0 * FLY[1] - FLY[0] - FLY[2])),
-        ("dv_short", amount(DV01[0])),
-        ("dv_belly", amount(DV01[1])),
-        ("dv_long", amount(DV01[2])),
-        ("wing_short", format!("{:.0}", wing(DV01[0]))),
-        ("wing_long", format!("{:.0}", wing(DV01[2]))),
+        ("index_month", month_name(month)),
+        ("hicp_last", format!("{h_last:.2}")),
+        ("hicp_yoy", format!("{h_yoy:.2}")),
+        ("fr_last", format!("{f_last:.2}")),
+        ("fr_yoy", format!("{f_yoy:.2}")),
+        ("day", date_name(day)),
+        ("settle", date_name(settle)),
+        ("ref_first_of", of_month(first)),
+        ("ref_second_of", of_month(second)),
+        ("ref_first", format!("{:.2}", at(first))),
+        ("ref_second", format!("{:.2}", at(second))),
+        ("ref_weight", format!("{weight:.4}")),
+        ("ref_index", format!("{reference:.5}")),
+        ("swap_base_of", of_month(base)),
+        ("swap_base", format!("{:.2}", at(base))),
+        ("swap_end_of", of_month(swap.end_month())),
+        ("season_years", SEASONAL_YEARS.to_string()),
+        ("season_jan", pct(s.factor(1))),
+        ("season_mar", pct(s.factor(3))),
+        ("season_jul", pct(s.factor(7))),
+        ("season_june", pct(june_rise)),
+        ("season_be2", format!("{:.0}", to_june * 10_000.0 / 2.0)),
+        ("release_second", release(second)),
+        ("release_next", release(second.add_months(1))),
+        ("release_next_of", of_month(second.add_months(1))),
     ]
 }
 

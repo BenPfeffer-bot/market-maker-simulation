@@ -20,6 +20,7 @@ use crate::start::Choices;
 use crate::tutor::TipPrefs;
 use crate::voice::VoicePrefs;
 use crate::workspace::SavedWorkspaces;
+use infl_guide::Tutorial;
 use infl_guide::maths::MathsPrefs;
 
 /// Storage key of the live layout. Bump the version when its format changes shape.
@@ -34,6 +35,7 @@ pub const MATHS_KEY: &str = "infl-app/maths/v1";
 pub const DESKS_KEY: &str = "infl-app/desks/v1";
 pub const GAME_KEY: &str = "infl-app/game/v1";
 pub const VOICE_KEY: &str = "infl-app/voice/v1";
+pub const TUTORIAL_KEY: &str = "infl-app/tutorial/v1";
 /// Keys of the formats of before: still on disk, they mean that a layout is lost.
 pub const OLD_DOCK_KEYS: [&str; 1] = ["infl-app/dock/v3"];
 
@@ -90,6 +92,8 @@ pub struct Saved {
     /// On the lines of the book.
     pub notes: Notes,
     pub voice: VoicePrefs,
+    /// Where the player is in the tutorial.
+    pub tutorial: Tutorial,
     /// What could not be restored, for the player.
     pub notices: Vec<String>,
     /// What [`crate::app::DeskApp::store`] must not lose.
@@ -181,6 +185,12 @@ impl Saved {
                 part(VOICE_KEY, "settings of the voice", e);
                 VoicePrefs::default()
             });
+        let tutorial = read(storage, TUTORIAL_KEY)
+            .unwrap_or_else(|| Ok(Tutorial::default()))
+            .unwrap_or_else(|e| {
+                part(TUTORIAL_KEY, "place in the tutorial", e);
+                Tutorial::default()
+            });
         let (keymap, dropped) = match read::<SavedKeys>(storage, KEYS_KEY) {
             Some(Ok(k)) => Keymap::from_saved(k),
             Some(Err(e)) => {
@@ -212,6 +222,7 @@ impl Saved {
             choices,
             desks,
             voice,
+            tutorial,
             notices,
             aside,
         }

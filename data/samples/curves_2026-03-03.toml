@@ -23,3 +23,15 @@ pillars = [
   ["1y", 2.10], ["2y", 2.20], ["3y", 2.30], ["5y", 2.45], ["7y", 2.57],
   ["10y", 2.70], ["15y", 2.85], ["20y", 2.90], ["30y", 2.85],
 ]
+
+[frcpi]
+# FRCPIxT (French CPI ex-tobacco) ZC swap mids, percent, for `infl-cli price frzcis` (M8).
+# SYNTHETIC: the HICPxT pillars above plus the FR–EA spread of scenarios/2026-03-03/frcpi.toml
+# (linear in years between its points), whose calibration is in that scenario's SOURCES.md.
+# Read on the monthly grid from base 2025-12; FR swaps reference the daily interpolated index.
+pillars = [
+  ["1y", 1.80], ["2y", 1.85], ["3y", 1.803], ["4y", 1.807], ["5y", 1.84],
+  ["7y", 1.872], ["10y", 1.98], ["12y", 2.017], ["15y", 2.068], ["20y", 2.135],
+  ["25y", 2.173], ["30y", 2.20],
+]
+seasonality_years = 10

@@ -1,5 +1,5 @@
-//! The broker's spreads beside their implied price, and what only the outrights imply: other
-//! spreads, flies and forwards.
+//! The broker's spreads and flies beside their implied price, and what only the outrights
+//! imply: other spreads, flies and forwards.
 //!
 //! A click on a price of the broker's screen prepares the line that trades it in the command
 //! bar; a click on the name shows its depth on the IDB panel. Each side of an implied price
@@ -12,13 +12,16 @@
 //! - forward `AYBY`, bp, see [`forward_zc`]: it rises with the long rate and falls
 //!   with the short one, so bid = long bid over short offer, and conversely.
 
-use egui::{Grid, Label, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo};
-use infl_core::{Bp8, Instrument, Side, SpreadId, Tenor};
+use egui::{Grid, Label, Rect, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo};
+use infl_core::{Bp8, FlyId, Instrument, Party, Side, SpreadId, Tenor};
 use infl_curves::forward_zc;
+use infl_guide::Spot;
+use infl_sim::debrief::Product;
 use infl_venue::Order;
 
 use super::market::{Quote, ROW, change_colour, change_text, dash};
 use super::{Viewer, spread_px};
+use crate::marks::{self, Rank};
 use crate::prefs::palette;
 
 const PER_BP: f64 = Bp8::PER_BP as f64;
@@ -169,9 +172,9 @@ const TRADED: [(&str, usize); 8] = [
     ("chg bp", 6),
 ];
 
-/// One of the broker's spreads.
+/// One of the broker's spreads or flies.
 struct Traded {
-    id: SpreadId,
+    id: Product,
     /// Best price and its whole size, and the size the player can trade there: none if the
     /// price is only the player's. Bid, then offer.
     best: [Option<(Bp8, i64, Option<i64>)>; 2],
@@ -182,7 +185,7 @@ struct Traded {
 }
 
 impl Traded {
-    fn new(id: SpreadId, tops: [Option<(Bp8, i64)>; 2], own: &[Order], implied: Implied) -> Self {
+    fn new(id: Product, tops: [Option<(Bp8, i64)>; 2], own: &[Order], implied: Implied) -> Self {
         let at = |side: Side, px: Bp8| {
             let here = own.iter().filter(|o| o.side == side && o.px == px);
             here.map(|o| o.size_mm).sum::<i64>()
@@ -233,23 +236,41 @@ pub fn spreads(ui: &mut Ui, v: &mut Viewer<'_>) {
         Some(Quote::of(s, i))
     };
     let of = |id: SpreadId| SpreadDef::Spread(id.short().n_years(), id.long().n_years());
-    let listed = s.sim().spreads();
+    let of_fly = |id: FlyId| {
+        let [a, b, c] = [id.short(), id.belly(), id.long()].map(Tenor::n_years);
+        SpreadDef::Fly(a, b, c)
+    };
+    let (listed, listed_flies) = (s.sim().spreads(), s.sim().flies());
     let implied_only: Vec<SpreadDef> = SPREADS
         .into_iter()
         .filter(|d| !listed.iter().any(|id| of(*id) == *d))
         .collect();
-    let traded: Vec<Traded> = listed
-        .iter()
-        .filter_map(|id| {
-            let book = s.sim().spread_book(*id)?;
-            Some(Traded::new(
-                *id,
-                [Side::Buy, Side::Sell].map(|side| s.best(book, side)),
-                &s.own_orders(book),
-                of(*id).price(quote),
-            ))
-        })
+    let implied_flies: Vec<SpreadDef> = FLIES
+        .into_iter()
+        .filter(|d| !listed_flies.iter().any(|id| of_fly(*id) == *d))
         .collect();
+    let line = |id: Product, book: Option<&infl_venue::OrderBook>, def: SpreadDef| {
+        let book = book?;
+        Some(Traded::new(
+            id,
+            [Side::Buy, Side::Sell].map(|side| s.best(book, side)),
+            &s.own_orders(book),
+            def.price(quote),
+        ))
+    };
+    let spreads = listed
+        .iter()
+        .filter_map(|id| line(Product::Spread(*id), s.sim().spread_book(*id), of(*id)));
+    let flies = listed_flies.iter().filter_map(|id| {
+        let mut t = line(Product::Fly(*id), s.sim().fly_book(*id), of_fly(*id))?;
+        // Each side the better of the spread book and the outright legs, as the dealers hedge;
+        // without the player's orders once closed, as `Session::best`.
+        let over = s.is_over();
+        let (bid, offer) = s.sim().implied_fly(*id, |p| !over || p != Party::Player);
+        (t.implied.bid, t.implied.offer) = (bid.map(Bp8::as_bp), offer.map(Bp8::as_bp));
+        Some(t)
+    });
+    let traded: Vec<Traded> = spreads.chain(flies).collect();
     let mut clicked = Clicked::default();
     ScrollArea::both().id_salt("spreads").show(ui, |ui| {
         traded_grid(ui, &traded, &mut clicked);
@@ -267,7 +288,7 @@ pub fn spreads(ui: &mut Ui, v: &mut Viewer<'_>) {
             .spacing([8.0, pal.gap])
             .show(ui, |ui| {
                 section(ui, "SPREADS bp", &implied_only, &quote);
-                section(ui, "FLIES bp", &FLIES, &quote);
+                section(ui, "FLIES bp", &implied_flies, &quote);
                 section(ui, "FORWARDS bp", &FORWARDS, &quote);
             });
     });
@@ -292,10 +313,13 @@ fn traded_grid(ui: &mut Ui, traded: &[Traded], clicked: &mut Clicked) {
     if traded.is_empty() {
         return;
     }
+    // The name and prices of the spread and the fly the tutorial trades.
+    let (mut spread, mut fly) = (Rect::NOTHING, Rect::NOTHING);
     ui.label(RichText::new("SPREADS bp, broker's screen and implied").color(pal.dim))
         .on_hover_text(
-            "Long tenor less short one; size of the long leg, EUR mm. Click a price to prepare \
-             the trade, a name to see its depth and post. * you have orders.",
+            "Long tenor less short one; size of the long leg, EUR mm. A fly is 2 x belly - \
+             wings; size of the belly, each wing half its DV01. Click a price to prepare the \
+             trade, a name to see its depth and post. * you have orders.",
         );
     Grid::new("traded")
         .striped(true)
@@ -320,10 +344,11 @@ fn traded_grid(ui: &mut Ui, traded: &[Traded], clicked: &mut Clicked) {
                 if r.clicked() {
                     clicked.depth = Some(n);
                 }
+                let mut prices = r.rect;
                 for (c, (text, (_, w))) in t.cells().iter().zip(&TRADED[1..]).enumerate() {
                     let rich = RichText::new(format!("{text:>w$}", w = *w));
                     match c {
-                        1 | 2 => price(ui, t, c - 1, text, rich, clicked),
+                        1 | 2 => prices = prices.union(price(ui, t, c - 1, text, rich, clicked)),
                         4 | 5 => {
                             ui.label(rich.color(pal.dim));
                         }
@@ -335,13 +360,33 @@ fn traded_grid(ui: &mut Ui, traded: &[Traded], clicked: &mut Clicked) {
                         }
                     }
                 }
+                match (t.id, t.id.to_string().as_str()) {
+                    (Product::Fly(_), "5s10s30s") => fly = prices,
+                    (Product::Spread(_), "5s10s") => spread = prices,
+                    _ => {}
+                }
                 ui.end_row();
             }
         });
+    for (spot, row) in [(Spot::Spread, spread), (Spot::Flies, fly)] {
+        if row.is_positive() {
+            // Pointed at only when the whole row is in sight.
+            let seen = ui.clip_rect().contains_rect(row);
+            let at = if seen { row } else { Rect::NOTHING };
+            marks::reveal(ui, spot, Rank::First, at, row);
+        }
+    }
 }
 
-/// The bid (`k` 0) or the offer (1) of the broker's screen.
-fn price(ui: &mut Ui, t: &Traded, k: usize, text: &str, rich: RichText, clicked: &mut Clicked) {
+/// The bid (`k` 0) or the offer (1) of the broker's screen, and where it is.
+fn price(
+    ui: &mut Ui,
+    t: &Traded,
+    k: usize,
+    text: &str,
+    rich: RichText,
+    clicked: &mut Clicked,
+) -> Rect {
     let pal = palette(ui);
     let colour = if t.mine_at_top[k] {
         pal.mine
@@ -368,6 +413,7 @@ fn price(ui: &mut Ui, t: &Traded, k: usize, text: &str, rich: RichText, clicked:
     if r.clicked() && order.is_some() {
         clicked.order = order;
     }
+    r.rect
 }
 
 fn section(ui: &mut Ui, title: &str, defs: &[SpreadDef], quote: &impl Fn(u32) -> Option<Quote>) {

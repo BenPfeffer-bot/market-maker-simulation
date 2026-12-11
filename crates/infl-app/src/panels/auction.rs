@@ -54,6 +54,8 @@ pub struct AuctionPopup {
     editing: Option<Id>,
     /// Where the window is, if it is in sight.
     rect: Option<Rect>,
+    /// The layer of the window, with its rect.
+    layer: Option<egui::LayerId>,
 }
 
 impl Default for AuctionPopup {
@@ -65,6 +67,7 @@ impl Default for AuctionPopup {
             sizes: BTreeMap::new(),
             editing: None,
             rect: None,
+            layer: None,
         }
     }
 }
@@ -78,6 +81,10 @@ impl AuctionPopup {
     /// Where the window is, if it is in sight.
     pub fn rect(&self) -> Option<Rect> {
         self.rect
+    }
+
+    pub fn layer(&self) -> Option<egui::LayerId> {
+        self.layer
     }
 
     /// Status line: the countdown button, or what is about to open.
@@ -141,6 +148,7 @@ impl AuctionPopup {
             .default_pos(area.right_top() + Vec2::new(-MARGIN, MARGIN))
             .constrain_to(area)
             .show(ctx, |ui| send = self.content(ui, &a, session, now));
+        self.layer = shown.as_ref().map(|w| w.response.layer_id);
         self.rect = shown.map(|w| w.response.rect);
         if let Some(line) = send {
             bar.message = Some(match session.submit(&line) {

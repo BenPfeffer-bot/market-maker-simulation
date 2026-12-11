@@ -23,6 +23,8 @@ infl-journal = { workspace = true }
 infl-guide = { workspace = true }
 infl-fetch = { workspace = true }
 infl-train = { workspace = true }
+infl-bot-api = { workspace = true }
+infl-export = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }

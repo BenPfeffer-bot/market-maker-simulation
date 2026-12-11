@@ -166,6 +166,6 @@ fn run_prints_nothing_of_spreads() {
     assert!(!out.contains("spread") && !out.contains("5s10s"), "{out}");
     // The stream of the pinned day with auctions, no spreads, no brokers (infl-sim, determinism.rs).
     if cfg!(target_os = "macos") {
-        assert!(out.contains("journal hash d1e160eeb83e5061"), "{out}");
+        assert!(out.contains("journal hash 769788249858d5c1"), "{out}");
     }
 }

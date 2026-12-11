@@ -49,8 +49,13 @@ pub fn day() -> Day {
             .map(|(id, h, m)| plan(id, at(h, m)))
             .to_vec(),
         spreads: true,
+        flies: true,
+        frcpi: true,
+        bonds: true,
         brokers: false,
         banks: false,
+        macro_prints: false,
+        scenario: String::new(),
     }
 }
 
@@ -80,6 +85,8 @@ pub struct Desk {
     pub at_brokers: usize,
     pub over: bool,
     pub touch: BTreeMap<Instrument, (Bp8, Bp8)>,
+    pub spreads: BTreeMap<infl_core::SpreadId, (Bp8, Bp8)>,
+    pub bonds_held: BTreeMap<infl_core::BondId, (String, i64)>,
     seq: u64,
 }
 
@@ -109,6 +116,8 @@ impl Desk {
                 .iter()
                 .map(|n| (y(*n), (Bp8(1672), Bp8(1680))))
                 .collect(),
+            spreads: BTreeMap::new(),
+            bonds_held: BTreeMap::new(),
             seq: 0,
         }
     }
@@ -165,6 +174,11 @@ impl Desk {
             axes: self.axes,
             at_brokers: self.at_brokers,
             touch: self.touch.clone(),
+            spreads: self.spreads.clone(),
+            flies: BTreeMap::new(),
+            fr: BTreeMap::new(),
+            bonds: BTreeMap::new(),
+            bonds_held: self.bonds_held.clone(),
         }
     }
 }

@@ -1,15 +1,18 @@
 //! Market panels: runs and curve, IDB depth.
 
+use crate::marks::{self, Rank};
 use egui::{
     Align2, Color32, Grid, Id, Label, Pos2, Rect, RichText, Role, ScrollArea, Sense, Shape, Stroke,
     Ui, Vec2, WidgetInfo,
 };
+use infl_guide::Spot;
 
-use infl_core::{Bp8, DEFAULT_CLIP_MM, Instrument, Party, Side, spread_px_text};
+use infl_core::{Bp8, DEFAULT_CLIP_MM, DEFAULT_FLY_MM, Instrument, Party, Side, spread_px_text};
 use infl_sim::debrief::Product;
 use infl_venue::Order;
 
 use super::{Viewer, held, idb_line, product_px, pulsing, px};
+use crate::lines::{self, Line};
 use crate::prefs::{Palette, palette};
 use crate::session::Session;
 use crate::view::tape_word;
@@ -55,12 +58,18 @@ impl Quote {
         open: None,
     };
 
+    /// Of HICPxT pillar `pillar`.
     pub fn of(s: &Session, pillar: usize) -> Self {
-        let b = s.sim().order_book(pillar);
+        Self::of_line(s, pillar, Instrument::HicpZc(s.sim().pillars()[pillar]))
+    }
+
+    /// Of swap line `k` of [`lines::swap_lines`].
+    pub fn of_line(s: &Session, k: usize, instr: Instrument) -> Self {
+        let [bid, offer] = lines::top(s, &Line::Swap(instr));
         Self {
-            bid: s.best(b, Side::Buy),
-            offer: s.best(b, Side::Sell),
-            open: s.open_mid(pillar),
+            bid,
+            offer,
+            open: s.open_mid(k),
         }
     }
 
@@ -124,23 +133,54 @@ pub(super) fn change_colour(pal: &Palette, x: Option<f64>) -> Color32 {
 pub fn runs(ui: &mut Ui, v: &mut Viewer<'_>) {
     let pal = palette(ui);
     let pillars = v.session.sim().pillars();
-    let quotes: Vec<Quote> = (0..pillars.len())
-        .map(|i| Quote::of(v.session, i))
+    let swaps = lines::swap_lines(v.session);
+    let quotes: Vec<Quote> = swaps
+        .iter()
+        .enumerate()
+        .map(|(k, i)| Quote::of_line(v.session, k, *i))
         .collect();
+    let rows: Vec<(usize, Instrument)> = swaps.into_iter().enumerate().collect();
+    let (hicp, fr) = rows.split_at(pillars.len());
     let view = ui.available_size();
+    let mut typed = None;
     ScrollArea::both().id_salt("runs").show(ui, |ui| {
         let top = ui.cursor().top();
         ui.label(RichText::new("HICPxT ZC, IDB, bp (sizes EUR mm)").color(pal.dim));
-        runs_grid(ui, v, &quotes);
+        typed = runs_grid(ui, v, "runs", hicp, &quotes);
+        if !fr.is_empty() {
+            ui.separator();
+            let title = "FRCPIxT ZC and FR–EA spread (FR less EA), IDB, bp";
+            ui.label(RichText::new(title).color(pal.dim));
+            let fr_typed = runs_grid(ui, v, "runs fr", fr, &quotes);
+            typed = typed.take().or(fr_typed);
+        }
         ui.separator();
         let used = ui.cursor().top() - top;
         let height = (view.y - used - 8.0).clamp(CURVE_MIN_HEIGHT, CURVE_MAX_HEIGHT);
         let years: Vec<u32> = pillars.iter().map(|t| t.n_years()).collect();
-        curve(ui, &years, &quotes, Vec2::new(view.x.max(260.0), height));
+        let curve_quotes = &quotes[..pillars.len()];
+        curve(
+            ui,
+            &years,
+            curve_quotes,
+            Vec2::new(view.x.max(260.0), height),
+        );
     });
+    if let Some(line) = typed {
+        v.bar.set(line);
+    }
 }
 
-fn runs_grid(ui: &mut Ui, v: &Viewer<'_>, quotes: &[Quote]) {
+/// The grid of the runs of `rows` (swap lines by their place in `quotes`); the line a click on
+/// a price prepares, as the broker grid does.
+fn runs_grid(
+    ui: &mut Ui,
+    v: &Viewer<'_>,
+    id: &str,
+    rows: &[(usize, Instrument)],
+    quotes: &[Quote],
+) -> Option<String> {
+    let mut clicked = None;
     let pal = palette(ui);
     let sim = v.session.sim();
     let auction = sim.auction();
@@ -155,7 +195,7 @@ fn runs_grid(ui: &mut Ui, v: &Viewer<'_>, quotes: &[Quote]) {
         Some(_) => &[0, 7, 1, 2, 3, 4, 5, 6, 8],
         None => &[0, 7, 1, 2, 3, 4, 5, 6],
     };
-    Grid::new("runs")
+    Grid::new(id)
         .striped(true)
         .num_columns(order.len())
         .min_col_width(0.0)
@@ -168,11 +208,16 @@ fn runs_grid(ui: &mut Ui, v: &Viewer<'_>, quotes: &[Quote]) {
                 ui.label(RichText::new(format!("{h:>w$}")).color(pal.dim));
             }
             ui.end_row();
-            for (i, (tenor, q)) in sim.pillars().iter().zip(quotes).enumerate() {
-                let mine = !v.session.own_orders(sim.order_book(i)).is_empty();
+            for &(i, instr) in rows {
+                let q = &quotes[i];
+                let tenor = instr;
+                let book = lines::swap_book(v.session, instr);
+                let mine = book.is_some_and(|b| !v.session.own_orders(b).is_empty());
                 let name = format!("{tenor}{}", if mine { "*" } else { "" });
-                ui.label(RichText::new(format!("{name:<w$}", w = RUN_COLUMNS[0].1)).strong());
-                let pos = sim.player_book().position(Instrument::HicpZc(*tenor));
+                let name = RichText::new(format!("{name:<w$}", w = RUN_COLUMNS[0].1)).strong();
+                let name = ui.label(name).rect;
+                let mut row = name;
+                let pos = sim.player_book().position(instr);
                 let (text, colour) = if pos == 0 {
                     ("·".to_string(), pal.dim)
                 } else {
@@ -197,7 +242,7 @@ fn runs_grid(ui: &mut Ui, v: &Viewer<'_>, quotes: &[Quote]) {
                         }
                         2 => {
                             let t = t.strong().color(pal.strong);
-                            if flashing(Instrument::HicpZc(*tenor)) {
+                            if flashing(instr) {
                                 pulsing(&pal, t, v.now)
                             } else {
                                 t
@@ -206,9 +251,49 @@ fn runs_grid(ui: &mut Ui, v: &Viewer<'_>, quotes: &[Quote]) {
                         5 => t.color(change_colour(&pal, q.change_bp())),
                         _ => t,
                     };
-                    ui.label(t);
+                    let side = match c {
+                        1 => Some(Side::Buy),
+                        3 => Some(Side::Sell),
+                        _ => None,
+                    };
+                    // A price takes what is shown there: the bid is hit, the offer lifted.
+                    let top = match side {
+                        Some(Side::Buy) => q.bid.map(|(_, mm)| ("hit", mm)),
+                        Some(Side::Sell) => q.offer.map(|(_, mm)| ("lift", mm)),
+                        None => None,
+                    };
+                    let r = match top {
+                        Some((verb, mm)) => {
+                            let line = format!("{verb} {tenor} {mm}");
+                            let label = Label::new(t).selectable(false).sense(Sense::click());
+                            let r = ui.add(label).on_hover_text(format!("click: {line}"));
+                            r.widget_info(|| {
+                                let text = format!("{tenor} {verb} {}", text.trim());
+                                WidgetInfo::labeled(Role::Button, true, text)
+                            });
+                            if r.clicked() {
+                                clicked = Some(line);
+                            }
+                            r.rect
+                        }
+                        None => ui.label(t).rect,
+                    };
+                    row = row.union(r);
+                    if let (Some(side), Instrument::HicpZc(t)) = (side, instr) {
+                        let spot = Spot::Price {
+                            years: t.n_years(),
+                            side,
+                        };
+                        // The whole row from its tenor, so that the price keeps its name.
+                        marks::reveal(ui, spot, Rank::First, r, r.union(name));
+                    }
                 }
-                if let Some(c) = composite {
+                if instr.to_string() == "fr10y" {
+                    // The FR line the tutorial trades: what is in sight of its row, once its name
+                    // is; a narrow panel shows the prices by scrolling sideways.
+                    marks::reveal(ui, Spot::FrLine, Rank::First, in_sight(ui, name, row), name);
+                }
+                if let (Some(c), Some(i)) = (composite, sim.pillar_of(instr)) {
                     let w = RUN_COLUMNS[8].1;
                     let text = format!("{:>w$.3}", c[i]);
                     let r = ui.label(RichText::new(text).color(pal.strong));
@@ -220,6 +305,16 @@ fn runs_grid(ui: &mut Ui, v: &Viewer<'_>, quotes: &[Quote]) {
                 ui.end_row();
             }
         });
+    clicked
+}
+
+/// What is in sight of `row` once its `name` is wholly; nothing before.
+pub(super) fn in_sight(ui: &Ui, name: Rect, row: Rect) -> Rect {
+    if ui.clip_rect().contains_rect(name) {
+        row.intersect(ui.clip_rect())
+    } else {
+        Rect::NOTHING
+    }
 }
 
 /// Multiples of a 1-2-5 step inside `lo..=hi`, at most about `n` intervals.
@@ -390,7 +485,7 @@ pub fn idb(ui: &mut Ui, v: &mut Viewer<'_>, index: &mut usize, pane: Id) {
 fn idb_contents(ui: &mut Ui, v: &mut Viewer<'_>, index: &mut usize, pane: Id) {
     let pal = palette(ui);
     let sim = v.session.sim();
-    let n = sim.pillars().len() + sim.spreads().len();
+    let n = lines::swap_lines(v.session).len() + sim.spreads().len() + sim.flies().len();
     *index = (*index).min(n.saturating_sub(1));
     let Some(line) = idb_line(v.session, *index) else {
         ui.label("no instruments");
@@ -406,8 +501,9 @@ fn idb_contents(ui: &mut Ui, v: &mut Viewer<'_>, index: &mut usize, pane: Id) {
             }
         });
     let book = match line {
-        Product::Outright(i) => sim.pillar_of(i).map(|k| sim.order_book(k)),
+        Product::Outright(i) => lines::swap_book(v.session, i),
         Product::Spread(s) => sim.spread_book(s),
+        Product::Fly(f) => sim.fly_book(f),
     };
     let Some(book) = book else {
         return;
@@ -416,10 +512,15 @@ fn idb_contents(ui: &mut Ui, v: &mut Viewer<'_>, index: &mut usize, pane: Id) {
     let levels = [Side::Buy, Side::Sell].map(|side| v.session.levels(book, side));
     depth(ui, line, &levels, &mine);
     let mut typed = None;
-    if let Product::Spread(spread) = line {
+    if let Product::Spread(_) | Product::Fly(_) = line {
+        let spread = line;
         ui.horizontal(|ui| {
             for (side, verb) in [(Side::Buy, "bid"), (Side::Sell, "offer")] {
-                let hint = "joins the best of the others, 25mm: change it, then Enter";
+                let clip = match line {
+                    Product::Fly(_) => DEFAULT_FLY_MM,
+                    _ => DEFAULT_CLIP_MM,
+                };
+                let hint = format!("joins the best of the others, {clip}mm: change it, then Enter");
                 let text = format!("post {verb}");
                 let id = pane.with((&text, spread.to_string()));
                 let button = held(ui, id, |ui| ui.button(text)).on_hover_text(hint);
@@ -427,7 +528,7 @@ fn idb_contents(ui: &mut Ui, v: &mut Viewer<'_>, index: &mut usize, pane: Id) {
                     // Without a price to join, the size waits for it too.
                     let rest = book
                         .best_against(side, Party::Player)
-                        .map(|px| format!("{} {DEFAULT_CLIP_MM}", spread_px_text(px)))
+                        .map(|px| format!("{} {clip}", spread_px_text(px)))
                         .unwrap_or_default();
                     typed = Some(format!("{verb} {spread} {rest}"));
                 }
@@ -441,7 +542,7 @@ fn idb_contents(ui: &mut Ui, v: &mut Viewer<'_>, index: &mut usize, pane: Id) {
             let px = product_px(line, o.px);
             let text = format!("#{} {} {px} {}", o.id, o.side, o.size_mm);
             let text = RichText::new(text).color(pal.mine);
-            if !matches!(line, Product::Spread(_)) {
+            if !matches!(line, Product::Spread(_) | Product::Fly(_)) {
                 let order = ui.label(text);
                 v.clear.push(order.rect.intersect(ui.clip_rect()));
                 continue;
@@ -511,7 +612,14 @@ fn depth(ui: &mut Ui, line: Product, [bids, asks]: &[Vec<(Bp8, i64)>; 2], mine: 
                     } else {
                         s.to_string()
                     };
-                    ui.label(RichText::new(txt).color(c));
+                    let r = ui.label(RichText::new(txt).color(c)).rect;
+                    if let (0, true, Product::Outright(Instrument::HicpZc(t))) = (k, price, line) {
+                        let spot = Spot::Price {
+                            years: t.n_years(),
+                            side,
+                        };
+                        marks::mark(ui, spot, Rank::Else, r);
+                    }
                 };
                 cell(ui, bids.get(k), Side::Buy, false);
                 cell(ui, bids.get(k), Side::Buy, true);

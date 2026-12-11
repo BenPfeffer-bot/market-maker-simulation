@@ -460,8 +460,11 @@ fn the_popup_does_not_take_the_keyboard() {
         h.step();
         type_text(&mut h, "x");
         assert_eq!(h.state().bar.input, "x", "after {label}");
-        h.key_press(Key::Escape);
-        h.step();
+        // The first Escape closes the completion list (`x10`), the second clears the line.
+        for _ in 0..2 {
+            h.key_press(Key::Escape);
+            h.step();
+        }
         assert_eq!(h.state().bar.input, "");
     }
     // Nor does the tab key go into the window.

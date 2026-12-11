@@ -733,8 +733,7 @@ impl Day {
         let exit_pnl = sim.bank_exit_pnl(&self.code).expect("a dealer bank");
         let (mut client_edge, mut street_edge, mut drift, mut idb_mm) = (0.0, 0.0, 0.0, 0);
         for t in book.trades() {
-            let dv01 =
-                t.side.sign() as f64 * t.size_mm as f64 * book.pv01_table().get(t.instr.tenor());
+            let dv01 = t.side.sign() as f64 * t.size_mm as f64 * book.pv01_table().of(t.instr);
             let edge = dv01 * (t.mid_bp - t.px.as_bp());
             if matches!(t.venue, TradeVenue::Rfq(_)) {
                 client_edge += edge;
@@ -754,7 +753,7 @@ impl Day {
                 .map(|t| {
                     t.side.sign() as f64
                         * t.size_mm as f64
-                        * b.pv01_table().get(t.instr.tenor())
+                        * b.pv01_table().of(t.instr)
                         * (sim.mark_bp(t.instr) - t.px.as_bp())
                 })
                 .sum()

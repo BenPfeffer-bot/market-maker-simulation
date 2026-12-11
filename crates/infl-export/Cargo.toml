@@ -1,0 +1,16 @@
+[package]
+name = "infl-export"
+description = "Export of a journal to Parquet, one table per event family."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+infl-journal = { workspace = true }
+serde_json = { workspace = true }
+parquet = { workspace = true }

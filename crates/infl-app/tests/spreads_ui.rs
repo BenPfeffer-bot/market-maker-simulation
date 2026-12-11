@@ -74,6 +74,22 @@ fn click_exact(h: &mut Desk, label: &str) {
     h.step();
 }
 
+/// A short blotter scrolls as a whole (`panels::blotter`): scrolls it, as the player would,
+/// until `label` is drawn.
+fn reach(h: &mut Desk, label: &str) {
+    for _ in 0..5 {
+        if shows(h, label) {
+            return;
+        }
+        h.get_by_label_contains("my trades (").scroll_down();
+        h.run_steps(10);
+    }
+    assert!(
+        shows(h, label),
+        "{label} out of reach of the blotter's scroll"
+    );
+}
+
 fn shows(h: &Desk, label: &str) -> bool {
     h.query_all_by_label_contains(label).next().is_some()
 }
@@ -431,7 +447,9 @@ fn render_spreads() {
         };
         save(&mut h, "desk");
         click(&mut h, "trades (3)");
+        reach(&mut h, "legs of 5s10s");
         click(&mut h, "legs of 5s10s");
+        reach(&mut h, "legs of 10s30s");
         click(&mut h, "legs of 10s30s");
         click(&mut h, "10s30s DONE with you");
         save(&mut h, "blotter");

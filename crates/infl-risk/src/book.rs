@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
-use infl_core::{Bp8, Instrument, Party, Side, SimTime, Tenor};
+use infl_core::{Bp8, CpiIndex, Instrument, Party, Side, SimTime, Tenor};
 use infl_curves::{CurveError, DiscountCurve, FixingSeries, InflationCurve, Seasonality};
-use infl_pricing::{Direction, PricingError, Zcis};
+use infl_pricing::{Direction, FrZcis, PricingError, Zcis};
 
 /// Risk buckets in years (PLAN_PROMPT.md).
 pub const BUCKETS: [u32; 6] = [2, 5, 10, 15, 20, 30];
@@ -35,11 +35,52 @@ pub fn bucket_weights(years: u32) -> Vec<(usize, f64)> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pv01Table {
     per_mm: BTreeMap<Tenor, f64>,
+    /// The same for FRCPIxT swaps; empty unless FR swaps are traded (M8).
+    fr_per_mm: BTreeMap<Tenor, f64>,
 }
 
 impl Pv01Table {
     pub fn from_map(per_mm: BTreeMap<Tenor, f64>) -> Self {
-        Self { per_mm }
+        Self {
+            per_mm,
+            fr_per_mm: BTreeMap::new(),
+        }
+    }
+
+    /// With the PV01s of FR swaps.
+    pub fn with_fr(self, fr_per_mm: BTreeMap<Tenor, f64>) -> Self {
+        Self { fr_per_mm, ..self }
+    }
+
+    /// With the PV01s of FR swaps from the FR ZCIS pricer, a 1mm par swap per pillar of the FR
+    /// curve: FRCPIxT fixings known by INSEE's rule, their own seasonality.
+    pub fn with_fr_curves(
+        self,
+        trade_date: NaiveDate,
+        fr_open: &[(Tenor, f64)],
+        disc_open: &[(Tenor, f64)],
+        fr_fixings: &FixingSeries,
+        seasonality_years: u32,
+    ) -> Result<Self, PricingError> {
+        let known = fr_fixings.known_by_m_plus_2(trade_date);
+        let (last, _) = known.last().ok_or(CurveError::BadPillars)?;
+        let seas = Seasonality::estimate(&known, last, seasonality_years)?;
+        let (first, _) = fr_open.first().ok_or(CurveError::BadPillars)?;
+        let probe = Zcis::spot_start(trade_date, *first, Bp8(0), 1, Direction::PayFixed);
+        let infl = InflationCurve::new(probe.base_month(), fr_open.to_vec(), seas, known)?;
+        let disc = DiscountCurve::new(trade_date, disc_open.to_vec())?;
+        let mut fr_per_mm = BTreeMap::new();
+        for (tenor, rate) in fr_open {
+            let swap = FrZcis::spot_start(
+                trade_date,
+                *tenor,
+                Bp8::from_rate_nearest(*rate),
+                1_000_000,
+                Direction::PayFixed,
+            );
+            fr_per_mm.insert(*tenor, swap.risk(&infl, &disc)?.pv01);
+        }
+        Ok(self.with_fr(fr_per_mm))
     }
 
     /// Builds the table with the full ZCIS pricer: a 1mm par swap per pillar.
@@ -67,7 +108,7 @@ impl Pv01Table {
             );
             per_mm.insert(*tenor, swap.risk(&infl, &disc)?.pv01);
         }
-        Ok(Self { per_mm })
+        Ok(Self::from_map(per_mm))
     }
 
     pub fn get(&self, t: Tenor) -> f64 {
@@ -75,6 +116,20 @@ impl Pv01Table {
             .per_mm
             .get(&t)
             .unwrap_or_else(|| panic!("no PV01 for {t}"))
+    }
+
+    /// EUR/bp per mm of an outright of either index. An FR–EA package is never held: its legs
+    /// are.
+    pub fn of(&self, instr: Instrument) -> f64 {
+        match instr {
+            Instrument::HicpZc(t) => self.get(t),
+            Instrument::FrZc(t) => *self
+                .fr_per_mm
+                .get(&t)
+                .unwrap_or_else(|| panic!("no FR PV01 for {t}")),
+            Instrument::FrEa(_) => panic!("an FR–EA package is booked as its legs"),
+            Instrument::Bond(b) => panic!("{b} is in the bond desk, never in the swap book"),
+        }
     }
 }
 
@@ -86,6 +141,10 @@ pub enum TradeVenue {
     Auction(u64),
     /// One leg of a package: both legs have its trade id.
     Spread(u64),
+    /// One leg of a fly: its three legs have its trade id.
+    Fly(u64),
+    /// A ZC swap of an iota (`iotas`): its swaps have its trade id.
+    Iota(u64),
 }
 
 /// How a trade was done, from the player's side.
@@ -191,13 +250,22 @@ impl Book {
 
     /// EUR/bp by instrument.
     pub fn dv01(&self, instr: Instrument) -> f64 {
-        self.position(instr) as f64 * self.pv01.get(instr.tenor())
+        self.position(instr) as f64 * self.pv01.of(instr)
     }
 
-    /// EUR/bp per bucket (2/5/10/15/20/30y).
+    /// EUR/bp per bucket (2/5/10/15/20/30y), every index together.
     pub fn dv01_buckets(&self) -> [f64; 6] {
+        self.buckets_where(|_| true)
+    }
+
+    /// EUR/bp per bucket of the positions on one index.
+    pub fn dv01_buckets_of(&self, index: CpiIndex) -> [f64; 6] {
+        self.buckets_where(|i| i.index() == index)
+    }
+
+    fn buckets_where(&self, counted: impl Fn(Instrument) -> bool) -> [f64; 6] {
         let mut out = [0.0; 6];
-        for (instr, _) in self.positions() {
+        for (instr, _) in self.positions().into_iter().filter(|(i, _)| counted(*i)) {
             let d = self.dv01(instr);
             for (b, w) in bucket_weights(instr.tenor().n_years()) {
                 out[b] += w * d;
@@ -217,7 +285,7 @@ impl Book {
             .map(|t| {
                 t.side.sign() as f64
                     * t.size_mm as f64
-                    * self.pv01.get(t.instr.tenor())
+                    * self.pv01.of(t.instr)
                     * (mark_bp(t.instr) - t.px.as_bp())
             })
             .sum()
@@ -290,6 +358,87 @@ mod tests {
         assert_eq!(b.reducible_mm(Instrument::HicpZc(ty(10)), Side::Buy), 0);
         assert_eq!(b.reducible_mm(Instrument::HicpZc(ty(7)), Side::Buy), 25);
         assert_eq!(b.reducible_mm(Instrument::HicpZc(ty(30)), Side::Buy), 0);
+    }
+
+    #[test]
+    fn golden_risk_per_index() {
+        let fr = [(ty(10), 880.0)].into_iter().collect();
+        let mut b = Book::new(table().with_fr(fr));
+        // Long 30mm EA 10y (900/mm), short 20mm FR 10y (880/mm) and long 10mm FR 10y.
+        b.add_trade(trade(10, Side::Buy, 1960, 30));
+        let mut fr_trade = trade(10, Side::Sell, 1520, 20);
+        fr_trade.instr = Instrument::FrZc(ty(10));
+        b.add_trade(fr_trade.clone());
+        fr_trade.side = Side::Buy;
+        fr_trade.size_mm = 10;
+        fr_trade.px = Bp8(1516);
+        b.add_trade(fr_trade);
+        assert_eq!(b.position(Instrument::FrZc(ty(10))), -10);
+        assert!((b.dv01(Instrument::FrZc(ty(10))) - (-8_800.0)).abs() < 1e-9);
+        // EA: 30·900 = 27,000 in 10y; FR: −10·880 = −8,800 in 10y; total 18,200.
+        let ea = b.dv01_buckets_of(CpiIndex::HicpXt);
+        let frb = b.dv01_buckets_of(CpiIndex::FrCpiXt);
+        assert!((ea[2] - 27_000.0).abs() < 1e-9 && (frb[2] + 8_800.0).abs() < 1e-9);
+        assert!((b.dv01_buckets()[2] - 18_200.0).abs() < 1e-9);
+        assert!((b.total_dv01() - 18_200.0).abs() < 1e-9);
+        // Marks: EA 10y 245.0 (bought there: 0), FR 10y 189.0:
+        // −20·880·(189 − 190) + 10·880·(189 − 189.5) = 17,600 − 4,400 = 13,200.
+        let pnl = b.pnl(|i| match i {
+            Instrument::FrZc(_) => 189.0,
+            _ => 245.0,
+        });
+        assert!((pnl - 13_200.0).abs() < 1e-9, "{pnl}");
+    }
+
+    #[test]
+    fn an_fr_curve_without_pillars_is_an_error() {
+        let fx =
+            FixingSeries::from_csv_str(include_str!("../../../data/fixings/frcpixt_fr_i15.csv"))
+                .unwrap();
+        let date = NaiveDate::from_ymd_opt(2026, 3, 3).unwrap();
+        let disc = [(ty(1), 0.021), (ty(30), 0.0285)];
+        let r = table().with_fr_curves(date, &[], &disc, &fx, 10);
+        assert!(matches!(
+            r,
+            Err(PricingError::Curve(CurveError::BadPillars))
+        ));
+    }
+
+    #[test]
+    fn golden_fr_pv01_table_from_the_fr_pricer() {
+        let fx =
+            FixingSeries::from_csv_str(include_str!("../../../data/fixings/frcpixt_fr_i15.csv"))
+                .unwrap();
+        let fr: Vec<(Tenor, f64)> = [(2, 0.0155), (10, 0.0177), (30, 0.0196)]
+            .iter()
+            .map(|(n, r)| (ty(*n), *r))
+            .collect();
+        let disc = vec![(ty(1), 0.021), (ty(30), 0.0285)];
+        let t = Pv01Table::from_curves(
+            NaiveDate::from_ymd_opt(2026, 3, 3).unwrap(),
+            &[(ty(10), 0.0209)],
+            &disc,
+            &FixingSeries::from_csv_str(include_str!("../../../data/fixings/hicpxt_ea_i15.csv"))
+                .unwrap(),
+            10,
+        )
+        .unwrap()
+        .with_fr_curves(
+            NaiveDate::from_ymd_opt(2026, 3, 3).unwrap(),
+            &fr,
+            &disc,
+            &fx,
+            10,
+        )
+        .unwrap();
+        // Par 1mm: N·T·(1 + k)^(T−1)·DF·1e-4, the DF log-linear in the zero rates as in the EA
+        // test: 10y 1000·1.0177^9·e^{−0.27983} = 885.2; 30y 3000·1.0196^29·e^{−0.855} = 2,240.
+        // 2y: ln DF = −0.021 − 1/29·0.834 = −0.04976, 200·1.0155·e^{−0.04976} = 193.2.
+        for (n, want) in [(2, 193.2), (10, 885.2), (30, 2_240.0)] {
+            let got = t.of(Instrument::FrZc(ty(n)));
+            assert!((got / want - 1.0).abs() < 0.01, "{n}y: {got}, want {want}");
+        }
+        assert!((t.of(Instrument::HicpZc(ty(10))) - t.get(ty(10))).abs() < 1e-12);
     }
 
     #[test]

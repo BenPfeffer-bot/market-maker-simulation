@@ -9,29 +9,35 @@ use infl_sim::{Inputs, diverged, player_commands};
 use super::Names;
 use crate::session::who;
 
-/// Re-runs the session journaled at `path`. A session left mid-day is accepted; an
-/// incomplete journal, or one the engine does not replay exactly, is refused.
+/// Re-runs the session journaled at `path`, with the shipped French fixings. A session left
+/// mid-day is accepted; an incomplete journal, or one the engine does not replay exactly, is
+/// refused.
 pub fn debrief_journal(
     path: &Path,
     scenarios_dir: &Path,
     fixings: &Path,
 ) -> Result<Debrief, String> {
-    Ok(read(path, scenarios_dir, fixings)?.0)
+    let fr = infl_scenario::shipped::shipped("data/fixings/frcpixt_fr_i15.csv");
+    Ok(read(path, scenarios_dir, fixings, &fr)?.0)
 }
 
-/// The same, with the names of the banks, and the player's and its bank's.
+/// The same, with the French fixings `fr_fixings` (of a session with FR swaps or bonds), and
+/// the names of the banks, and the player's and its bank's.
 pub(super) fn read(
     path: &Path,
     scenarios_dir: &Path,
     fixings: &Path,
+    fr_fixings: &Path,
 ) -> Result<(Debrief, Names, Option<String>), String> {
-    debrief(path, scenarios_dir, fixings).map_err(|e| format!("{}: {e}", path.display()))
+    debrief(path, scenarios_dir, fixings, fr_fixings)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn debrief(
     path: &Path,
     scenarios_dir: &Path,
     fixings: &Path,
+    fr: &Path,
 ) -> Result<(Debrief, Names, Option<String>), String> {
     let j = infl_journal::read_complete(path).map_err(|e| e.to_string())?;
     let end_t = j.trailer.as_ref().ok_or("no trailer")?.end_t;
@@ -41,6 +47,16 @@ fn debrief(
         .and_then(|i| i.with_policies(scenarios_dir, j.header.policies))
         .and_then(|i| i.with_hours(j.header.game.from, j.header.game.to))
         .and_then(|i| i.with_platforms(scenarios_dir, j.header.platforms))
+        .and_then(|i| i.with_frcpi(scenarios_dir, fr, j.header.frcpi))
+        .and_then(|i| i.with_bonds(scenarios_dir, fixings, fr, j.header.bonds))
+        .and_then(|i| i.with_nominals(j.header.nominals))
+        .and_then(|i| i.with_iotas(j.header.iotas))
+        .and_then(|i| i.with_switches(j.header.switches))
+        .map(|i| {
+            i.with_fixing_swaps(j.header.fixings)
+                .with_rolls(j.header.rolls)
+        })
+        .and_then(|i| i.with_macro(scenarios_dir, j.header.macro_prints))
         .map_err(|e| e.to_string())?;
     let why = diverged(j.header.inputs.as_deref(), inputs.fingerprint());
     let (_, _, sim) = inputs
@@ -48,6 +64,7 @@ fn debrief(
         .map_err(|e| format!("{e}: {why}"))?;
     let sim = sim
         .with_spreads(j.header.spreads)
+        .with_flies(j.header.flies)
         .with_brokers(j.header.brokers)
         .with_colour(j.header.colour)
         .with_quotes(j.header.quotes);
@@ -116,6 +133,57 @@ mod tests {
         }
         w.finish(end_t).unwrap();
         journal
+    }
+
+    /// The morning to 09:05 with bonds, the French fixings read from `fr`.
+    fn bonds_morning(name: &str, fr: &Path) -> Temp {
+        let journal = Temp::new(name);
+        let inputs = Inputs::load(&scenarios(), DAY, &fixings())
+            .unwrap()
+            .with_bonds(&scenarios(), &fixings(), fr, true)
+            .unwrap();
+        let header = Header::new(DAY, 7)
+            .with_bonds(true)
+            .with_inputs(inputs.fingerprint().to_owned());
+        let (_, _, mut sim) = inputs.session(Some(7), false).unwrap();
+        let end = SimTime::from_hms(9, 5, 0);
+        sim.run_until(end, false);
+        let mut w = JournalWriter::create(&journal.0, header).unwrap();
+        for r in sim.take_events() {
+            w.write(&r).unwrap();
+        }
+        w.finish(end).unwrap();
+        journal
+    }
+
+    /// French fixings of their own: December 2025 a point higher than published.
+    fn own_fr() -> Temp {
+        let fr = Temp::new("own_fr.csv");
+        let shipped = std::fs::read_to_string(root().join("data/fixings/frcpixt_fr_i15.csv"));
+        let text: Vec<String> = shipped
+            .unwrap()
+            .lines()
+            .map(|l| match l.strip_prefix("2025-12,") {
+                Some(v) => format!("2025-12,{}", v.parse::<f64>().unwrap() + 1.0),
+                None => l.to_owned(),
+            })
+            .collect();
+        std::fs::write(&fr.0, text.join("\n")).unwrap();
+        fr
+    }
+
+    #[test]
+    fn a_bonds_journal_is_read_with_the_french_fixings_it_was_played_with() {
+        let fr = own_fr();
+        let j = bonds_morning("own_fr", &fr.0);
+        let d = read(&j.0, &scenarios(), &fixings(), &fr.0);
+        assert!(d.is_ok(), "{}", d.map(drop).unwrap_err());
+        // The shipped ones value the OATi otherwise.
+        let shipped = root().join("data/fixings/frcpixt_fr_i15.csv");
+        let e = read(&j.0, &scenarios(), &fixings(), &shipped)
+            .map(drop)
+            .unwrap_err();
+        assert!(e.contains("diverges"), "{e}");
     }
 
     fn refused(journal: &Temp, scenarios: &Path, fixings: &Path) -> String {

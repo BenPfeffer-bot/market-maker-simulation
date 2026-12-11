@@ -53,6 +53,9 @@ pub fn session(seed: u64, auctions: bool) -> Sim<ReplaySource> {
 }
 
 fn anonymous_session(seed: u64, auctions: bool) -> Sim<ReplaySource> {
+    if with_macro() {
+        return macro_inputs().session(Some(seed), auctions).unwrap().2;
+    }
     load_session(
         &root().join("scenarios"),
         "2026-03-03",
@@ -68,7 +71,10 @@ fn anonymous_session(seed: u64, auctions: bool) -> Sim<ReplaySource> {
 /// quote-driven market: the path of the public information alone (Brent and prints at the betas
 /// of `MarketParams`, which are the middle of the agents'), without factors or noise.
 pub fn no_flow_session(seed: u64) -> Sim<ReplaySource> {
-    let s = Scenario::load(&root().join("scenarios/2026-03-03")).unwrap();
+    let s = match with_macro() {
+        true => macro_inputs().day(seed),
+        false => Scenario::load(&root().join("scenarios/2026-03-03")).unwrap(),
+    };
     let fx = FixingSeries::from_csv_str(&std::fs::read_to_string(root().join(FIXINGS)).unwrap())
         .unwrap();
     let pv01 =
@@ -84,6 +90,7 @@ pub fn no_flow_session(seed: u64) -> Sim<ReplaySource> {
         spreads: false,
         brokers: false,
         quotes: false,
+        flies: false,
     };
     let params = if with_quotes() {
         MarketParams::default().without_noise()
@@ -111,4 +118,102 @@ pub fn platforms() -> Vec<infl_scenario::platforms::PlatformSpec> {
     let text = infl_scenario::platforms::read_platforms(&dir).unwrap();
     let day = Scenario::load(&dir).unwrap();
     infl_scenario::platforms::platforms_from_str(&text, &day).unwrap()
+}
+
+/// A copy of the shipped scenarios in a fresh directory named after `label`, with `macro_toml` as
+/// the 3 March day's `macro.toml`: the shipped day stays untouched by the macro tests. When
+/// `macro_toml` has its own EA flash headline, the copy's `scenario.toml` loses its prints: the day's
+/// EA flash is then drawn per seed like the rest. Made once per label and process: tests run in
+/// threads.
+pub fn macro_scenarios(label: &str, macro_toml: &str) -> std::path::PathBuf {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    static MADE: Mutex<BTreeMap<String, std::path::PathBuf>> = Mutex::new(BTreeMap::new());
+    let mut made = MADE.lock().unwrap();
+    if let Some(dir) = made.get(label) {
+        return dir.clone();
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "infl-macro-{}-{}-{label}",
+        env!("CARGO_CRATE_NAME"),
+        std::process::id()
+    ));
+    let day = dir.join("2026-03-03");
+    std::fs::create_dir_all(&day).unwrap();
+    let from = root().join("scenarios");
+    std::fs::copy(from.join("banks.toml"), dir.join("banks.toml")).unwrap();
+    for e in std::fs::read_dir(from.join("2026-03-03")).unwrap() {
+        let path = e.unwrap().path();
+        std::fs::copy(&path, day.join(path.file_name().unwrap())).unwrap();
+    }
+    std::fs::write(day.join("macro.toml"), macro_toml).unwrap();
+    if macro_toml.contains("kind = \"hicp_flash_headline\"") {
+        let scenario = std::fs::read_to_string(day.join("scenario.toml")).unwrap();
+        std::fs::write(day.join("scenario.toml"), without_prints(&scenario)).unwrap();
+    }
+    made.insert(label.to_owned(), dir.clone());
+    dir
+}
+
+/// `scenario.toml` without its `[[prints]]` tables.
+fn without_prints(text: &str) -> String {
+    let mut out = String::new();
+    let mut skip = false;
+    for line in text.lines() {
+        if line.starts_with('[') {
+            skip = line.trim() == "[[prints]]";
+        }
+        if !skip {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// The synthetic day of macro prints of the macro suites (spec §4).
+pub const MACRO_SYNTHETIC: &str = include_str!("../fixtures/macro_synthetic.toml");
+
+/// Whether this test binary, named `*_macro*`, plays the synthetic day of macro prints with the
+/// header flag `macro` on.
+pub fn with_macro() -> bool {
+    env!("CARGO_CRATE_NAME").contains("_macro")
+}
+
+/// Whether this test binary, named `*_frcpi`, adds the FR lines (header flag `frcpi`) and
+/// [`FR_CPI_FLASH`] to the synthetic macro day.
+pub fn with_frcpi() -> bool {
+    env!("CARGO_CRATE_NAME").contains("_frcpi")
+}
+
+/// A synthetic FR CPI flash at 08:45 (INSEE's time), drawn per seed given the day's EA flash
+/// (`infl_market::MacroParams::synthetic_draw`); made up, not a public figure.
+pub const FR_CPI_FLASH: &str = r#"
+[[prints]]
+id = "SYN_FR_CPI_FLASH"
+time = "08:45"
+kind = "fr_cpi_flash"
+reference_month = "2026-02"
+consensus = 1.0
+prior = 0.9
+importance = 2
+source = "synthetic test fixture"
+status = "synthetic"
+"#;
+
+/// The inputs of the macro suites: the synthetic day, macro on; with the FR lines and a FR CPI
+/// flash in the `*_frcpi` binaries.
+pub fn macro_inputs() -> infl_sim::Inputs {
+    let (label, text) = match with_frcpi() {
+        true => ("suite_frcpi", format!("{MACRO_SYNTHETIC}{FR_CPI_FLASH}")),
+        false => ("suite", MACRO_SYNTHETIC.to_owned()),
+    };
+    let dir = macro_scenarios(label, &text);
+    let fr = root().join("data/fixings/frcpixt_fr_i15.csv");
+    infl_sim::Inputs::load(&dir, "2026-03-03", &root().join(FIXINGS))
+        .unwrap()
+        .with_frcpi(&dir, &fr, with_frcpi())
+        .unwrap()
+        .with_macro(&dir, true)
+        .unwrap()
 }

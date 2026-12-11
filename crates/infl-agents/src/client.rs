@@ -1,7 +1,7 @@
 //! Client archetypes: mandate → view → instrument → size → urgency → channel.
 
 use infl_core::{Instrument, Party, Side, SimTime, SpreadId};
-use rand::Rng;
+use rand::RngExt;
 use rand_chacha::ChaCha8Rng;
 
 use crate::opinion::Opinion;
@@ -233,59 +233,66 @@ impl Client {
                 ))
             }
             Archetype::MacroHf => {
-                let next = self.prints.iter().find(|p| p.time >= view.t).copied();
-                let last = self.prints.iter().rev().find(|p| p.time < view.t).copied();
+                // Of the prints whose lead is open, the strongest signal: a print of the same
+                // second listed first must not hide the EA flash.
+                let next = self
+                    .prints
+                    .iter()
+                    .filter(|p| p.time >= view.t && p.time.0 - view.t.0 <= p.lead_ms)
+                    .map(|p| (p.signal_at(view.t), p.threshold))
+                    .filter(|(signal, threshold)| signal.abs() > *threshold)
+                    .max_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+                    .map(|(signal, _)| signal);
+                // Of the surprises out and still chased, the strongest: a neutral print of the
+                // same second must not hide an active one.
+                let last = self
+                    .prints
+                    .iter()
+                    .filter(|p| p.time < view.t && view.t.0 - p.time.0 <= p.chase_ms)
+                    .filter(|p| p.surprise.abs() > p.threshold)
+                    .map(|p| p.surprise)
+                    .max_by(|a, b| a.abs().total_cmp(&b.abs()));
                 let years = self.pick(&[(1, 0.3), (2, 0.4), (5, 0.3)]);
                 let size_mm = self.pick(&[(25, 0.6), (50, 0.4)]);
                 let via_idb = self.rng.random::<f64>() < 0.3;
-                if let (true, Some(p)) = (self.informed, next) {
-                    let lead = p.time.0 - view.t.0;
-                    if lead <= 45 * 60_000 && p.surprise.abs() > 0.05 {
-                        let side = if p.surprise > 0.0 {
-                            Side::Buy
-                        } else {
-                            Side::Sell
-                        };
-                        return Some((
-                            2.0,
-                            Plan {
-                                years,
-                                side,
-                                size_mm,
-                                tolerance_bp: 1.0,
-                                deadline_s: 20,
-                                via_idb,
-                                informed: true,
-                                why: format!(
-                                    "positions ahead of the print: expects a {:+.1}pp surprise",
-                                    p.surprise
-                                ),
-                            },
-                        ));
-                    }
+                if let (true, Some(signal)) = (self.informed, next) {
+                    let side = if signal > 0.0 { Side::Buy } else { Side::Sell };
+                    return Some((
+                        2.0,
+                        Plan {
+                            years,
+                            side,
+                            size_mm,
+                            tolerance_bp: 1.0,
+                            deadline_s: 20,
+                            via_idb,
+                            informed: true,
+                            why: format!(
+                                "positions ahead of the print: expects a {:+.1}pp surprise",
+                                signal
+                            ),
+                        },
+                    ));
                 }
-                if let Some(p) = last {
-                    let since = view.t.0 - p.time.0;
-                    if since <= 30 * 60_000 && p.surprise.abs() > 0.05 {
-                        let side = if p.surprise > 0.0 {
-                            Side::Buy
-                        } else {
-                            Side::Sell
-                        };
-                        return Some((
-                            1.5,
-                            Plan {
-                                years,
-                                side,
-                                size_mm,
-                                tolerance_bp: 1.25,
-                                deadline_s: 20,
-                                via_idb,
-                                informed: false,
-                                why: "chasing the print".into(),
-                            },
-                        ));
-                    }
+                if let Some(surprise) = last {
+                    let side = if surprise > 0.0 {
+                        Side::Buy
+                    } else {
+                        Side::Sell
+                    };
+                    return Some((
+                        1.5,
+                        Plan {
+                            years,
+                            side,
+                            size_mm,
+                            tolerance_bp: 1.25,
+                            deadline_s: 20,
+                            via_idb,
+                            informed: false,
+                            why: "chasing the print".into(),
+                        },
+                    ));
                 }
                 let side = if brent_mom >= 0.0 {
                     Side::Buy
@@ -559,5 +566,150 @@ mod tests {
             ChaCha8Rng::seed_from_u64(1),
         );
         assert!((c.intensity - 1.0).abs() < 1e-12);
+    }
+
+    /// Its plan at `t`, nothing moved.
+    fn plan_at(c: &mut Client, t: SimTime) -> Option<(f64, Plan)> {
+        let pillars = pillars();
+        let open = [200.0; 6];
+        let view = MarketView {
+            t,
+            pillars: &pillars,
+            fair_bp: &open,
+            open_bp: &open,
+            best: &[(None, None); 6],
+            pv01: &[100.0; 6],
+            brent: None,
+            auction: None,
+            spreads: &[],
+        };
+        c.decide(&view)
+    }
+
+    /// A macro print of importance 2 at 14:00: a surprise of −0.05 pp EA-equivalent, signalled
+    /// at +0.08 to the informed fund; half an sd is 0.02.
+    fn macro_print() -> KnownPrint {
+        KnownPrint {
+            time: SimTime::from_hms(14, 0, 0),
+            surprise: -0.05,
+            signal: 0.08,
+            lead_ms: 15 * 60_000,
+            chase_ms: 10 * 60_000,
+            threshold: 0.02,
+            nets: Vec::new(),
+        }
+    }
+
+    fn fund(informed: bool) -> Client {
+        let rng = ChaCha8Rng::seed_from_u64(3);
+        Client::new(5, Archetype::MacroHf, informed, vec![macro_print()], rng)
+    }
+
+    #[test]
+    fn informed_clients_lean_with_a_noisy_signal() {
+        let at = |m| SimTime::from_hms(13, m, 0);
+        let mut c = fund(true);
+        // Inside the 15 minutes: it buys on its signal (+0.08), against the surprise to come.
+        for _ in 0..20 {
+            let (w, p) = plan_at(&mut c, at(50)).unwrap();
+            assert!((w - 2.0).abs() < 1e-12 && p.informed && p.side == Side::Buy);
+            assert!(p.why.contains("+0.1pp"), "{}", p.why);
+        }
+        // Before them, and for an uninformed fund: no lean.
+        for _ in 0..20 {
+            assert!(!plan_at(&mut c, at(40)).unwrap().1.informed);
+            assert!(!plan_at(&mut fund(false), at(50)).unwrap().1.informed);
+        }
+        // A signal within half an sd says nothing.
+        let quiet = KnownPrint {
+            signal: 0.01,
+            ..macro_print()
+        };
+        let mut c = Client::new(5, Archetype::MacroHf, true, vec![quiet], c.rng.clone());
+        assert!(!plan_at(&mut c, at(50)).unwrap().1.informed);
+    }
+
+    #[test]
+    fn uninformed_clients_chase_for_the_importance_window() {
+        let at = |m| SimTime::from_hms(14, m, 0);
+        let mut c = fund(false);
+        // The realised surprise is −0.05: they sell for 10 minutes, then go back to Brent.
+        for _ in 0..20 {
+            let (w, p) = plan_at(&mut c, at(9)).unwrap();
+            assert!((w - 1.5).abs() < 1e-12 && p.side == Side::Sell, "{}", p.why);
+            assert_eq!(p.why, "chasing the print");
+            assert_ne!(plan_at(&mut c, at(11)).unwrap().1.why, "chasing the print");
+        }
+    }
+
+    #[test]
+    fn a_neutral_print_of_the_same_second_does_not_hide_an_active_surprise() {
+        // IT surprises by +0.1 pp EA-equivalent at 11:00 (chased 10 min beyond 0.02); the EA
+        // flash of the same second, listed after it, is on its effective consensus: 0.0.
+        let eleven = SimTime::from_hms(11, 0, 0);
+        let it = KnownPrint {
+            time: eleven,
+            surprise: 0.1,
+            ..macro_print()
+        };
+        let ea = KnownPrint::flash(eleven, 0.0);
+        let rng = ChaCha8Rng::seed_from_u64(3);
+        let mut c = Client::new(5, Archetype::MacroHf, false, vec![it, ea], rng);
+        for _ in 0..20 {
+            let (w, p) = plan_at(&mut c, SimTime::from_hms(11, 5, 0)).unwrap();
+            assert!((w - 1.5).abs() < 1e-12 && p.side == Side::Buy, "{}", p.why);
+            assert_eq!(p.why, "chasing the print");
+            assert_ne!(
+                plan_at(&mut c, SimTime::from_hms(11, 11, 0)).unwrap().1.why,
+                "chasing the print"
+            );
+        }
+    }
+
+    #[test]
+    fn the_informed_fund_nets_a_national_flash_only_once_it_is_out() {
+        // EA flash at 11:00, +0.2 pp raw; the IT flash of 10:45 brings +0.4 of it. At 10:30 the
+        // fund buys on +0.2; at 10:50 the market has IT and it sells on −0.2.
+        let ea = KnownPrint {
+            nets: vec![(SimTime::from_hms(10, 45, 0), 0.4)],
+            ..KnownPrint::flash(SimTime::from_hms(11, 0, 0), 0.2 - 0.4)
+        };
+        let ea = KnownPrint { signal: 0.2, ..ea };
+        let rng = ChaCha8Rng::seed_from_u64(3);
+        let mut c = Client::new(5, Archetype::MacroHf, true, vec![ea], rng);
+        for _ in 0..20 {
+            let (_, p) = plan_at(&mut c, SimTime::from_hms(10, 30, 0)).unwrap();
+            assert!(
+                p.informed && p.side == Side::Buy && p.why.contains("+0.2pp"),
+                "{}",
+                p.why
+            );
+            let (_, p) = plan_at(&mut c, SimTime::from_hms(10, 50, 0)).unwrap();
+            assert!(
+                p.informed && p.side == Side::Sell && p.why.contains("-0.2pp"),
+                "{}",
+                p.why
+            );
+        }
+    }
+
+    #[test]
+    fn a_print_of_the_same_second_does_not_hide_the_ea_flash() {
+        // The IT flash and the EA flash both at 11:00, the IT first (read-across order). At 10:30
+        // only the EA flash's 45 minutes are open (the IT's 15 are not): the fund leans on the EA
+        // surprise, +0.2 pp.
+        let eleven = SimTime::from_hms(11, 0, 0);
+        let it = KnownPrint {
+            time: eleven,
+            ..macro_print()
+        };
+        let ea = KnownPrint::flash(eleven, 0.2);
+        let rng = ChaCha8Rng::seed_from_u64(3);
+        let mut c = Client::new(5, Archetype::MacroHf, true, vec![it, ea], rng);
+        for _ in 0..20 {
+            let (w, p) = plan_at(&mut c, SimTime::from_hms(10, 30, 0)).unwrap();
+            assert!((w - 2.0).abs() < 1e-12 && p.informed && p.side == Side::Buy);
+            assert!(p.why.contains("+0.2pp"), "{}", p.why);
+        }
     }
 }

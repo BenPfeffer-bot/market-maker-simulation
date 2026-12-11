@@ -1,0 +1,12 @@
+# Macro prints of Tuesday 3 March 2026, read only with the journal header flag `macro`
+# (schema: infl-scenario `macro_prints`). Times are CET.
+# Provenance: SOURCES.md, section "Macro prints". None this day, so with `macro` on the day
+# gains the generated wire and the debrief line, not new price action (a thin day).
+#
+# Releases of calendar.toml that day and why none is here:
+# - EA HICP flash headline and core, 11:00: in scenario.toml `[[prints]]`, unchanged.
+# - IT HICP flash (Feb), 11:00: no consensus from a source the project may cite, so it stays
+#   a calendar row (SOURCES.md).
+# - Auctions (NL DDA, ES Letras, DE Bobl, US bill) and the OBR forecast: no print kind.
+
+prints = []

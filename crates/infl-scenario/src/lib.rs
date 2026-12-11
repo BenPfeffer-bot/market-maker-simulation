@@ -11,6 +11,8 @@
 //!   calendar.toml   optional macro calendar, display only (see [`calendar`])
 //!   bonds.toml      optional government bonds, not traded (see [`bonds`])
 //!   news.toml       optional news wire, display only (see [`news`])
+//!   macro.toml      optional macro prints, read only with the header flag `macro` (see
+//!                   [`macro_prints`])
 //!   series.toml     optional published history of the calendar's series, display only (see
 //!                   [`series`])
 //!   SOURCES.md      provenance of every number
@@ -19,7 +21,9 @@
 pub mod banks;
 pub mod bonds;
 pub mod calendar;
+pub mod frcpi;
 pub mod link;
+pub mod macro_prints;
 pub mod news;
 pub mod platforms;
 pub mod provenance;
@@ -124,6 +128,11 @@ pub struct ScheduledPrint {
     pub reference_month: infl_core::YearMonth,
     pub source: String,
     pub print: MacroPrint,
+    /// 1 (minor) to 3 (market mover): sets its window ([`infl_core::Window`]). The prints of
+    /// `scenario.toml`, EA flashes, are all 3.
+    pub importance: u8,
+    /// Where its figures come from; the prints of `scenario.toml` are public.
+    pub status: macro_prints::Status,
 }
 
 /// A timed headline.
@@ -255,6 +264,16 @@ fn read_file(path: &Path) -> Result<String, ScenarioError> {
 }
 
 impl Scenario {
+    /// What follows the day's id wherever it is named: a day whose prints are made up (the
+    /// training day) says so, so that no synthetic figure passes for a published one.
+    pub fn synthetic_note(&self) -> &'static str {
+        let synthetic = |p: &ScheduledPrint| p.status == macro_prints::Status::Synthetic;
+        match self.prints.iter().any(synthetic) {
+            true => "  training day, synthetic prints",
+            false => "",
+        }
+    }
+
     /// Parses and validates a scenario from its TOML text and drivers CSV text.
     pub fn from_strs(toml_text: &str, drivers_csv: &str) -> Result<Self, ScenarioError> {
         let raw: RawScenario = toml::from_str(toml_text)?;
@@ -306,6 +325,8 @@ impl Scenario {
                     consensus: p.consensus,
                     prior: p.prior,
                 },
+                importance: 3,
+                status: macro_prints::Status::Public,
             });
         }
         prints.sort_by_key(|p| p.time);
@@ -512,6 +533,15 @@ source = "test"
                 .iter()
                 .any(|p| p.print.kind == PrintKind::HicpFlashHeadline)
         );
+    }
+
+    #[test]
+    fn a_day_with_a_synthetic_print_is_named_a_training_day() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/2026-03-03");
+        let mut s = Scenario::load(&dir).unwrap();
+        assert_eq!(s.synthetic_note(), "", "published prints");
+        s.prints[0].status = macro_prints::Status::Synthetic;
+        assert_eq!(s.synthetic_note(), "  training day, synthetic prints");
     }
 
     #[test]

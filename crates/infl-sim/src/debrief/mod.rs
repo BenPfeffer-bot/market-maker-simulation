@@ -6,6 +6,7 @@ mod build;
 mod limits;
 mod lines;
 mod policies;
+mod prints;
 mod record;
 mod reveal;
 
@@ -16,5 +17,6 @@ pub use limits::{
 };
 pub use lines::{Counts, Product, TradeLine, trade_lines};
 pub use policies::{PolicyLine, policy_lines};
+pub use prints::{MOVES_TITLE, PricedPrint, PrintMove, STALE_MS, priced_prints, print_moves};
 pub use record::{Recording, Sample, Timeline, record};
 pub use reveal::{FlowOutcome, RevealedFlow, reveal};

@@ -42,8 +42,8 @@ pub struct PlatformPopups {
     sizes: BTreeMap<(u64, PlatformLine), String>,
     /// When what is asked came in sight, wall seconds.
     since: BTreeMap<Asked, f64>,
-    /// Where the windows are.
-    rects: Vec<Rect>,
+    /// Where the windows are, and their layers.
+    rects: Vec<(Rect, egui::LayerId)>,
     /// The pop-up in sight, where it was, and since when: its buttons wait for the player to see
     /// it there.
     seen: Option<(Asked, Rect, f64)>,
@@ -78,7 +78,7 @@ fn remind_at(p: &PlatformView, now: SimTime) -> SimTime {
 
 impl PlatformPopups {
     /// Where the windows are, for what may not cover them.
-    pub fn rects(&self) -> &[Rect] {
+    pub fn rects(&self) -> &[(Rect, egui::LayerId)] {
         &self.rects
     }
 
@@ -143,6 +143,12 @@ impl PlatformPopups {
         if !sim.has_platforms() || session.is_over() {
             return;
         }
+        if session.tutor().holds_platform_popups() {
+            // Not shown, so not answered by a key either: new again when shown.
+            self.since.clear();
+            self.seen = None;
+            return;
+        }
         let all = sim.platforms();
         let asked = self.asked(sim);
         self.since.retain(|k, _| Some(*k) == asked);
@@ -156,7 +162,7 @@ impl PlatformPopups {
         let mut send = match asked {
             Some(Asked::Invitation(id)) => {
                 let p = all.iter().find(|p| p.id == id);
-                p.and_then(|p| self.invitation_window(ctx, area, p, sim.time(), armed))
+                p.and_then(|p| self.invitation_window(ctx, area, p, sim, armed))
             }
             Some(Asked::Enquiry(id)) => {
                 let e = sim.player_enquiries().into_iter().find(|e| e.id == id);
@@ -164,7 +170,7 @@ impl PlatformPopups {
             }
             None => None,
         };
-        let drawn = self.rects.first().copied().zip(asked);
+        let drawn = self.rects.first().map(|(r, _)| *r).zip(asked);
         self.seen = drawn.map(|(rect, k)| match self.seen {
             Some((was, at, t)) if was == k && (at.min - rect.min).length() < 0.5 => (k, at, t),
             _ => (k, rect, now),
@@ -186,10 +192,10 @@ impl PlatformPopups {
         ctx: &Context,
         area: Rect,
         p: &PlatformView,
-        t: SimTime,
+        sim: &Sim<ReplaySource>,
         armed: bool,
     ) -> Option<String> {
-        let mut send = None;
+        let (mut send, t) = (None, sim.time());
         let shown = popup("INVITATION", area).show(ctx, |ui| {
             let pal = palette(ui);
             let title = format!("{} · {} · {}", p.name, p.kind, p.broker);
@@ -200,7 +206,7 @@ impl PlatformPopups {
                 format!("open, closes in {}", countdown(p.closes_at, t))
             };
             ui.label(format!("{} to {}, {when}", p.opens_at, p.closes_at));
-            ui.label(RichText::new(lines_text(p)).color(pal.dim));
+            ui.label(RichText::new(lines_text(sim, p)).color(pal.dim));
             ui.horizontal(|ui| {
                 if named(ui, "accept", &format!("accept #{}", p.id)) && armed {
                     send = Some(format!("join {}", p.id));
@@ -217,7 +223,8 @@ impl PlatformPopups {
             let hint = format!("or type join {0}, decline {0}", p.id);
             ui.label(RichText::new(hint).color(pal.dim));
         });
-        self.rects.extend(shown.map(|w| w.response.rect));
+        self.rects
+            .extend(shown.map(|w| (w.response.rect, w.response.layer_id)));
         send
     }
 
@@ -243,7 +250,8 @@ impl PlatformPopups {
             ui.label(format!("{} left", countdown(e.deadline, t)));
             ui.horizontal(|ui| send = enquiry_buttons(ui, e, bar, armed));
         });
-        self.rects.extend(shown.map(|w| w.response.rect));
+        self.rects
+            .extend(shown.map(|w| (w.response.rect, w.response.layer_id)));
         send
     }
 
@@ -300,14 +308,17 @@ impl PlatformPopups {
                         ui.end_row();
                         for r in p.window.iter().flatten() {
                             let live = live_mid(session, r.line);
-                            if let Some(line) = self.row(ui, p.id, r, live, typing, now) {
+                            let name = session.sim().line_name(r.line);
+                            let row = (r, name.as_str());
+                            if let Some(line) = self.row(ui, p.id, row, live, typing, now) {
                                 send = Some(line);
                             }
                             ui.end_row();
                         }
                     });
             });
-        self.rects.extend(shown.map(|w| w.response.rect));
+        self.rects
+            .extend(shown.map(|w| (w.response.rect, w.response.layer_id)));
         send
     }
 
@@ -315,7 +326,7 @@ impl PlatformPopups {
         &mut self,
         ui: &mut Ui,
         id: u64,
-        r: &PlatformRow,
+        (r, name): (&PlatformRow, &str),
         live: Option<f64>,
         typing: &mut Typing,
         now: f64,
@@ -323,7 +334,7 @@ impl PlatformPopups {
         let pal = palette(ui);
         let line = r.line;
         let mut send = None;
-        ui.label(RichText::new(line.to_string()).strong());
+        ui.label(RichText::new(name).strong());
         let [mid, away, own] = cells(r, live);
         let text = RichText::new(mid).strong().color(pal.strong);
         ui.label(if r.flashing {
@@ -343,17 +354,17 @@ impl PlatformPopups {
             .desired_width(40.0);
         let response = ui.add(field);
         typing.track(&response);
-        label(ui, response.id, format!("size {line}"));
+        label(ui, response.id, format!("size {name}"));
         let size = size.trim().to_owned();
         ui.horizontal(|ui| {
             for side in [Side::Buy, Side::Sell] {
                 let word = side_word(side);
-                if named(ui, word, &format!("{word} {line}")) {
-                    send = Some(format!("int #{id} {line} {word} {size}"));
+                if named(ui, word, &format!("{word} {name}")) {
+                    send = Some(format!("int #{id} {name} {word} {size}"));
                 }
             }
-            if r.own.is_some() && named(ui, "pull", &format!("pull {line}")) {
-                send = Some(format!("pull #{id} {line}"));
+            if r.own.is_some() && named(ui, "pull", &format!("pull {name}")) {
+                send = Some(format!("pull #{id} {name}"));
             }
         });
         send
@@ -370,8 +381,8 @@ fn popup(title: &str, area: Rect) -> Window<'_> {
         .constrain_to(area)
 }
 
-fn lines_text(p: &PlatformView) -> String {
-    let lines: Vec<String> = p.lines.iter().map(|l| l.to_string()).collect();
+fn lines_text(sim: &Sim<ReplaySource>, p: &PlatformView) -> String {
+    let lines: Vec<String> = p.lines.iter().map(|l| sim.line_name(*l)).collect();
     lines.join(" ")
 }
 
@@ -406,8 +417,13 @@ fn enquiry_buttons(
 fn live_mid(session: &Session, line: PlatformLine) -> Option<f64> {
     let sim = session.sim();
     match line {
+        PlatformLine::Outright(i) if !i.is_hicp() => Some(sim.fr_mid_bp(i)? * 8.0),
         PlatformLine::Outright(i) => sim.order_book(sim.pillar_of(i)?).mid_bp8(),
         PlatformLine::Spread(s) => sim.spread_book(s)?.mid_bp8(),
+        PlatformLine::Fly(f) => sim.fly_book(f)?.mid_bp8(),
+        PlatformLine::Bond(b, book) => sim.bond_platform_mid_bp8(b, book),
+        PlatformLine::Switch(s) => sim.switch_platform_mid_bp8(s),
+        PlatformLine::Fixing(_) | PlatformLine::Roll(_) => sim.rate_platform_mid_bp8(line),
     }
 }
 
@@ -476,7 +492,7 @@ pub fn auctions(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
                     }
                     ui.end_row();
                     for p in &all {
-                        platform_row(ui, p, t, over, &mut send);
+                        platform_row(ui, sim, p, t, over, &mut send);
                         ui.end_row();
                     }
                 });
@@ -533,13 +549,20 @@ pub fn auctions(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
     }
 }
 
-fn platform_row(ui: &mut Ui, p: &PlatformView, t: SimTime, over: bool, send: &mut Option<String>) {
+fn platform_row(
+    ui: &mut Ui,
+    sim: &Sim<ReplaySource>,
+    p: &PlatformView,
+    t: SimTime,
+    over: bool,
+    send: &mut Option<String>,
+) {
     let pal = palette(ui);
     let live = matches!(p.phase, PlatformPhase::Invited | PlatformPhase::Open) && !over;
     ui.label(p.id.to_string());
     ui.label(format!("{} – {}", hm(p.opens_at), hm(p.closes_at)));
     ui.label(RichText::new(&p.name).strong())
-        .on_hover_text(lines_text(p));
+        .on_hover_text(lines_text(sim, p));
     ui.label(p.kind.to_string());
     ui.label(p.broker.to_string());
     let state = match (p.phase, live) {
@@ -567,7 +590,8 @@ fn platform_row(ui: &mut Ui, p: &PlatformView, t: SimTime, over: bool, send: &mu
             }
         }
         for r in &p.results {
-            let text = format!("{} {} {}mm", r.line, r.line.px_text(r.px), r.size_mm);
+            let (line, px) = (sim.line_name(r.line), r.line.px_text(r.px));
+            let text = format!("{line} {px} {}mm", r.size_mm);
             ui.label(RichText::new(text).color(pal.dim));
         }
     });

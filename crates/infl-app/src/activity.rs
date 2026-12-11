@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use infl_core::{BrokerId, Command, Event, EventRecord, Party, Side, SimTime};
+use infl_core::{BrokerId, Command, Event, EventRecord, Party, Side, SimTime, spread_px_text};
 use infl_sim::TapeLine;
 use infl_sim::debrief::humanise;
 use serde::{Deserialize, Serialize};
@@ -174,7 +174,23 @@ fn read(e: &Event, rfqs: &BTreeMap<u64, RfqRow>) -> Option<Read> {
             let text = format!("{instr} {word} at {px}, {size_mm}{you}");
             Some((Kind::Trade, text, mine, None))
         }
-        Event::SpreadTrade { .. } => {
+        Event::FrTrade {
+            instr,
+            aggressor,
+            aggressor_side,
+            passive,
+            px,
+            size_mm,
+            ..
+        } => {
+            let mine = *aggressor == Party::Player || *passive == Party::Player;
+            let word = tape_word(*aggressor_side);
+            let you = if mine { " with you" } else { "" };
+            let px = crate::price::product_px((*instr).into(), *px);
+            let text = format!("{instr} {word} at {px}, {size_mm}{you}");
+            Some((Kind::Trade, text, mine, None))
+        }
+        Event::SpreadTrade { .. } | Event::FlyTrade { .. } => {
             let p = PackagePrint::of(e)?;
             let (text, mine) = p.text();
             Some((Kind::Trade, text, mine, None))
@@ -218,13 +234,7 @@ fn read(e: &Event, rfqs: &BTreeMap<u64, RfqRow>) -> Option<Read> {
             };
             asked(rfq_id, what.into())
         }
-        Event::MacroRelease(p) => theirs(
-            Kind::Print,
-            format!(
-                "{}: {:.1}% vs {:.1}% exp. (prior {:.1}%)",
-                p.id, p.actual, p.consensus, p.prior
-            ),
-        ),
+        Event::MacroRelease(p) => theirs(Kind::Print, p.summary()),
         Event::Headline(h) => theirs(Kind::Print, h.text.clone()),
         Event::HodMessage { text } => theirs(Kind::Hod, humanise(text)),
         Event::AuctionOpen {
@@ -329,6 +339,28 @@ pub fn command_text(cmd: &Command) -> String {
             side,
             size_mm,
         } => format!("{} {spread} {size_mm}", verb(side, "lift", "hit")),
+        Command::PostFly {
+            fly,
+            side,
+            px,
+            size_mm,
+        } => {
+            let verb = verb(side, "bid", "offer");
+            let px = spread_px_text(*px);
+            format!("{verb} {fly} {px} {size_mm}")
+        }
+        Command::TwoWayFly {
+            fly,
+            bid,
+            offer,
+            size_mm,
+        } => {
+            let (bid, offer) = (spread_px_text(*bid), spread_px_text(*offer));
+            format!("{fly} {bid}/{offer} {size_mm}")
+        }
+        Command::AggressFly { fly, side, size_mm } => {
+            format!("{} {fly} {size_mm}", verb(side, "lift", "hit"))
+        }
         Command::Show {
             broker,
             instr,
@@ -355,5 +387,99 @@ pub fn command_text(cmd: &Command) -> String {
         | Command::More { .. }
         | Command::NoMore { .. }
         | Command::Join { .. } => crate::brokers::talk_text(cmd),
+        Command::BondInterest {
+            platform_id,
+            code,
+            book,
+            side,
+            size_mm,
+        } => {
+            let on = platform_id.map(|id| format!("#{id} ")).unwrap_or_default();
+            let be = be_suffix(*book);
+            format!("int {on}{code}{be} {} {size_mm}", verb(side, "buy", "sell"))
+        }
+        Command::PullBondInterest {
+            platform_id,
+            code,
+            book,
+        } => {
+            let on = platform_id.map(|id| format!("#{id} ")).unwrap_or_default();
+            format!("pull {on}{code}{}", be_suffix(*book))
+        }
+        Command::BondPost {
+            code,
+            book,
+            side,
+            px,
+            size_mm,
+        } => format!(
+            "{} {code}{} {} {size_mm}",
+            verb(side, "bid", "offer"),
+            be_suffix(*book),
+            infl_core::spread_px_text(*px)
+        ),
+        Command::BondAggress {
+            code,
+            book,
+            side,
+            size_mm,
+        } => format!(
+            "{} {code}{} {size_mm}",
+            verb(side, "lift", "hit"),
+            be_suffix(*book)
+        ),
+        Command::RatePost {
+            line,
+            side,
+            px,
+            size_mm,
+        } => format!(
+            "{} {line} {} {size_mm}",
+            verb(side, "bid", "offer"),
+            spread_px_text(*px)
+        ),
+        Command::RateAggress {
+            line,
+            side,
+            size_mm,
+        } => format!("{} {line} {size_mm}", verb(side, "lift", "hit")),
+    }
+}
+
+/// How a cash breakeven or an iota is typed after the linker's code: `BE`, `IO`.
+fn be_suffix(book: infl_core::BondBook) -> &'static str {
+    book.suffix()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_print_is_written_in_its_own_unit() {
+        // An ECB hike of 25 bp: the squawk says `25.0bp`, so must the activity log.
+        use infl_core::{MacroPrint, PrintKind};
+        let ecb = MacroPrint {
+            id: "ECB".into(),
+            kind: PrintKind::EcbRate,
+            actual: 25.0,
+            consensus: 0.0,
+            prior: 0.0,
+        };
+        let read = read(&Event::MacroRelease(ecb), &BTreeMap::new()).unwrap();
+        assert_eq!(read.1, "ECB: 25.0bp vs 0.0bp exp. (prior 0.0bp)");
+    }
+
+    #[test]
+    fn bond_commands_are_written_as_they_are_typed() {
+        for line in [
+            "bid DBRI33 -25.5 10",
+            "offer OATEI36BE 140.75 5",
+            "lift DBRI33 10",
+            "hit BTPEI33BE 5",
+        ] {
+            let cmd: Command = line.parse().unwrap();
+            assert_eq!(command_text(&cmd), line);
+        }
     }
 }

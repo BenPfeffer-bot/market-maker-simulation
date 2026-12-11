@@ -5,8 +5,8 @@ use std::io::{BufRead, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use infl_core::{
-    Command, DriverId, Event, EventRecord, Instrument, Party, Side, SimTime, SpreadId,
-    spread_px_text,
+    Command, CpiIndex, DriverId, Event, EventRecord, FlyId, Instrument, Party, Side, SimTime,
+    SpreadId, spread_px_text,
 };
 use infl_data::ReplaySource;
 use infl_journal::{Header, JournalError, JournalWriter, default_journal_path};
@@ -29,13 +29,17 @@ trade     q 12 244.875   quote RFQ #12         pass 12
 spreads   bid 5s10s 8.5 25 / offer 5s10s 8.625 25      5s10s 8.5/9 25  (two-way)
           lift 5s10s 25 / mine      (buy: long 10y, short 5y)      hit 5s10s 25 / yours
           price in bp, long tenor less short one, may be negative; size of the long leg
+flies     bid 2s5s10s -3.5 25 / offer / 2s5s10s -4/-3 25 / lift 2s5s10s 25 / hit   (with --flies)
+          2 x belly - wings in bp; buy: long the belly, short both wings; size of the belly
 auction   int 10y buy 25 / int 10y sell 25   (post or replace an anonymous interest)   pull 10y / pull all
-platforms join 2 / decline 2 / leave 2    int #2 10y buy 25 / int #3 5s10s sell 20    pull #2 10y / pull #2
+platforms join 2 / decline 2 / leave 2    int #2 10y buy 25 / int #2 5s10s sell 20    pull #2 10y / pull #2
 axes      axe 10y buy 25 / axe 10y buy 25 @244.875   axe off 1   axe quote 4 244.875 / axe deal 4 / axe pass 4
 brokers   show 10y 245 bid 25 / 10y 245 bid 25   (give a price; @2 at the end: to broker 2)   withdraw 4
           deal 4 / repeat 4   (your order is checked)   mine / yours   (deal on the only check)
           private 4 / spin 4   (they repeat on your price: nothing shown / open it)
 colour    ask 10y / ask 10y @2   (with --colour)   more 25 / more 25 buy / no / in   (in a work-up)
+frcpi     lift fr10y 10 / bid fr10y 177.5 10   (FR ZC, with --frcpi)   lift frea10y 10 / frea10y -32.5/-32 10
+          FR–EA spread in bp: FR ZC less EA ZC, a package of both swaps, equal notionals
 views     s  screen    r  risk    rfqs    orders    checks / shows    platforms    axes    help    quit
 prices    decimals in bp, on the eighths: 244.875. Sizes in EUR mm. BUY = buy inflation (pay fixed).";
 
@@ -76,6 +80,41 @@ pub struct PlayArgs {
     /// With the four old auctions instead of the platforms and the board of axes.
     #[arg(long)]
     pub no_platforms: bool,
+    /// With the broker's ZC flies (2s5s10s, 5s10s30s).
+    #[arg(long)]
+    pub flies: bool,
+    /// With the FRCPI market: FR ZC swaps and the FR–EA spread (`fr10y`, `frea10y`).
+    #[arg(long)]
+    pub frcpi: bool,
+    #[arg(long, default_value_os_t = shipped("data/fixings/frcpixt_fr_i15.csv"))]
+    pub fr_fixings: PathBuf,
+    /// With tradable linkers and cash breakevens (M9, first increment).
+    #[arg(long)]
+    pub bonds: bool,
+    /// With the nominal book: the linkers' comparators on screens of their own (`lift oat36
+    /// 10`), a breakeven's comparator dealt at its mid. Needs --bonds.
+    #[arg(long, requires = "bonds")]
+    pub nominals: bool,
+    /// With an iota book per linker (`lift dbri33io 10`): the cash breakeven less the ZC
+    /// breakeven at its maturity. Needs --bonds.
+    #[arg(long, requires = "bonds")]
+    pub iotas: bool,
+    /// With switches and flies of bonds (`lift oatei29/36 10`, `hit dbri30/33be 10`,
+    /// `lift oatei29/36/47 10`): long less short, twice the belly less the wings, bp, the bonds
+    /// DV01-neutral at their mids; the nominals' with --nominals. Needs --bonds.
+    #[arg(long, requires = "bonds")]
+    pub switches: bool,
+    /// With the fixings: the next twelve HICPxT prints in year-on-year rate (`lift mar26 25`).
+    #[arg(long)]
+    pub fixing_swaps: bool,
+    /// With the ZC rolls: each pillar's ZC rate on the next reference month less today's
+    /// (`lift roll10y 25`).
+    #[arg(long)]
+    pub rolls: bool,
+    /// With the macro prints of the scenario's macro.toml (experimental): more kinds of print
+    /// move the curve.
+    #[arg(long = "macro")]
+    pub macro_prints: bool,
 }
 
 pub(crate) struct Desk {
@@ -210,6 +249,12 @@ impl Desk {
             println!("  {}  AUCT  {}", r.t, line.text);
         }
         let t = r.t;
+        if let Some(line) = crate::bonds::event_line(&self.sim, &r.event) {
+            println!("  {t}  {line}");
+        }
+        if let Some(line) = crate::rates::event_line(&r.event) {
+            println!("  {t}  {line}");
+        }
         match &r.event {
             Event::DriverTick {
                 driver: DriverId::Brent,
@@ -219,8 +264,12 @@ impl Desk {
             Event::MacroRelease(p) => {
                 self.print_t = Some(t);
                 println!(
-                    "  {t}  ECO   {} {:?}: {:.1}% vs {:.1}% exp. (prior {:.1}%)",
-                    p.id, p.kind, p.actual, p.consensus, p.prior
+                    "  {t}  ECO   {} {:?}: {} vs {} exp. (prior {})",
+                    p.id,
+                    p.kind,
+                    p.kind.figure(p.actual),
+                    p.kind.figure(p.consensus),
+                    p.kind.figure(p.prior)
                 )
             }
             Event::RfqIn {
@@ -341,6 +390,59 @@ impl Desk {
             Event::SpreadCancel { order_id } if self.my_orders.remove(order_id) => {
                 println!("  {t}  cancelled #{order_id}")
             }
+            Event::FrOrder {
+                order_id,
+                by: Party::Player,
+                instr,
+                side,
+                px,
+                size_mm,
+            } => {
+                self.my_orders.insert(*order_id);
+                let px = if instr.is_package() {
+                    format!("{} bp", spread_px_text(*px))
+                } else {
+                    px.to_string()
+                };
+                println!("  {t}  order #{order_id} {side} {instr} {size_mm}mm @ {px}");
+            }
+            Event::FrCancel { order_id } if self.my_orders.remove(order_id) => {
+                println!("  {t}  cancelled #{order_id}")
+            }
+            Event::FrTrade {
+                instr,
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                legs,
+                ..
+            } => {
+                let (my_side, other) = match (aggressor, passive) {
+                    (Party::Player, other) => (*aggressor_side, other),
+                    (other, Party::Player) => (aggressor_side.opposite(), other),
+                    _ => return,
+                };
+                let px = match legs {
+                    Some(_) => format!("{} bp", spread_px_text(*px)),
+                    None => px.to_string(),
+                };
+                let legs = match legs {
+                    Some((fr, ea)) => {
+                        let t = instr.tenor();
+                        let ea_side = my_side.opposite();
+                        format!(
+                            "  ({my_side} fr{t} {size_mm}mm @ {fr}, {ea_side} {t} {size_mm}mm @ {ea})"
+                        )
+                    }
+                    None => String::new(),
+                };
+                println!(
+                    "  {t}  FR    you {my_side} {instr} {size_mm}mm @ {px} vs {}{legs}",
+                    self.name(*other)
+                );
+            }
             Event::SpreadTrade {
                 spread,
                 aggressor,
@@ -368,6 +470,53 @@ impl Desk {
                     "  {t}  SPRD  you {my_side} {spread} {size_mm}mm @ {px} bp vs {}  \
                      ({short_side} {short} {short_mm}mm @ {short_px}, \
                      {long_side} {long} {size_mm}mm @ {long_px})",
+                    self.name(*other)
+                );
+            }
+            Event::FlyOrder {
+                order_id,
+                by: Party::Player,
+                fly,
+                side,
+                px,
+                size_mm,
+            } => {
+                self.my_orders.insert(*order_id);
+                let px = spread_px_text(*px);
+                println!("  {t}  order #{order_id} {side} {fly} {size_mm}mm @ {px} bp");
+            }
+            Event::FlyCancel { order_id } if self.my_orders.remove(order_id) => {
+                println!("  {t}  cancelled #{order_id}")
+            }
+            Event::FlyTrade {
+                fly,
+                aggressor,
+                aggressor_side,
+                passive,
+                px,
+                size_mm,
+                short_mm,
+                long_mm,
+                short_px,
+                belly_px,
+                long_px,
+                ..
+            } => {
+                let px = spread_px_text(*px);
+                let (my_side, other) = match (aggressor, passive) {
+                    (Party::Player, other) => (*aggressor_side, other),
+                    (other, Party::Player) => (aggressor_side.opposite(), other),
+                    _ => {
+                        let tape = on_tape(*aggressor_side);
+                        println!("  {t}  tape  {fly} {px} {tape} {size_mm}");
+                        return;
+                    }
+                };
+                let [(a, a_side), (b, b_side), (c, c_side)] = fly.legs(my_side);
+                println!(
+                    "  {t}  FLY   you {my_side} {fly} {size_mm}mm @ {px} bp vs {}  \
+                     ({a_side} {a} {short_mm}mm @ {short_px}, {b_side} {b} {size_mm}mm @ \
+                     {belly_px}, {c_side} {c} {long_mm}mm @ {long_px})",
                     self.name(*other)
                 );
             }
@@ -549,7 +698,7 @@ impl Desk {
             "[{} | Brent {:.2} | PnL {} | DV01 {}] > ",
             self.sim.time(),
             self.brent,
-            eur(self.sim.player_pnl()),
+            eur(self.sim.player_total_pnl()),
             eur(self.sim.player_book().total_dv01())
         )
     }
@@ -576,6 +725,46 @@ impl Desk {
         for spread in self.sim.spreads() {
             println!("  {spread:>6} {}", self.spread_line(spread));
         }
+        for fly in self.sim.flies() {
+            println!("  {fly:>8} {}", self.fly_line(fly));
+        }
+        for instr in self.sim.fr_lines() {
+            let pos = match self.sim.player_book().position(instr) {
+                0 => String::new(),
+                p => format!("{p:+}"),
+            };
+            println!("  {instr:>7} {}   {pos:>6}", self.fr_line(instr));
+        }
+    }
+
+    /// A fly on its screen, in bp.
+    fn fly_line(&self, fly: FlyId) -> String {
+        let best = |s: Side| {
+            let best = self.sim.fly_book(fly).and_then(|b| b.best(s));
+            match best {
+                Some((p, q)) => (spread_px_text(p), q.to_string()),
+                None => ("-".into(), "-".into()),
+            }
+        };
+        let (bp, bq) = best(Side::Buy);
+        let (ap, aq) = best(Side::Sell);
+        format!("{bp:>6} / {ap:<10} {bq:>3}x{aq:<3} bp")
+    }
+
+    /// An FR line on its screen: an FR ZC in bp like the outrights, an FR–EA spread like a
+    /// spread.
+    fn fr_line(&self, instr: Instrument) -> String {
+        let best = |s: Side| {
+            let best = self.sim.fr_book(instr).and_then(|b| b.best(s));
+            match best {
+                Some((p, q)) if instr.is_package() => (spread_px_text(p), q.to_string()),
+                Some((p, q)) => (p.to_string(), q.to_string()),
+                None => ("-".into(), "-".into()),
+            }
+        };
+        let (bp, bq) = best(Side::Buy);
+        let (ap, aq) = best(Side::Sell);
+        format!("{bp:>9} / {ap:<10} {bq:>3}x{aq:<3}")
     }
 
     /// A spread on its screen, in bp.
@@ -612,6 +801,19 @@ impl Desk {
                 eur(lim.bucket_dv01)
             );
         }
+        if self.sim.frcpi() {
+            println!("  DV01 by index (EUR/bp; the limits are on the sum):");
+            for index in [CpiIndex::HicpXt, CpiIndex::FrCpiXt] {
+                let d = b.dv01_buckets_of(index);
+                let cells: Vec<String> = BUCKETS
+                    .iter()
+                    .zip(d)
+                    .map(|(bk, x)| format!("{bk}y {}", eur(x)))
+                    .collect();
+                let tot: f64 = d.iter().sum();
+                println!("    {index:<8} {}  tot {}", cells.join("  "), eur(tot));
+            }
+        }
         let total = b.total_dv01();
         println!(
             "    tot {:>10}  {:>4.0}% of {}",
@@ -631,6 +833,7 @@ impl Desk {
                 ""
             }
         );
+        crate::bonds::view_risk(&self.sim);
     }
 
     fn view_rfqs(&self) {
@@ -660,8 +863,18 @@ impl Desk {
     fn view_orders(&self) {
         let orders = self.sim.player_orders();
         let spreads = self.sim.player_spread_orders();
-        if orders.is_empty() && spreads.is_empty() {
+        let flies = self.sim.player_fly_orders();
+        let fr = self.sim.player_fr_orders();
+        if orders.is_empty() && spreads.is_empty() && flies.is_empty() && fr.is_empty() {
             println!("  no resting orders");
+        }
+        for (instr, o) in fr {
+            let px = if instr.is_package() {
+                format!("{} bp", spread_px_text(o.px))
+            } else {
+                o.px.to_string()
+            };
+            println!("  #{:<4} {} {instr} {}mm @ {px}", o.id, o.side, o.size_mm);
         }
         for (instr, o) in orders {
             println!(
@@ -672,6 +885,15 @@ impl Desk {
         for (spread, o) in spreads {
             println!(
                 "  #{:<4} {} {spread} {}mm @ {} bp",
+                o.id,
+                o.side,
+                o.size_mm,
+                spread_px_text(o.px)
+            );
+        }
+        for (fly, o) in flies {
+            println!(
+                "  #{:<4} {} {fly} {}mm @ {} bp",
                 o.id,
                 o.side,
                 o.size_mm,
@@ -760,9 +982,18 @@ impl Desk {
             ["orders"] => self.view_orders(),
             ["checks" | "shows"] => self.view_brokers(),
             ["platforms"] => crate::platforms::view(&self.sim),
+            ["bonds"] => crate::bonds::view(&self.sim),
+            ["rates" | "fixings" | "rolls"] => crate::rates::view(&self.sim),
+            ["br"] => crate::bonds::view_risk(&self.sim),
             ["axes"] => crate::platforms::axes(&self.sim),
             ["help" | "?"] => {
                 println!("{HELP}");
+                if self.sim.bonds_on() {
+                    println!("{}", crate::bonds::HELP);
+                }
+                if !self.sim.rate_screens().is_empty() {
+                    println!("{}", crate::rates::HELP);
+                }
                 if self.coach.is_some() {
                     println!("{}", crate::guide::HELP);
                 }
@@ -808,7 +1039,21 @@ pub(crate) fn open(args: &PlayArgs, guided: Option<Option<&str>>) -> AnyResult<D
     // A scenario without them has the old auctions.
     let there = inputs.has_platforms(&args.scenarios_dir);
     let platforms = auctions && !args.no_platforms && there;
-    let inputs = inputs.with_platforms(&args.scenarios_dir, platforms)?;
+    let inputs = inputs
+        .with_platforms(&args.scenarios_dir, platforms)?
+        .with_frcpi(&args.scenarios_dir, &args.fr_fixings, args.frcpi)?
+        .with_bonds(
+            &args.scenarios_dir,
+            &args.fixings,
+            &args.fr_fixings,
+            args.bonds,
+        )?
+        .with_nominals(args.nominals)?
+        .with_iotas(args.iotas)?
+        .with_switches(args.switches)?
+        .with_fixing_swaps(args.fixing_swaps)
+        .with_rolls(args.rolls)
+        .with_macro(&args.scenarios_dir, args.macro_prints)?;
     let pinned = inputs.fingerprint().to_owned();
     let (s, seed, sim) = inputs.session(args.seed, auctions)?;
     let journal = args.journal.clone();
@@ -822,8 +1067,20 @@ pub(crate) fn open(args: &PlayArgs, guided: Option<Option<&str>>) -> AnyResult<D
         .with_platforms(platforms)
         .with_quotes(args.quotes)
         .with_policies(args.policies)
+        .with_flies(args.flies)
+        .with_frcpi(args.frcpi)
+        .with_bonds(args.bonds)
+        .with_nominals(args.nominals)
+        .with_iotas(args.iotas)
+        .with_switches(args.switches)
+        .with_fixings(args.fixing_swaps)
+        .with_rolls(args.rolls)
+        .with_macro(args.macro_prints)
         .with_inputs(pinned);
-    let sim = sim.with_spreads(spreads).with_brokers(brokers);
+    let sim = sim
+        .with_spreads(spreads)
+        .with_flies(args.flies)
+        .with_brokers(brokers);
     let sim = sim
         .with_colour(args.colour && brokers)
         .with_quotes(args.quotes);
@@ -831,6 +1088,7 @@ pub(crate) fn open(args: &PlayArgs, guided: Option<Option<&str>>) -> AnyResult<D
         Some(_) => Some(Coach::new(&s, &sim, &args.scenarios_dir.join(&s.id))?),
         None => None,
     };
+    let platforms = sim.platform_tape();
     let mut desk = Desk {
         sim,
         journal: JournalWriter::create(&journal_path, header)?,
@@ -841,12 +1099,12 @@ pub(crate) fn open(args: &PlayArgs, guided: Option<Option<&str>>) -> AnyResult<D
         my_rfqs: BTreeSet::new(),
         my_interests: BTreeMap::new(),
         flashing: BTreeMap::new(),
-        platforms: PlatformTape::default(),
+        platforms,
         coach,
         asked: false,
     };
     // Not the title: it tells the prints of the day.
-    println!("{}  (seed {seed})", s.id);
+    println!("{}{}  (seed {seed})", s.id, s.synthetic_note());
     if let Some(coach) = &desk.coach {
         coach.brief(&desk_view(&desk.sim));
     }
@@ -897,14 +1155,29 @@ pub fn play(args: &PlayArgs, guided: Option<Option<&str>>) -> AnyResult<()> {
         "session stopped at {end_t}{}",
         if desk.sim.is_over() { " (close)" } else { "" }
     );
-    println!(
-        "trades {}, volume {}mm{packages}, PnL {} marked at {}, exit PnL {} (touch, less own impact)",
-        c.trades,
-        c.volume_mm,
-        eur(desk.sim.player_pnl()),
-        desk.marked_at(),
-        eur(desk.sim.player_exit_pnl())
-    );
+    if desk.sim.bonds_on() {
+        let (n, mm) = desk.sim.player_bond_trades();
+        println!(
+            "swap trades {}, volume {}mm{packages}, bond trades {n}, volume {mm}mm, PnL {} \
+             (swaps marked at {}, bonds at the screens' mids), exit PnL {} (swaps, touch, less \
+             own impact)",
+            c.trades,
+            c.volume_mm,
+            eur(desk.sim.player_total_pnl()),
+            desk.marked_at(),
+            eur(desk.sim.player_exit_pnl()),
+        );
+    } else {
+        println!(
+            "trades {}, volume {}mm{packages}, PnL {} marked at {}, exit PnL {} (touch, less own \
+             impact)",
+            c.trades,
+            c.volume_mm,
+            eur(desk.sim.player_total_pnl()),
+            desk.marked_at(),
+            eur(desk.sim.player_exit_pnl()),
+        );
+    }
     desk.view_risk();
     if let Some(coach) = &mut desk.coach {
         coach.close(&desk_view(&desk.sim));
@@ -917,7 +1190,7 @@ pub fn play(args: &PlayArgs, guided: Option<Option<&str>>) -> AnyResult<()> {
     Ok(())
 }
 
-pub fn replay(path: &Path, dir: &Path, fixings: &Path) -> AnyResult<()> {
+pub fn replay(path: &Path, dir: &Path, fixings: &Path, fr_fixings: &Path) -> AnyResult<()> {
     let j = match infl_journal::read_complete(path) {
         Ok(j) => j,
         // Cut short (a crash, a session still running): replay what is there.
@@ -932,13 +1205,22 @@ pub fn replay(path: &Path, dir: &Path, fixings: &Path) -> AnyResult<()> {
         .with_bank(dir, j.header.bank.as_deref())?
         .with_policies(dir, j.header.policies)?
         .with_hours(j.header.game.from, j.header.game.to)?
-        .with_platforms(dir, j.header.platforms)?;
+        .with_platforms(dir, j.header.platforms)?
+        .with_frcpi(dir, fr_fixings, j.header.frcpi)?
+        .with_bonds(dir, fixings, fr_fixings, j.header.bonds)?
+        .with_nominals(j.header.nominals)?
+        .with_iotas(j.header.iotas)?
+        .with_switches(j.header.switches)?
+        .with_fixing_swaps(j.header.fixings)
+        .with_rolls(j.header.rolls)
+        .with_macro(dir, j.header.macro_prints)?;
     let why = diverged(j.header.inputs.as_deref(), inputs.fingerprint());
     let (_, _, sim) = inputs
         .session(Some(j.header.seed), j.header.auctions)
         .map_err(|e| format!("{e}: {why}"))?;
     let mut sim = sim
         .with_spreads(j.header.spreads)
+        .with_flies(j.header.flies)
         .with_brokers(j.header.brokers)
         .with_colour(j.header.colour)
         .with_quotes(j.header.quotes);
@@ -968,7 +1250,7 @@ pub fn replay(path: &Path, dir: &Path, fixings: &Path) -> AnyResult<()> {
     if same {
         println!(
             "replay OK: identical event stream (hash {orig:016x}), final PnL {}",
-            eur(sim.player_pnl())
+            eur(sim.player_total_pnl())
         );
         Ok(())
     } else {

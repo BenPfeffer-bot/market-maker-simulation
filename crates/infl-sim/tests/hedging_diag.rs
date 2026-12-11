@@ -65,6 +65,8 @@ fn how(role: TradeRole, venue: TradeVenue, cpty: Party) -> String {
         (TradeVenue::Idb(_), _) => "idb-pass",
         (TradeVenue::Auction(_), _) => "auction",
         (TradeVenue::Spread(_), _) => "spread",
+        (TradeVenue::Fly(_), _) => "fly",
+        (TradeVenue::Iota(_), _) => "iota",
         (TradeVenue::Rfq(_), _) => "rfq",
     };
     format!("{r}/{who}")

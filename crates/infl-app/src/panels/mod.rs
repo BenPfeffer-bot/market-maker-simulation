@@ -16,20 +16,21 @@ mod hod;
 mod link;
 mod macro_;
 mod market;
-mod maths;
+pub(crate) mod maths;
 pub mod matrix;
 pub mod news;
 mod pane;
 pub(crate) mod platforms;
 mod pnl;
 pub mod risk;
+pub mod saison;
 pub mod sheet;
 mod spreads;
 
 use egui::{
     Color32, Id, Label, Pos2, Rect, RichText, Role, Sense, Stroke, Ui, UiBuilder, Vec2, WidgetInfo,
 };
-use infl_core::{Bp8, Side};
+use infl_core::Bp8;
 
 use crate::prefs::Palette;
 use crate::session::Session;
@@ -46,7 +47,8 @@ const PULSE_S: f64 = 1.0;
 /// Repaint period while something moves on its own.
 pub const REPAINT: std::time::Duration = std::time::Duration::from_millis(33);
 
-/// Per-pillar best bid/offer memory, for red/green ticks and the flash on change.
+/// Best bid/offer memory per line of [`crate::lines::lines`], for red/green ticks and the
+/// flash on change.
 #[derive(Default)]
 pub struct Ticks {
     last: Vec<[Option<Bp8>; 2]>,
@@ -56,13 +58,14 @@ pub struct Ticks {
 
 impl Ticks {
     pub fn update(&mut self, s: &Session, now: f64) {
-        let n = s.sim().pillars().len();
+        let lines = crate::lines::lines(s);
+        let n = lines.len();
         self.last.resize(n, [None, None]);
         self.changed.resize(n, [(f64::NEG_INFINITY, 0); 2]);
-        for i in 0..n {
-            let b = s.sim().order_book(i);
-            for (k, side) in [Side::Buy, Side::Sell].into_iter().enumerate() {
-                let px = s.best(b, side).map(|(p, _)| p);
+        for (i, line) in lines.iter().enumerate() {
+            let top = crate::lines::top(s, line);
+            for k in 0..2 {
+                let px = top[k].map(|(p, _)| p);
                 let old = self.last[i][k];
                 if px != old {
                     if let (Some(a), Some(b)) = (old, px) {
@@ -74,7 +77,7 @@ impl Ticks {
         }
     }
 
-    /// Text colour and whether to flash, for pillar `i`, side index `k` (0 bid, 1 offer).
+    /// Text colour and whether to flash, for line `i`, side index `k` (0 bid, 1 offer).
     pub fn style(&self, pal: &Palette, i: usize, k: usize, now: f64) -> (Color32, bool) {
         let Some(&(at, dir)) = self.changed.get(i).map(|c| &c[k]) else {
             return (pal.text, false);

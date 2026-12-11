@@ -16,6 +16,12 @@ repository is under the MIT licence (`LICENSE`); what is listed here keeps its o
 | OFL-1.1 and Ubuntu Font Licence 1.0 | `epaint_default_fonts`: the fonts built into the program | fonts may be shipped inside a program; not sold alone, not renamed if modified |
 | MPL-2.0 | `colored`, only in tests (not in the packages) | file-level copyleft on that crate's own files |
 | choice that includes Apache-2.0 or MIT | `self_cell` (Apache-2.0 OR GPL-2.0-only), `r-efi` (… OR LGPL-2.1-or-later) | the permissive choice is taken |
+| Apache-2.0 | `parquet` =60.2.0 (default features off, `snap` on), with `snap` (BSD-3-Clause), only in `infl-export` (`infl-cli export --parquet`), added 2026-11-30 | keep the notice |
+
+`parquet` needs `chrono`'s `clock` feature: under feature unification every `--workspace` build
+compiles `chrono` with it, so `chrono::Utc::now()` compiles in the sim crates too. The rule
+"nothing below `infl-sim` touches wall-clock time" (PLAN.md §1.2) is held by review, as it always
+was for `std::time`.
 
 The packages of a release contain these crates compiled. Their notices are not gathered yet: a
 tool such as `cargo about` would make the file to ship with them.

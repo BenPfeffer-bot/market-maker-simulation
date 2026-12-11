@@ -1,8 +1,9 @@
-//! The player's trades as the desk names them: a package is one line, with its two legs.
+//! The player's trades as the desk names them: a package is one line, with its two legs (a
+//! spread) or its three (a fly).
 
 use std::fmt;
 
-use infl_core::{Bp8, Instrument, Party, Side, SimTime, SpreadId, spread_px_text};
+use infl_core::{Bp8, FlyId, Instrument, Party, Side, SimTime, SpreadId, fly_px, spread_px_text};
 use infl_risk::{TradeRecord, TradeRole, TradeVenue};
 
 /// What is traded at one price.
@@ -10,6 +11,7 @@ use infl_risk::{TradeRecord, TradeRole, TradeVenue};
 pub enum Product {
     Outright(Instrument),
     Spread(SpreadId),
+    Fly(FlyId),
 }
 
 impl Product {
@@ -17,8 +19,10 @@ impl Product {
     /// next to outright levels.
     pub fn px_text(self, px: Bp8) -> String {
         match self {
-            Self::Outright(_) => px.to_string(),
-            Self::Spread(_) => format!("{} bp", spread_px_text(px)),
+            Self::Outright(i) if !i.is_package() => px.to_string(),
+            Self::Outright(_) | Self::Spread(_) | Self::Fly(_) => {
+                format!("{} bp", spread_px_text(px))
+            }
         }
     }
 }
@@ -28,6 +32,7 @@ impl fmt::Display for Product {
         match self {
             Self::Outright(i) => i.fmt(f),
             Self::Spread(s) => s.fmt(f),
+            Self::Fly(s) => s.fmt(f),
         }
     }
 }
@@ -45,17 +50,22 @@ pub struct TradeLine {
     pub what: Product,
     pub side: Side,
     pub px: Bp8,
-    /// EUR mm; of the long leg for a package.
+    /// EUR mm; of the long leg for a spread, of the belly for a fly.
     pub size_mm: i64,
     pub counterparty: Party,
     pub role: TradeRole,
-    /// Indices of its records: one, or the short leg and the long leg of a package.
+    /// Indices of its records: one, the short leg and the long leg of a spread, or the short
+    /// wing, the belly and the long wing of a fly.
     pub legs: Vec<usize>,
 }
 
 impl TradeLine {
+    /// A ZC spread or an FR–EA spread.
     pub fn is_package(&self) -> bool {
-        matches!(self.what, Product::Spread(_))
+        match self.what {
+            Product::Spread(_) | Product::Fly(_) => true,
+            Product::Outright(i) => i.is_package(),
+        }
     }
 }
 
@@ -65,14 +75,20 @@ pub fn trade_lines(trades: &[TradeRecord]) -> Vec<TradeLine> {
     let mut lines = Vec::new();
     let mut k = 0;
     while let Some(first) = trades.get(k) {
-        let package = trades.get(k + 1).and_then(|long| package(first, long));
-        let legs: Vec<usize> = match package {
-            Some(_) => vec![k, k + 1],
-            None => vec![k],
+        let fly = trades.get(k..k + 3).and_then(fly);
+        let package = fly.or_else(|| trades.get(k + 1).and_then(|long| package(first, long)));
+        let legs: Vec<usize> = match (fly, package) {
+            (Some(_), _) => vec![k, k + 1, k + 2],
+            (None, Some(_)) => vec![k, k + 1],
+            _ => vec![k],
         };
         k += legs.len();
-        // Of a package, the long leg has its side and its size.
-        let t = &trades[k - 1];
+        // Of a ZC spread, the long leg has its side and its size; of an FR–EA spread, the FR
+        // leg, booked first; of a fly, the belly.
+        let t = match package {
+            Some((Product::Outright(_), _)) => &trades[k - 2],
+            _ => &trades[legs[legs.len().min(2) - 1]],
+        };
         let (what, px) = package.unwrap_or((t.instr.into(), t.px));
         lines.push(TradeLine {
             t: t.t,
@@ -89,6 +105,8 @@ pub fn trade_lines(trades: &[TradeRecord]) -> Vec<TradeLine> {
 }
 
 /// The package two records are the legs of, and its price.
+// shortcut: an iota's swaps (`TradeVenue::Iota`) are listed as outrights, there being no iota
+// product; group them when the debrief explains bonds.
 fn package(short: &TradeRecord, long: &TradeRecord) -> Option<(Product, Bp8)> {
     let TradeVenue::Spread(_) = short.venue else {
         return None;
@@ -96,8 +114,30 @@ fn package(short: &TradeRecord, long: &TradeRecord) -> Option<(Product, Bp8)> {
     if short.venue != long.venue {
         return None;
     }
+    // An FR–EA package: the FR leg, then the EA leg of the same tenor (`frcpi.rs`).
+    if let (Instrument::FrZc(t), Instrument::HicpZc(u)) = (short.instr, long.instr)
+        && t == u
+    {
+        let px = Bp8(short.px.0 - long.px.0);
+        return Some((Product::Outright(Instrument::FrEa(t)), px));
+    }
     let spread = SpreadId::new(short.instr.tenor(), long.instr.tenor())?;
     Some((Product::Spread(spread), Bp8(long.px.0 - short.px.0)))
+}
+
+/// The fly three records are the legs of, and its price.
+fn fly(legs: &[TradeRecord]) -> Option<(Product, Bp8)> {
+    let [a, b, c] = legs else {
+        return None;
+    };
+    let TradeVenue::Fly(_) = a.venue else {
+        return None;
+    };
+    if a.venue != b.venue || a.venue != c.venue {
+        return None;
+    }
+    let fly = FlyId::new(a.instr.tenor(), b.instr.tenor(), c.instr.tenor())?;
+    Some((Product::Fly(fly), fly_px(a.px, b.px, c.px)))
 }
 
 /// Outright trades and packages, counted apart: the two legs of a package are neither two

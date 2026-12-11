@@ -480,7 +480,7 @@ fn prices(counted: &[&Asked], won: usize, activity: f64) -> Goal {
 fn result(v: &DeskView) -> Goal {
     let mut by_order: BTreeMap<u64, f64> = BTreeMap::new();
     for t in v.book.trades() {
-        let dv01 = t.size_mm as f64 * v.book.pv01_table().get(t.instr.tenor());
+        let dv01 = t.size_mm as f64 * v.book.pv01_table().of(t.instr);
         let edge = t.side.sign() as f64 * (t.mid_bp - t.px.as_bp()) * dv01;
         *by_order.entry(t.order_seq).or_default() += edge;
     }

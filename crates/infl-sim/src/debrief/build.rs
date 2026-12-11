@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use infl_core::{Bp8, Command, Event, EventRecord, PlatformLine, SimTime};
+use infl_core::{Bp8, Command, Event, EventRecord, Instrument, PlatformLine, SimTime};
 use infl_market::MarketDataSource;
 use infl_risk::{
     Attribution, Flow, PnlSplit, TradeRecord, TradeRole, TradeVenue, attribute, markout_eur,
@@ -10,8 +10,9 @@ use infl_risk::{
 };
 
 use super::{
-    BrokerLine, Counts, FlowOutcome, LimitsReport, PolicyLine, Product, Recording, RevealedFlow,
-    Sample, TradeLine, broker_lines, limits_report, policy_lines, record, reveal, trade_lines,
+    BrokerLine, Counts, FlowOutcome, LimitsReport, PolicyLine, PricedPrint, PrintMove, Product,
+    Recording, RevealedFlow, Sample, TradeLine, broker_lines, limits_report, policy_lines,
+    print_moves, record, reveal, trade_lines,
 };
 use crate::Sim;
 
@@ -35,7 +36,7 @@ pub struct TradeRow {
 pub struct LineRow {
     pub line: TradeLine,
     pub split: PnlSplit,
-    /// Of a package: the spread's mid against its price.
+    /// Of a package: the spread's or the fly's mid against its price.
     pub markouts_bp: Markouts,
     /// Of a package: the sum of its legs'.
     pub markouts_eur: Markouts,
@@ -85,8 +86,14 @@ pub struct CompositeRow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Debrief {
     pub recording: Recording,
+    /// [`Sim::player_total_pnl`] at the end: the swaps, the bonds and the rate lines.
     pub pnl: f64,
-    /// [`Sim::player_exit_pnl`] at the end.
+    /// [`Sim::player_bond_pnl`] at the end; none with bonds off. The attribution is of the rest.
+    pub bond_pnl: Option<f64>,
+    /// [`Sim::player_rate_pnl`] at the end, the fixings' and the rolls'; none without them. Not
+    /// attributed either.
+    pub rate_pnl: Option<f64>,
+    /// [`Sim::player_exit_pnl`] at the end: the swaps only.
     pub exit_pnl: f64,
     pub attribution: Attribution,
     /// Same order as `Book::trades`.
@@ -102,6 +109,10 @@ pub struct Debrief {
     pub brokers: Vec<BrokerLine>,
     /// What the traders' policies did and why, in time order; none without policies.
     pub policies: Vec<PolicyLine>,
+    /// Each index print up to the end against what the curve priced at the open, in time order.
+    pub prints: Vec<PricedPrint>,
+    /// With `macro` on, one line per print that moved the curve or Brent; none off.
+    pub moves: Vec<PrintMove>,
 }
 
 impl Debrief {
@@ -113,6 +124,11 @@ impl Debrief {
     ) -> Result<Self, String> {
         let recording = record(&mut sim, commands, end_t)?;
         Ok(Self::build(&sim, recording))
+    }
+
+    /// The PnL of the swaps, which the attribution sums to.
+    pub fn swap_pnl(&self) -> f64 {
+        self.pnl - self.bond_pnl.unwrap_or(0.0) - self.rate_pnl.unwrap_or(0.0)
     }
 
     /// Fails unless the re-run produced exactly `original`.
@@ -203,7 +219,7 @@ impl Debrief {
         );
         let markouts = |f: &Flow| {
             let bp = markouts_bp(f, end, |i, t| recording.timeline.mid_at(i, t));
-            let pv01 = book.pv01_table().get(f.instr.tenor());
+            let pv01 = book.pv01_table().of(f.instr);
             (bp, bp.map(|m| m.map(|m| markout_eur(f, m, pv01))))
         };
 
@@ -249,7 +265,8 @@ impl Debrief {
                         Some((long.size_mm, both(markouts(short), markouts(long))))
                     })
                     .collect(),
-                None => Vec::new(),
+                // No client trades a fly (design of M7).
+                Some((Product::Fly(_), ..)) | None => Vec::new(),
             };
             for k in keys {
                 by_venue.insert(k, flows.len());
@@ -300,6 +317,9 @@ impl Debrief {
                 None => {
                     let label = match row.line.role {
                         TradeRole::IdbAggressive => "own IDB orders",
+                        TradeRole::SpreadAggressive if matches!(row.line.what, Product::Fly(_)) => {
+                            "own fly orders"
+                        }
                         TradeRole::SpreadAggressive => "own spread orders",
                         TradeRole::Auction => "auction",
                         TradeRole::Rfq | TradeRole::IdbPassive | TradeRole::SpreadPassive => {
@@ -331,7 +351,9 @@ impl Debrief {
             lines.push(row);
         }
         Self {
-            pnl: sim.player_pnl(),
+            pnl: sim.player_total_pnl(),
+            bond_pnl: sim.bonds_on().then(|| sim.player_bond_pnl()),
+            rate_pnl: (sim.fixings_on() || sim.rolls_on()).then(|| sim.player_rate_pnl()),
             exit_pnl: sim.player_exit_pnl(),
             attribution,
             trades,
@@ -340,7 +362,24 @@ impl Debrief {
             groups: groups.into_values().collect(),
             brokers: broker_lines(&recording.events),
             policies: policy_lines(&recording.events),
+            prints: sim
+                .priced_prints
+                .iter()
+                .filter(|p| p.t <= recording.end_t)
+                .cloned()
+                .collect(),
             limits: limits_report(&recording, book.pv01_table(), &sim.limits().cfg),
+            moves: match sim.macro_on() {
+                true => {
+                    let tl = &recording.timeline;
+                    let ea = tl.pillars.iter().map(|t| book.pv01_table().get(*t));
+                    let fr = tl.fr_tenors.iter();
+                    let fr = fr.map(|t| book.pv01_table().of(Instrument::FrZc(*t)));
+                    let pv01: Vec<f64> = ea.chain(fr).collect();
+                    print_moves(&recording.events, tl, &pv01, sim.market.params())
+                }
+                false => Vec::new(),
+            },
             recording,
         }
     }
@@ -351,9 +390,13 @@ fn line_row(line: TradeLine, trades: &[TradeRow]) -> LineRow {
     let rows = || line.legs.iter().map(|k| &trades[*k]);
     let mut split = PnlSplit::default();
     let mut marks: (Markouts, Markouts) = ([Some(0.0); 5], [Some(0.0); 5]);
-    for r in rows() {
+    // In bp, a fly counts its belly twice: 2·B − A − C.
+    let fly = matches!(line.what, Product::Fly(_));
+    for (n, r) in rows().enumerate() {
         split += r.split;
-        marks = both(marks, (r.markouts_bp, r.markouts_eur));
+        let times = if fly && n == 1 { 2.0 } else { 1.0 };
+        let bp = r.markouts_bp.map(|m| m.map(|m| m * times));
+        marks = both(marks, (bp, r.markouts_eur));
     }
     LineRow {
         split,

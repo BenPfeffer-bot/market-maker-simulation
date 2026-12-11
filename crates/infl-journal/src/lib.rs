@@ -68,6 +68,50 @@ pub struct Header {
     /// have no such field: nothing.
     #[serde(default)]
     pub game: Game,
+    /// The session ran with the broker's ZC flies. Journals recorded before flies existed have
+    /// no such field: off. Not written when off, so that those journals stay byte for byte what
+    /// they were.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flies: bool,
+    /// The session ran with the FRCPI market: FR ZC swaps and the FR–EA spread (M8). Journals
+    /// recorded before it existed have no such field: off. Not written when off, so that those
+    /// journals stay byte for byte what they were.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub frcpi: bool,
+    /// The session ran with tradable linkers and cash breakevens (M9). Journals recorded before
+    /// bonds existed have no such field: off. Not written when off, so that those journals stay
+    /// byte for byte what they were.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bonds: bool,
+    /// The session ran with the macro prints of `macro.toml`: more kinds of print move the curve
+    /// (phase 2). `macro` is a Rust keyword, hence the field's name. Journals recorded before it
+    /// existed have no such field: off. Not written when off, so that those journals stay byte
+    /// for byte what they were.
+    #[serde(rename = "macro", default, skip_serializing_if = "is_false")]
+    pub macro_prints: bool,
+    /// The session ran with the nominal book: the linkers' comparators on screens of their own,
+    /// a breakeven's comparator dealt at its mid (needs `bonds`). Journals recorded before it
+    /// existed have no such field: off. Not written when off, so that those journals stay byte
+    /// for byte what they were.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub nominals: bool,
+    /// The session ran with an iota book per linker (needs `bonds`). Journals recorded before
+    /// it existed have no such field: off. Not written when off, so that those journals stay
+    /// byte for byte what they were.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub iotas: bool,
+    /// The fixings had books (`fixings`, iotas spec §2); journals written before they existed
+    /// have no such field: off. Not written when off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fixings: bool,
+    /// The pillars had roll books (`rolls`, iotas spec §3); off in older journals, not written
+    /// when off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rolls: bool,
+    /// The bonds of a family had switches (`switches`, needs `bonds`, iotas spec §4); off in
+    /// older journals, not written when off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub switches: bool,
 }
 
 /// What the player chose before a game, besides the options of the header. Only the hours reach
@@ -109,6 +153,15 @@ impl Header {
             colour: false,
             quotes: false,
             policies: false,
+            flies: false,
+            frcpi: false,
+            bonds: false,
+            macro_prints: false,
+            nominals: false,
+            iotas: false,
+            fixings: false,
+            rolls: false,
+            switches: false,
         }
     }
 
@@ -147,6 +200,45 @@ impl Header {
 
     pub fn with_policies(self, policies: bool) -> Self {
         Self { policies, ..self }
+    }
+
+    pub fn with_flies(self, flies: bool) -> Self {
+        Self { flies, ..self }
+    }
+
+    pub fn with_frcpi(self, frcpi: bool) -> Self {
+        Self { frcpi, ..self }
+    }
+
+    pub fn with_bonds(self, bonds: bool) -> Self {
+        Self { bonds, ..self }
+    }
+
+    pub fn with_nominals(self, nominals: bool) -> Self {
+        Self { nominals, ..self }
+    }
+
+    pub fn with_iotas(self, iotas: bool) -> Self {
+        Self { iotas, ..self }
+    }
+
+    pub fn with_fixings(self, fixings: bool) -> Self {
+        Self { fixings, ..self }
+    }
+
+    pub fn with_rolls(self, rolls: bool) -> Self {
+        Self { rolls, ..self }
+    }
+
+    pub fn with_switches(self, switches: bool) -> Self {
+        Self { switches, ..self }
+    }
+
+    pub fn with_macro(self, macro_prints: bool) -> Self {
+        Self {
+            macro_prints,
+            ..self
+        }
     }
 
     pub fn with_inputs(self, fingerprint: impl Into<String>) -> Self {
@@ -275,11 +367,15 @@ pub fn read(path: &Path) -> Result<Journal, JournalError> {
 }
 
 /// Reads what is there of a journal cut short: the cut is mostly inside a line, which is left
-/// out.
+/// out. A cut journal has no trailer: one followed by more lines is refused.
 pub fn read_cut(path: &Path) -> Result<Journal, JournalError> {
     let bytes = std::fs::read(path)?;
     let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |k| k + 1);
-    Ok(parse(&bytes[..whole])?.0)
+    let (journal, trailers) = parse(&bytes[..whole])?;
+    if trailers > 0 {
+        return Err(JournalError::Format("lines after the trailer".into()));
+    }
+    Ok(journal)
 }
 
 /// Reads a journal that must be whole: it ends with its only trailer (so the returned
@@ -394,6 +490,15 @@ mod tests {
             colour: true,
             quotes: true,
             policies: true,
+            flies: true,
+            frcpi: true,
+            bonds: true,
+            macro_prints: true,
+            nominals: true,
+            iotas: true,
+            fixings: true,
+            rolls: true,
+            switches: true,
         };
         let mut w = JournalWriter::create(&path, header.clone()).unwrap();
         let recs = vec![
@@ -433,6 +538,110 @@ mod tests {
         let on = off.with_policies(true);
         let line = serde_json::to_string(&Line::Header(on.clone())).unwrap();
         assert!(line.contains(r#""policies":true"#), "{line}");
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, on);
+    }
+
+    #[test]
+    fn a_header_recorded_before_frcpi_reads_as_frcpi_off_and_off_is_not_written() {
+        let old = r#"{"Header":{"format":1,"scenario_id":"x","seed":1,"engine_version":"0.1.0","spreads":true}}"#;
+        let (j, _) = parse(old.as_bytes()).unwrap();
+        assert!(!j.header.frcpi && j.header.spreads);
+        let off = Header::new("x", 1).with_spreads(true);
+        let line = serde_json::to_string(&Line::Header(off.clone())).unwrap();
+        assert!(!line.contains("frcpi"), "{line}");
+        let on = off.with_frcpi(true);
+        let line = serde_json::to_string(&Line::Header(on.clone())).unwrap();
+        assert!(line.contains(r#""frcpi":true"#), "{line}");
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, on);
+    }
+
+    #[test]
+    fn a_header_recorded_before_bonds_reads_as_bonds_off_and_off_is_not_written() {
+        let old = r#"{"Header":{"format":1,"scenario_id":"x","seed":1,"engine_version":"0.1.0","spreads":true}}"#;
+        let (j, _) = parse(old.as_bytes()).unwrap();
+        assert!(!j.header.bonds && j.header.spreads);
+        let off = Header::new("x", 1).with_spreads(true);
+        assert!(!off.bonds);
+        let line = serde_json::to_string(&Line::Header(off.clone())).unwrap();
+        assert!(!line.contains("bonds"), "{line}");
+        let on = off.with_bonds(true);
+        let line = serde_json::to_string(&Line::Header(on.clone())).unwrap();
+        assert!(line.ends_with(r#""bonds":true}}"#), "appended last: {line}");
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, on);
+    }
+
+    #[test]
+    fn a_header_without_nominals_is_off_and_off_is_not_written() {
+        let old = r#"{"Header":{"format":1,"scenario_id":"x","seed":1,"engine_version":"0.1.0","bonds":true}}"#;
+        let (j, _) = parse(old.as_bytes()).unwrap();
+        assert!(!j.header.nominals && j.header.bonds);
+        let off = Header::new("x", 1).with_bonds(true);
+        let line = serde_json::to_string(&Line::Header(off.clone())).unwrap();
+        assert!(!line.contains("nominals"), "{line}");
+        let on = off.with_nominals(true);
+        let line = serde_json::to_string(&Line::Header(on.clone())).unwrap();
+        assert!(
+            line.ends_with(r#""nominals":true}}"#),
+            "appended last: {line}"
+        );
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, on);
+    }
+
+    #[test]
+    fn a_header_without_iotas_is_off_and_off_is_not_written() {
+        let old = r#"{"Header":{"format":1,"scenario_id":"x","seed":1,"engine_version":"0.1.0","bonds":true}}"#;
+        let (j, _) = parse(old.as_bytes()).unwrap();
+        assert!(!j.header.iotas && j.header.bonds);
+        let off = Header::new("x", 1).with_bonds(true);
+        let line = serde_json::to_string(&Line::Header(off.clone())).unwrap();
+        assert!(!line.contains("iotas"), "{line}");
+        let on = off.with_iotas(true);
+        let line = serde_json::to_string(&Line::Header(on.clone())).unwrap();
+        assert!(line.ends_with(r#""iotas":true}}"#), "appended last: {line}");
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, on);
+    }
+
+    #[test]
+    fn a_header_without_fixings_is_off_and_off_is_not_written() {
+        let old = r#"{"Header":{"format":1,"scenario_id":"x","seed":1,"engine_version":"0.1.0"}}"#;
+        let (j, _) = parse(old.as_bytes()).unwrap();
+        assert!(!j.header.fixings);
+        let off = Header::new("x", 1);
+        let line = serde_json::to_string(&Line::Header(off.clone())).unwrap();
+        assert!(!line.contains("fixings"), "{line}");
+        let on = off.with_fixings(true);
+        let line = serde_json::to_string(&Line::Header(on.clone())).unwrap();
+        assert!(
+            line.ends_with(r#""fixings":true}}"#),
+            "appended last: {line}"
+        );
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, on);
+        assert!(!j.header.rolls);
+        let rolls = on.with_rolls(true);
+        let line = serde_json::to_string(&Line::Header(rolls.clone())).unwrap();
+        assert!(line.ends_with(r#""rolls":true}}"#), "appended last: {line}");
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, rolls);
+        assert!(!j.header.switches);
+        let switches = rolls.with_switches(true);
+        let line = serde_json::to_string(&Line::Header(switches.clone())).unwrap();
+        assert!(
+            line.ends_with(r#""switches":true}}"#),
+            "appended last: {line}"
+        );
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, switches);
+    }
+
+    #[test]
+    fn a_header_without_macro_is_off() {
+        let old = r#"{"Header":{"format":1,"scenario_id":"x","seed":1,"engine_version":"0.1.0","bonds":true}}"#;
+        let (j, _) = parse(old.as_bytes()).unwrap();
+        assert!(!j.header.macro_prints && j.header.bonds);
+        let off = Header::new("x", 1).with_bonds(true);
+        let line = serde_json::to_string(&Line::Header(off.clone())).unwrap();
+        assert!(!line.contains("macro"), "{line}");
+        let on = off.with_macro(true);
+        let line = serde_json::to_string(&Line::Header(on.clone())).unwrap();
+        assert!(line.ends_with(r#""macro":true}}"#), "appended last: {line}");
         assert_eq!(parse(line.as_bytes()).unwrap().0.header, on);
     }
 
@@ -660,6 +869,9 @@ mod tests {
         lines.insert(3, trailer);
         rewrite(&path, &lines);
         assert!(matches!(read_complete(&path), Err(JournalError::Truncated)));
+        assert!(
+            matches!(read_cut(&path), Err(JournalError::Format(m)) if m.contains("after the trailer"))
+        );
         remove(&path);
         let (path, mut lines) = sample("two");
         lines.push(lines[4].clone());
@@ -678,5 +890,18 @@ mod tests {
             Err(JournalError::Parse { line: 3, .. })
         ));
         remove(&path);
+    }
+    #[test]
+    fn a_header_recorded_before_flies_reads_as_flies_off_and_off_is_not_written() {
+        let old = r#"{"Header":{"format":1,"scenario_id":"x","seed":1,"engine_version":"0.1.0","spreads":true}}"#;
+        let (j, _) = parse(old.as_bytes()).unwrap();
+        assert!(!j.header.flies && j.header.spreads);
+        let off = Header::new("x", 1).with_spreads(true);
+        let line = serde_json::to_string(&Line::Header(off.clone())).unwrap();
+        assert!(!line.contains("flies"), "{line}");
+        let on = off.with_flies(true);
+        let line = serde_json::to_string(&Line::Header(on.clone())).unwrap();
+        assert!(line.contains(r#""flies":true"#), "{line}");
+        assert_eq!(parse(line.as_bytes()).unwrap().0.header, on);
     }
 }

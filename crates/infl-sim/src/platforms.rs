@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use infl_agents::{MarketView, PlatformSeen, WindowLine};
 use infl_core::{
-    Bp8, BrokerId, Event, Instrument, PackageLegs, Party, PlatformKind, PlatformLine, Side,
-    SimTime, leg_prices, spread_legs,
+    Bp8, BrokerId, Event, FlyBelly, Instrument, PackageLegs, Party, PlatformKind, PlatformLine,
+    Side, SimTime, fly_leg_prices, fly_legs, leg_prices, spread_legs,
 };
 use infl_market::MarketDataSource;
 use infl_risk::{TradeRecord, TradeRole, TradeVenue};
@@ -16,7 +16,7 @@ use infl_scenario::platforms::PlatformSpec;
 use infl_venue::{Cross, LineResult, PlatformSession};
 
 use crate::axes::AxeBoard;
-use crate::{PreTrade, Sim};
+use crate::{Leg, PreTrade, Sim};
 
 /// Where a platform is in its day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -149,7 +149,8 @@ impl<S: MarketDataSource> Sim<S> {
         self.platforms.on
     }
 
-    /// The platforms of the day, in order of time.
+    /// The platforms of the day, in order of time; not those with nothing to list in the session
+    /// (a linker platform without the bonds).
     pub fn platforms(&self) -> Vec<PlatformView> {
         let me = Party::Player;
         let view = |r: &Run| PlatformView {
@@ -160,7 +161,7 @@ impl<S: MarketDataSource> Sim<S> {
             invites_at: r.spec.invites_at,
             opens_at: r.spec.opens_at,
             closes_at: r.spec.closes_at,
-            lines: r.spec.lines.clone(),
+            lines: self.lines_of(&r.spec),
             phase: r.phase,
             status: if r.joined.contains(&me) {
                 PlatformStatus::Joined
@@ -182,7 +183,22 @@ impl<S: MarketDataSource> Sim<S> {
             }),
             results: r.results.clone(),
         };
-        self.platforms.runs.iter().map(view).collect()
+        let runs = self.platforms.runs.iter();
+        runs.filter(|r| !self.lines_of(&r.spec).is_empty())
+            .map(view)
+            .collect()
+    }
+
+    /// The lines of a platform: those of the day its kind holds, and the FR lines and the bonds
+    /// when the session has them.
+    fn lines_of(&self, spec: &PlatformSpec) -> Vec<PlatformLine> {
+        let fr = self.fr_lines().into_iter().map(PlatformLine::Outright);
+        let mut lines = spec.lines.clone();
+        let bonds = self.bond_lines(spec.kind).into_iter();
+        let rates = self.rate_lines(spec.kind);
+        lines.extend(fr.chain(bonds).chain(rates).filter(|l| spec.kind.holds(*l)));
+        lines.sort();
+        lines
     }
 
     /// The open auction, or the open platforms the player is in.
@@ -198,7 +214,12 @@ impl<S: MarketDataSource> Sim<S> {
         let rows = open.iter().flat_map(|p| p.window.iter().flatten());
         let outright = |r: &PlatformRow| match r.line {
             PlatformLine::Outright(i) => Some(i),
-            PlatformLine::Spread(_) => None,
+            PlatformLine::Spread(_)
+            | PlatformLine::Fly(_)
+            | PlatformLine::Bond(..)
+            | PlatformLine::Fixing(_)
+            | PlatformLine::Roll(_)
+            | PlatformLine::Switch(_) => None,
         };
         (!open.is_empty()).then(|| PlayerAuction {
             lines: rows.filter_map(outright).collect(),
@@ -234,6 +255,29 @@ impl<S: MarketDataSource> Sim<S> {
         mm
     }
 
+    /// The player's interests on the platforms in session, but the one `except` would replace
+    /// (platform, line): line, side, EUR mm. The bond and rate limits count them (review C1).
+    pub(crate) fn player_interests(
+        &self,
+        except: Option<(u64, PlatformLine)>,
+    ) -> Vec<(PlatformLine, Side, i64)> {
+        let mut out = Vec::new();
+        for r in &self.platforms.runs {
+            let Some(s) = r.session.as_ref() else {
+                continue;
+            };
+            for (line, _) in s.mids() {
+                if except == Some((r.spec.id, line)) {
+                    continue;
+                }
+                if let Some((side, mm)) = s.interest_of(Party::Player, line) {
+                    out.push((line, side, mm));
+                }
+            }
+        }
+        out
+    }
+
     /// What `size_mm` of a line trades: instrument, side, EUR mm.
     fn legs_of(&self, line: PlatformLine, side: Side, mm: i64) -> Vec<(Instrument, Side, i64)> {
         match line {
@@ -243,13 +287,35 @@ impl<S: MarketDataSource> Sim<S> {
                 let [(short, short_side), (long, long_side)] = s.legs(side);
                 vec![(short, short_side, short_mm), (long, long_side, mm)]
             }
+            // Each wing carries half the belly's DV01, as on the fly screen.
+            PlatformLine::Fly(f) => {
+                let pv01 = |i| self.pillar_of(i).map_or(1.0, |k| self.pv01[k]);
+                let [short, belly, long] = f.instruments();
+                let wing = |w| fly_legs(mm, pv01(belly), pv01(w));
+                let sizes = [wing(short), mm, wing(long)];
+                let legs = f.legs(side);
+                [0, 1, 2]
+                    .into_iter()
+                    .map(|n| (legs[n].0, legs[n].1, sizes[n]))
+                    .collect()
+            }
+            // Booked on the bond screens or the rate lines' books, not as swaps.
+            PlatformLine::Bond(..)
+            | PlatformLine::Fixing(_)
+            | PlatformLine::Roll(_)
+            | PlatformLine::Switch(_) => Vec::new(),
         }
     }
 
     fn short_leg_mm(&self, line: PlatformLine, mm: i64) -> i64 {
         let pv01 = |i| self.pillar_of(i).map_or(1.0, |k| self.pv01[k]);
         match line {
-            PlatformLine::Outright(_) => 0,
+            PlatformLine::Outright(_)
+            | PlatformLine::Fly(_)
+            | PlatformLine::Bond(..)
+            | PlatformLine::Fixing(_)
+            | PlatformLine::Roll(_)
+            | PlatformLine::Switch(_) => 0,
             PlatformLine::Spread(s) => spread_legs(mm, pv01(s.short_leg()), pv01(s.long_leg())),
         }
     }
@@ -264,6 +330,10 @@ impl<S: MarketDataSource> Sim<S> {
                 self.platforms.runs[k].spec.clone(),
                 self.platforms.runs[k].phase,
             );
+            // Nothing to list in this session: it is not held.
+            if self.lines_of(&spec).is_empty() {
+                continue;
+            }
             if phase == PlatformPhase::Open && t >= spec.closes_at {
                 self.close_platform(k);
             }
@@ -291,7 +361,8 @@ impl<S: MarketDataSource> Sim<S> {
 
     /// Freezes the mids of the screen, without the player's own orders; when quotes make the market,
     /// the composite without the player's prices (of a spread, that of its long leg less that of its
-    /// short one).
+    /// short one; of a fly, twice that of its belly less those of its wings). A fly is frozen only
+    /// when the session has the fly screens.
     fn open_platform(&mut self, k: usize) {
         let me = Party::Player;
         let composite = |t: infl_core::Tenor| {
@@ -299,16 +370,26 @@ impl<S: MarketDataSource> Sim<S> {
             Some(bp * 8.0)
         };
         let mid = |line: &PlatformLine| match line {
+            // An FR line at the mark of its own screen, without the player's orders.
+            PlatformLine::Outright(i) if !i.is_hicp() => Some(self.fr_mark_of(*i, me)? * 8.0),
             PlatformLine::Outright(i) if self.quotes.is_some() => composite(i.tenor()),
             PlatformLine::Spread(s) if self.quotes.is_some() => {
                 Some(composite(s.long())? - composite(s.short())?)
             }
+            PlatformLine::Fly(f) if self.quotes.is_some() => {
+                self.fly_book(*f)?;
+                Some(2.0 * composite(f.belly())? - composite(f.short())? - composite(f.long())?)
+            }
+            PlatformLine::Bond(b, book) => self.bond_platform_mid_bp8(*b, *book),
+            PlatformLine::Switch(s) => self.switch_platform_mid_bp8(*s),
+            l @ (PlatformLine::Fixing(_) | PlatformLine::Roll(_)) => self.rate_platform_mid_bp8(*l),
             PlatformLine::Outright(i) => self.books[self.pillar_of(*i)?].mid_excluding_bp8(me),
             PlatformLine::Spread(s) => self.spread_book(*s)?.mid_excluding_bp8(me),
+            PlatformLine::Fly(f) => self.fly_book(*f)?.mid_excluding_bp8(me),
         };
         let spec = &self.platforms.runs[k].spec;
         let (platform_id, closes_at) = (spec.id, spec.closes_at);
-        let mids: Vec<_> = spec.lines.iter().map(|l| (*l, mid(l))).collect();
+        let mids: Vec<_> = self.lines_of(spec).iter().map(|l| (*l, mid(l))).collect();
         let Some(session) = PlatformSession::freeze(mids) else {
             // Nothing to freeze: no window.
             self.platforms.runs[k].phase = PlatformPhase::Closed;
@@ -366,8 +447,11 @@ impl<S: MarketDataSource> Sim<S> {
                 spreads: &spreads,
             };
             let dt_ms = self.cfg.step_ms;
+            let mut others = self.fr_platform_desk(who);
+            others.extend(self.bond_platform_desk(who));
+            others.extend(self.rate_platform_desk(who));
             let agents = &mut self.agents;
-            let actions = agents.on_platforms(who, &view, dt_ms, &platforms, &axes);
+            let actions = agents.on_platforms(who, &view, dt_ms, &platforms, &axes, &others);
             self.apply_agent_actions(actions);
         }
     }
@@ -379,7 +463,7 @@ impl<S: MarketDataSource> Sim<S> {
             flashes: r.spec.kind.flashes(),
             invited_at: r.spec.invites_at,
             opens_at: r.spec.opens_at,
-            lines: r.spec.lines.clone(),
+            lines: self.lines_of(&r.spec),
             window: r.window(who).map(|s| {
                 let row = |(line, mid)| WindowLine {
                     line,
@@ -528,13 +612,32 @@ impl<S: MarketDataSource> Sim<S> {
         self.next_trade_id += 1;
         let trade_id = self.next_trade_id;
         let legs = match line {
-            PlatformLine::Outright(_) => None,
+            PlatformLine::Outright(_)
+            | PlatformLine::Bond(..)
+            | PlatformLine::Fixing(_)
+            | PlatformLine::Roll(_)
+            | PlatformLine::Switch(_) => None,
             PlatformLine::Spread(_) => {
                 let (short_px, long_px) = leg_prices(pre[0].mid_bp * 8.0, c.px);
                 Some(PackageLegs {
                     short_mm: self.short_leg_mm(line, c.size_mm),
                     short_px,
                     long_px,
+                    fly: None,
+                })
+            }
+            PlatformLine::Fly(_) => {
+                let (short_px, belly_px, long_px) =
+                    fly_leg_prices(pre[0].mid_bp * 8.0, pre[2].mid_bp * 8.0, c.px);
+                let mm = self.legs_of(line, Side::Buy, c.size_mm);
+                Some(PackageLegs {
+                    short_mm: mm[0].2,
+                    short_px,
+                    long_px,
+                    fly: Some(FlyBelly {
+                        belly_px,
+                        long_mm: mm[2].2,
+                    }),
                 })
             }
         };
@@ -548,10 +651,32 @@ impl<S: MarketDataSource> Sim<S> {
             size_mm: c.size_mm,
             legs,
         });
-        let pxs = legs.map_or(vec![c.px], |l| vec![l.short_px, l.long_px]);
+        match line {
+            PlatformLine::Outright(i) if !i.is_hicp() => {
+                return self.fr_platform_cross(i, trade_id, &c);
+            }
+            PlatformLine::Bond(b, book) => return self.bond_platform_cross(b, book, &c),
+            PlatformLine::Switch(s) => return self.switch_platform_cross(s, &c),
+            PlatformLine::Fixing(_) | PlatformLine::Roll(_) => {
+                return self.rate_platform_cross(line, &c);
+            }
+            _ => {}
+        }
+        let pxs = match legs {
+            None => vec![c.px],
+            Some(l) => match l.fly {
+                None => vec![l.short_px, l.long_px],
+                Some(f) => vec![l.short_px, f.belly_px, l.long_px],
+            },
+        };
         let venue = match line {
-            PlatformLine::Outright(_) => TradeVenue::Auction(trade_id),
+            PlatformLine::Outright(_)
+            | PlatformLine::Bond(..)
+            | PlatformLine::Fixing(_)
+            | PlatformLine::Roll(_)
+            | PlatformLine::Switch(_) => TradeVenue::Auction(trade_id),
             PlatformLine::Spread(_) => TradeVenue::Spread(trade_id),
+            PlatformLine::Fly(_) => TradeVenue::Fly(trade_id),
         };
         for (who, side, counterparty) in [
             (c.buyer, Side::Buy, c.seller),
@@ -562,29 +687,45 @@ impl<S: MarketDataSource> Sim<S> {
                 let Some(pillar) = self.pillar_of(instr) else {
                     continue;
                 };
-                self.agents.on_fill(who, pillar, side, mm);
-                self.record_trade(
-                    who,
-                    TradeRecord {
-                        t: self.t,
-                        instr,
-                        side,
-                        px: pxs[n],
-                        size_mm: mm,
-                        counterparty,
-                        venue,
-                        role: TradeRole::Auction,
-                        mid_bp: pre[n].mid_bp,
-                        fair_bp: pre[n].fair_bp,
-                        mid_is_fair: pre[n].mid_is_fair,
-                        order_seq: pre[n].order_seq,
-                        impact_dv01: 0.0,
-                    },
-                );
-                if who == Party::Player {
-                    self.flows[pillar].silent_trade(side.sign() * mm);
-                }
+                let leg = Leg {
+                    instr,
+                    pillar,
+                    side,
+                    px: pxs[n],
+                    size_mm: mm,
+                    venue,
+                    roles: [TradeRole::Auction; 2],
+                    pre: pre[n],
+                };
+                self.auction_fill(who, counterparty, &leg);
             }
+        }
+    }
+
+    /// `who`'s side (`leg.side`) of a swap leg crossed on a platform, against `counterparty`:
+    /// an auction's fill, which pushes no flow; the player's own is silent.
+    pub(crate) fn auction_fill(&mut self, who: Party, counterparty: Party, leg: &Leg) {
+        self.agents.on_fill(who, leg.pillar, leg.side, leg.size_mm);
+        self.record_trade(
+            who,
+            TradeRecord {
+                t: self.t,
+                instr: leg.instr,
+                side: leg.side,
+                px: leg.px,
+                size_mm: leg.size_mm,
+                counterparty,
+                venue: leg.venue,
+                role: TradeRole::Auction,
+                mid_bp: leg.pre.mid_bp,
+                fair_bp: leg.pre.fair_bp,
+                mid_is_fair: leg.pre.mid_is_fair,
+                order_seq: leg.pre.order_seq,
+                impact_dv01: 0.0,
+            },
+        );
+        if who == Party::Player {
+            self.flows[leg.pillar].silent_trade(leg.side.sign() * leg.size_mm);
         }
     }
 
@@ -612,7 +753,10 @@ impl<S: MarketDataSource> Sim<S> {
             mids.unwrap_or_default().iter().any(|(l, _)| *l == line)
         };
         let run = self.platforms.runs.iter().find(has);
-        let why = || format!("{line} is not on an open platform that you have joined");
+        let why = || {
+            let name = self.line_name(line);
+            format!("{name} is not on an open platform that you have joined")
+        };
         Ok(run.ok_or_else(why)?.spec.id)
     }
 
@@ -629,9 +773,16 @@ impl<S: MarketDataSource> Sim<S> {
             None => self.platform_with(line)?,
         };
         let k = self.open_run(me, id)?;
-        if self.limits.stopped_out() {
-            let PlatformLine::Outright(instr) = line else {
-                // A partial fill rounds its short leg, which may then be past flat.
+        if let PlatformLine::Bond(bond, book) = line {
+            self.check_bond_interest(bond, book, side, size_mm, id)?;
+        } else if let PlatformLine::Switch(s) = line {
+            self.check_switch_interest(s, side, size_mm, id)?;
+        } else if line.is_rate() {
+            self.check_rate_interest(line, side, size_mm, id)?;
+        } else if self.limits.stopped_out() {
+            // A partial fill rounds its short leg, which may then be past flat.
+            let (PlatformLine::Outright(instr), false) = (line, line.instruments()[0].is_package())
+            else {
                 return Err("stopped out: outrights only".into());
             };
             let own = self.platforms.runs[k].session.as_ref();

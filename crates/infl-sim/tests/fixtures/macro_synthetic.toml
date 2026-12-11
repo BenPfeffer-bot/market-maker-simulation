@@ -1,0 +1,129 @@
+# A synthetic day of macro prints on top of the 3 March 2026 scenario, for the tests of the header
+# flag `macro` (spec §4, U4-U6). Every figure is made up: consensus levels are round, plausible
+# placeholders, and every actual is drawn per seed (status = "synthetic"), so surprises have mean
+# zero. The day brings its own EA flash (the tests drop scenario.toml's): drawn per seed, it makes
+# the national flashes, drawn given it, unbiased news about it; with the published 1.9 in every
+# seed, a player long the read-across would earn the known outcome. Not a public source; never shipped as a scenario. Importance >= 2 prints sit outside the
+# windows of the day's platforms (07:45, 08:30, 09:30, 10:15, 11:45, 13:30, 14:30, 15:30, 16:30,
+# 17:15, five minutes each).
+
+[[prints]]
+id = "SYN_PMI_FLASH"
+time = "08:00"
+kind = "pmi_composite_flash"
+reference_month = "2026-03"
+consensus = 50.5
+prior = 50.2
+importance = 2
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_EA_PPI"
+time = "09:00"
+kind = "ea_ppi"
+reference_month = "2026-01"
+consensus = 0.3
+prior = 0.4
+importance = 2
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_DE_FLASH"
+time = "10:00"
+kind = "de_hicp_flash"
+reference_month = "2026-02"
+consensus = 2.0
+prior = 2.1
+importance = 2
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_IT_FLASH"
+time = "11:00"
+kind = "it_hicp_flash"
+reference_month = "2026-02"
+consensus = 1.2
+prior = 1.0
+importance = 2
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_WAGES"
+time = "12:30"
+kind = "negotiated_wages"
+reference_month = "2025-12"
+consensus = 3.0
+prior = 3.1
+importance = 2
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_ECB_RATE"
+time = "14:15"
+kind = "ecb_rate"
+reference_month = "2026-03"
+consensus = 0.0
+prior = 0.0
+importance = 3
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_US_CPI_CORE"
+time = "15:00"
+kind = "us_cpi_core"
+reference_month = "2026-02"
+consensus = 0.3
+prior = 0.3
+importance = 2
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_EIA_CRUDE"
+time = "16:00"
+kind = "eia_crude_stocks"
+reference_month = "2026-02"
+consensus = 1.0
+prior = -2.0
+importance = 2
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_ECB_SPEECH"
+time = "17:00"
+kind = "ecb_speech"
+reference_month = "2026-03"
+consensus = 0.0
+prior = 0.0
+importance = 1
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_EA_FLASH"
+time = "11:00"
+kind = "hicp_flash_headline"
+reference_month = "2026-02"
+consensus = 1.7
+prior = 1.7
+importance = 3
+source = "synthetic test fixture"
+status = "synthetic"
+
+[[prints]]
+id = "SYN_EA_FLASH_CORE"
+time = "11:00"
+kind = "hicp_flash_core"
+reference_month = "2026-02"
+consensus = 2.2
+prior = 2.2
+importance = 3
+source = "synthetic test fixture"
+status = "synthetic"

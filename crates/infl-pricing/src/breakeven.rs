@@ -14,6 +14,15 @@ pub fn cash_breakeven(nominal_yield: f64, real_yield: f64) -> f64 {
     nominal_yield - real_yield
 }
 
+/// Fisher-exact breakeven: the inflation rate at which the comparator and the linker return the
+/// same, `(1 + y_nom)/(1 + y_real) − 1`, on the annual yields `cash_breakeven` takes. It is the
+/// simple difference divided by `1 + y_real`: below it when the real yield is positive, above
+/// it when negative (Deacon, Derry and Mirfendereski, *Inflation-indexed Securities*, 2nd ed.,
+/// ch. 5.4).
+pub fn fisher_breakeven(nominal_yield: f64, real_yield: f64) -> f64 {
+    (1.0 + nominal_yield) / (1.0 + real_yield) - 1.0
+}
+
 /// Twice the belly less both wings: positive when the belly is high, like a ZC fly.
 pub fn fly(short: f64, belly: f64, long: f64) -> f64 {
     2.0 * belly - short - long

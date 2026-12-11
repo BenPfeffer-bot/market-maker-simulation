@@ -31,7 +31,7 @@ use crate::session::Session;
 pub struct DeskBook {
     feed: Feed,
     /// `None`: no fixings to carry with, so no carry is shown.
-    carry: Option<CarryBase>,
+    pub carry: Option<CarryBase>,
 }
 
 impl DeskBook {
@@ -217,12 +217,22 @@ impl Snapshot {
             let terms = terms.iter().find(|(of, _)| of == t).map(|(_, c)| *c);
             Box::new(ZcLine::new(*t, book.pv01_table().get(*t), terms))
         };
-        let lines: Vec<Box<dyn Line>> = sim.pillars().iter().map(line).collect();
-        let marks: BTreeMap<LineId, f64> = lines
+        let mut lines: Vec<Box<dyn Line>> = sim.pillars().iter().map(line).collect();
+        let mut marks: BTreeMap<LineId, f64> = lines
             .iter()
             .zip(sim.pillars())
             .map(|(l, t)| (l.id().clone(), mark(*t)))
             .collect();
+        // The FR ZC lines after the pillars; an FR–EA package is booked as its two legs.
+        for t in sim.fr_lines().into_iter().filter_map(|i| match i {
+            Instrument::FrZc(t) => Some(t),
+            _ => None,
+        }) {
+            let fr = Instrument::FrZc(t);
+            let l = ZcLine::french(t, book.pv01_table().of(fr));
+            marks.insert(l.id().clone(), sim.mark_bp(fr));
+            lines.push(Box::new(l));
+        }
         let fills = fills(book.trades(), &s.desk_book().feed);
         let positions = positions(&fills, &lines);
         let origins = origins(&fills, &lines, |id| marks[id]);
@@ -646,13 +656,22 @@ fn risk_tab(ui: &mut Ui, v: &Viewer<'_>, snap: &Snapshot) {
         &pal,
         "THE SAME BOOK IN FORWARDS, EUR for +1 bp of the forward",
     );
-    let curve: Vec<(f64, f64, f64)> = snap
+    // On the HICPxT curve, each FR line's DV01 with the pillar of its tenor (the risk ladder's
+    // buckets count them so too).
+    let at = |y: f64| -> f64 {
+        let same = ladder.iter().filter(|(x, _)| (x - y).abs() < 1e-9);
+        same.map(|(_, d)| d).sum()
+    };
+    let hicp = snap
         .lines
         .iter()
         .zip(&ladder)
-        .map(|(l, (y, d))| (*y, snap.marks[l.id()] / 10_000.0, *d))
+        .take(v.session.sim().pillars().len());
+    let curve: Vec<(f64, f64, f64)> = hicp
+        .map(|(l, (y, _))| (*y, snap.marks[l.id()] / 10_000.0, at(*y)))
         .collect();
-    let spreads = adjacent_spreads(&ladder);
+    let merged: Vec<(f64, f64)> = curve.iter().map(|(y, _, d)| (*y, *d)).collect();
+    let spreads = adjacent_spreads(&merged);
     grid("forwards", 5, &pal).show(ui, |ui| {
         heads(
             ui,
@@ -846,15 +865,10 @@ fn flat(ui: &mut Ui, v: &Viewer<'_>, snap: &Snapshot, pal: &Palette) {
 /// What the screen takes of a position: the others' levels, best first, in bp.
 fn others(s: &Session, p: &Position) -> Vec<(f64, i64)> {
     let side = if p.net_mm > 0 { Side::Buy } else { Side::Sell };
-    let sim = s.sim();
-    let found = sim
-        .pillars()
-        .iter()
-        .position(|t| t.to_string() == p.line.as_str());
-    let Some(i) = found else {
+    let instr = p.line.as_str().parse::<Instrument>().ok();
+    let Some(book) = instr.and_then(|i| crate::lines::swap_book(s, i)) else {
         return Vec::new();
     };
-    let book = sim.order_book(i);
     let mine = s.own_orders(book);
     let levels = s.levels(book, side).into_iter().map(|(px, mm)| {
         let own = mine.iter().filter(|o| o.side == side && o.px == px);

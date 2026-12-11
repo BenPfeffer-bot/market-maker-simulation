@@ -15,9 +15,12 @@ use egui::{
     Align, Align2, Color32, Id, Label, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Ui,
     Vec2, WidgetInfo,
 };
-use infl_core::{PrintKind, SimTime, Tenor};
-use infl_market::MarketParams;
+use infl_core::{MacroPrint, PrintKind, SimTime, Tenor, Window};
+use infl_guide::Did;
+use infl_market::{MarketParams, ReadAcross, print_jump_bp};
 use infl_scenario::calendar::{Entry, EntryKind, MacroCalendar, NaiveDate, Status, day_label};
+use infl_scenario::macro_prints::Status as PrintStatus;
+use infl_scenario::{Scenario, ScheduledPrint};
 
 use super::Viewer;
 use super::link::source_link;
@@ -89,6 +92,9 @@ pub fn macro_(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
 
     let now = v.session.sim().time();
     let day = v.session.scenario().date;
+    // The card of the next print is what the lesson `macro` asks for first.
+    let next = v.session.tutor().guide().day().next_print(now);
+    let mut opened_next = false;
     let cal = v.session.calendar();
     let view = v.session.view();
     if st.tab == Tab::Headlines {
@@ -101,7 +107,7 @@ pub fn macro_(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
                 }
             });
     } else {
-        let today = day_rows(cal, day, &view.calendar, now);
+        let today = day_rows(cal, day, &view.calendar, &v.session.scenario().prints, now);
         let ahead: Vec<Entry> = cal.week_ahead(day).map(|e| e.seen(day, now)).collect();
         let earlier: Vec<Entry> = cal
             .earlier_this_week(day)
@@ -126,7 +132,11 @@ pub fn macro_(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
         if let Some(e) = everything.find(|e| st.card.as_ref() == Some(&key(e))) {
             let tenors = v.session.sim().pillars();
             let kind = print_kind(&view.calendar, e);
-            let lines = card(e, kind, v.session.reference(), tenors, (day, now));
+            let facts = match v.session.sim().macro_on() {
+                true => facts(v.session.scenario(), &view.calendar, e),
+                false => None,
+            };
+            let lines = card(e, kind, facts, v.session.reference(), tenors, (day, now));
             if details_card(ui, e, &lines) {
                 st.card = None;
             }
@@ -191,10 +201,14 @@ pub fn macro_(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
                     );
                     list(ui, &below, (day, now), None, details, &mut clicked);
                 }
-                if clicked.is_some() {
-                    st.card = clicked;
+                if let Some(k) = clicked {
+                    opened_next = k.0 == day && k.1.is_some() && k.1 == next;
+                    st.card = Some(k);
                 }
             });
+    }
+    if opened_next {
+        v.session.with_tutor(|t, view| t.did(Did::NextCard, view));
     }
     ui.data_mut(|d| d.insert_temp(id, st));
 }
@@ -441,7 +455,10 @@ fn effect(kind: Option<PrintKind>, tenors: &[Tenor]) -> String {
     let (s_h, s_c) = match kind {
         Some(PrintKind::HicpFlashHeadline) => (0.1, 0.0),
         Some(PrintKind::HicpFlashCore) => (0.0, 0.1),
-        None => return "in this game: no driver reads it, no direct move of the curve".into(),
+        // Any other kind plays only with `macro` on, and its card is `macro_lines`.
+        Some(_) | None => {
+            return "in this game: no driver reads it, no direct move of the curve".into();
+        }
     };
     let p = MarketParams::default();
     let moves: Vec<String> = tenors
@@ -457,10 +474,104 @@ fn effect(kind: Option<PrintKind>, tenors: &[Tenor]) -> String {
     )
 }
 
+/// What a print's card adds with `macro` on: the window of its second as the sim reads it
+/// ([`Window::by_time`]), and the consensus it is judged against once the prints already out are
+/// read across (the effective consensus of the EA flash headline; the consensus otherwise).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Facts {
+    window: Window,
+    against: f64,
+}
+
+fn facts(scenario: &Scenario, out: &[CalendarRow], e: &Entry) -> Option<Facts> {
+    let id = e.print_id.as_deref()?;
+    let p = scenario.prints.iter().find(|p| p.print.id == id)?;
+    let windows = Window::by_time(scenario.prints.iter().map(|p| (p.time, p.importance)));
+    let window = windows.iter().find(|(t, _)| *t == p.time)?.1;
+    let params = MarketParams::default();
+    let mut read = ReadAcross::default();
+    // Within a second the engine reads national flashes before the EA flash.
+    for c in out
+        .iter()
+        .filter(|c| c.released && c.t <= p.time && c.print.id != id)
+    {
+        read.take(&params, &c.print);
+    }
+    let against = match p.print.kind {
+        PrintKind::HicpFlashHeadline => read.effective_consensus(p.print.consensus),
+        _ => p.print.consensus,
+    };
+    Some(Facts { window, against })
+}
+
+/// `5 min`, `30 s`.
+fn span(ms: i64) -> String {
+    match ms % SimTime::MINUTE {
+        0 => format!("{} min", ms / SimTime::MINUTE),
+        _ => format!("{} s", ms / SimTime::SECOND),
+    }
+}
+
+/// A print's card with `macro` on: its surprise in sd, the move per +1 sd on the 1y and the 10y
+/// as the engine applies it alone ([`print_jump_bp`]), and its window.
+fn macro_lines(e: &Entry, kind: PrintKind, f: Facts) -> Vec<String> {
+    let p = MarketParams::default();
+    let sd = p.macro_prints.sd(kind);
+    let su = kind.units().1;
+    let mut out = Vec::new();
+    if (f.against - e.consensus.unwrap_or(f.against)).abs() > 1e-9 {
+        out.push(format!(
+            "effective consensus {:.2}: the national flashes out are read across, the EA \
+             surprise is the rest",
+            f.against
+        ));
+    }
+    if let Some(a) = e.actual {
+        let s = a - f.against;
+        // As observed: the engine clips z for the jump only.
+        let z = s / sd;
+        out.push(format!("surprise {s:+.2} {su} = {z:+.1} sd"));
+    }
+    let one_sd = MacroPrint {
+        id: String::new(),
+        kind,
+        actual: sd,
+        consensus: 0.0,
+        prior: 0.0,
+    };
+    let shock = ReadAcross::default().take(&p, &one_sd);
+    let per_sd = match shock.brent_pct() {
+        b if b.abs() > 0.0 => format!("Brent {b:+.1}% (the curve then moves by its Brent beta)"),
+        _ => {
+            let bp = |tau| print_jump_bp(&p, &shock, tau);
+            format!("1y {:+.1} bp, 10y {:+.1} bp", bp(1.0), bp(10.0))
+        }
+    };
+    out.push(format!(
+        "in this game, sd of the surprise {sd} {su} (D); move per +1 sd: {per_sd}"
+    ));
+    let w = f.window;
+    let pacer = w.pacer_ms.map_or_else(
+        || "the pacer keeps its speed".into(),
+        |(b, a)| format!("the pacer slows from T-{} to T+{}", span(b), span(a)),
+    );
+    out.push(format!(
+        "window (importance {}): dealers pull their quotes {} before, are back {}-{} s after, \
+         quote wide for {}; {pacer}",
+        w.importance,
+        span(w.pull_ms),
+        w.back_s.0,
+        w.back_s.1,
+        span(w.wide_ms),
+    ));
+    out
+}
+
 /// What the card of an entry says, the source aside.
 fn card(
     e: &Entry,
     kind: Option<PrintKind>,
+    facts: Option<Facts>,
     r: &Reference,
     tenors: &[Tenor],
     (day, now): (NaiveDate, SimTime),
@@ -502,7 +613,8 @@ fn card(
             e.actual
                 .map_or_else(|| "not out".into(), |a| figure(Some(a), &e.unit)),
         ));
-        if let (Some(a), Some(c)) = (e.actual, e.consensus) {
+        // With `macro` on, `macro_lines` gives it in sd.
+        if let (Some(a), Some(c), None) = (e.actual, e.consensus, facts) {
             out.push(format!("surprise {:+.1}", a - c));
         }
     }
@@ -530,8 +642,10 @@ fn card(
             ));
         }
     }
-    if e.kind == EntryKind::Data {
-        out.push(effect(kind, tenors));
+    match (kind, facts) {
+        (Some(kind), Some(f)) => out.extend(macro_lines(e, kind, f)),
+        _ if e.kind == EntryKind::Data => out.push(effect(kind, tenors)),
+        _ => {}
     }
     out
 }
@@ -590,16 +704,22 @@ fn hhmm(t: SimTime) -> String {
 }
 
 /// The scenario day: calendar entries and scheduled prints, each print once. A print
-/// supplies its own figures; its actual shows once the sim has released it.
+/// supplies its own figures; its actual shows once the sim has released it. An entry whose print
+/// the session does not play (a macro print, `macro` off) shows as its own row. A print's importance
+/// is the one its window is set by (`scheduled`), else its calendar entry's, else 3.
 fn day_rows(
     cal: &MacroCalendar,
     day: NaiveDate,
     prints: &[CalendarRow],
+    scheduled: &[ScheduledPrint],
     now: SimTime,
 ) -> Vec<Entry> {
     let mut rows: Vec<Entry> = cal
         .on(day)
-        .filter(|e| e.print_id.is_none())
+        .filter(|e| {
+            let played = |id: &String| prints.iter().any(|c| c.print.id == *id);
+            !e.print_id.as_ref().is_some_and(played)
+        })
         .map(|e| e.seen(day, now))
         .collect();
     for c in prints {
@@ -607,29 +727,48 @@ fn day_rows(
             .entries()
             .iter()
             .find(|e| e.print_id.as_deref() == Some(c.print.id.as_str()));
+        let own = scheduled.iter().find(|p| p.print.id == c.print.id);
+        // A drawn or press print's figures are not the calendar source's: its own provenance.
+        let drawn = own.filter(|p| p.status != PrintStatus::Public);
         let title = match c.print.kind {
             PrintKind::HicpFlashHeadline => "HICP flash y/y",
             PrintKind::HicpFlashCore => "HICP core flash y/y",
+            k => k
+                .label()
+                .strip_prefix(k.region())
+                .map_or(k.label(), str::trim_start),
         };
         rows.push(Entry {
             date: day,
             time: Some(c.t),
-            country: linked.map_or_else(|| "EA".into(), |e| e.country.clone()),
+            country: linked.map_or_else(|| c.print.kind.region().into(), |e| e.country.clone()),
             title: linked.map_or_else(|| title.into(), |e| e.title.clone()),
             kind: EntryKind::Data,
-            importance: linked.map_or(3, |e| e.importance),
+            importance: own
+                .map(|p| p.importance)
+                .or(linked.map(|e| e.importance))
+                .unwrap_or(3),
             consensus: Some(c.print.consensus),
             prior: Some(c.print.prior),
             actual: c.released.then_some(c.print.actual),
-            unit: "%".into(),
+            unit: c.print.kind.units().0.into(),
             issuer: None,
             instruments: None,
             size: None,
             known_on: None,
             print_id: Some(c.print.id.clone()),
             series: linked.and_then(|e| e.series.clone()),
-            source: linked.map_or_else(|| c.print.id.clone(), |e| e.source.clone()),
-            status: linked.map_or(Status::Public, |e| e.status),
+            source: match (drawn, linked, own) {
+                (Some(p), ..) | (None, None, Some(p)) => p.source.clone(),
+                (None, Some(e), _) => e.source.clone(),
+                (None, None, None) => c.print.id.clone(),
+            },
+            status: match (drawn, linked, own.map(|p| p.status)) {
+                (None, Some(e), _) => e.status,
+                (_, _, Some(PrintStatus::Press)) => Status::Press,
+                (_, _, Some(PrintStatus::Synthetic)) => Status::Synthetic,
+                (_, _, Some(PrintStatus::Public) | None) => Status::Public,
+            },
         });
     }
     rows.sort_by_key(|e| (e.time, Reverse(e.importance)));
@@ -745,7 +884,7 @@ status = "public"
     fn a_linked_print_is_shown_once_with_its_own_figures() {
         let cal = MacroCalendar::from_toml(CAL).unwrap();
         let prints = [print("P1", PrintKind::HicpFlashHeadline, false)];
-        let rows = day_rows(&cal, day(), &prints, t("10:30"));
+        let rows = day_rows(&cal, day(), &prints, &[], t("10:30"));
         assert_eq!(titles(&rows), ["Untimed", "Early", "HICP flash y/y (Feb)"]);
         let p = &rows[2];
         assert!((p.consensus.unwrap() - 1.7).abs() < 1e-12);
@@ -758,10 +897,10 @@ status = "public"
     fn a_print_shows_its_actual_once_released_and_not_by_the_clock() {
         let cal = MacroCalendar::from_toml(CAL).unwrap();
         let held = [print("P1", PrintKind::HicpFlashHeadline, false)];
-        let rows = day_rows(&cal, day(), &held, t("11:00"));
+        let rows = day_rows(&cal, day(), &held, &[], t("11:00"));
         assert!(rows[2].actual.is_none());
         let out = [print("P1", PrintKind::HicpFlashHeadline, true)];
-        let rows = day_rows(&cal, day(), &out, t("11:00"));
+        let rows = day_rows(&cal, day(), &out, &[], t("11:00"));
         assert!((rows[2].actual.unwrap() - 1.9).abs() < 1e-12);
     }
 
@@ -771,7 +910,7 @@ status = "public"
             print("P1", PrintKind::HicpFlashHeadline, false),
             print("P2", PrintKind::HicpFlashCore, true),
         ];
-        let rows = day_rows(&MacroCalendar::default(), day(), &prints, t("10:00"));
+        let rows = day_rows(&MacroCalendar::default(), day(), &prints, &[], t("10:00"));
         assert_eq!(titles(&rows), ["HICP flash y/y", "HICP core flash y/y"]);
         for r in &rows {
             assert_eq!((r.country.as_str(), r.importance), ("EA", 3));
@@ -786,7 +925,7 @@ status = "public"
         let cal = MacroCalendar::from_toml(CAL).unwrap();
         let prints = [print("P1", PrintKind::HicpFlashHeadline, false)];
         let next = |now: &str, min: u8| {
-            let mut rows = day_rows(&cal, day(), &prints, t(now));
+            let mut rows = day_rows(&cal, day(), &prints, &[], t(now));
             rows.extend(cal.week_ahead(day()).cloned());
             next_event(&rows, day(), t(now), min).map(|e| e.title.clone())
         };
@@ -802,7 +941,7 @@ status = "public"
         let cal = CAL.replace("10:00", "11:00");
         let cal = MacroCalendar::from_toml(&cal).unwrap();
         let prints = [print("P1", PrintKind::HicpFlashHeadline, false)];
-        let rows = day_rows(&cal, day(), &prints, t("09:00"));
+        let rows = day_rows(&cal, day(), &prints, &[], t("09:00"));
         assert_eq!(titles(&rows), ["Untimed", "HICP flash y/y (Feb)", "Early"]);
     }
 
@@ -830,6 +969,175 @@ status = "public"
         assert_eq!(figure(Some(-0.3), "%"), "-0.3%");
         assert_eq!(figure(Some(50.8), ""), "50.8");
         assert_eq!(figure(None, "%"), "-");
+    }
+
+    /// The day row of a released print of `kind`, `actual` against `consensus`.
+    fn out(kind: PrintKind, actual: f64, consensus: f64) -> Entry {
+        let mut c = print("M", kind, true);
+        (c.print.actual, c.print.consensus) = (actual, consensus);
+        day_rows(&MacroCalendar::default(), day(), &[c], &[], t("11:00")).remove(0)
+    }
+
+    #[test]
+    fn a_macro_print_row_is_in_the_region_of_its_kind() {
+        let row = |kind| {
+            let e = out(kind, 1.0, 1.0);
+            (e.country, e.title)
+        };
+        let want = |c: &str, t: &str| (c.to_owned(), t.to_owned());
+        assert_eq!(row(PrintKind::DeHicpFlash), want("DE", "HICP flash"));
+        assert_eq!(row(PrintKind::ItHicpFlash), want("IT", "HICP flash"));
+        assert_eq!(row(PrintKind::UsCpiCore), want("US", "CPI core m/m"));
+        assert_eq!(
+            row(PrintKind::EiaCrudeStocks),
+            want("US", "EIA crude stocks")
+        );
+        assert_eq!(row(PrintKind::EaPpi), want("EA", "PPI m/m"));
+        assert_eq!(row(PrintKind::EcbRate), want("EA", "ECB rate decision"));
+        assert_eq!(
+            row(PrintKind::HicpFlashHeadline),
+            want("EA", "HICP flash y/y")
+        );
+    }
+
+    #[test]
+    fn a_macro_print_row_has_the_source_and_status_of_its_print() {
+        let c = print("SYN", PrintKind::EiaCrudeStocks, true);
+        let scheduled = ScheduledPrint {
+            time: c.t,
+            reference_month: "2026-02".parse().unwrap(),
+            source: "synthetic test fixture".into(),
+            print: c.print.clone(),
+            importance: 2,
+            status: infl_scenario::macro_prints::Status::Synthetic,
+        };
+        let rows = day_rows(
+            &MacroCalendar::default(),
+            day(),
+            &[c],
+            &[scheduled],
+            t("11:00"),
+        );
+        let e = &rows[0];
+        assert_eq!(
+            (e.source.as_str(), e.status),
+            ("synthetic test fixture", Status::Synthetic)
+        );
+        assert_eq!(e.importance, 2);
+    }
+
+    #[test]
+    fn a_synthetic_print_linked_to_a_public_row_shows_its_own_provenance() {
+        // P1 is linked to the public calendar row of source "x". Played as a synthetic print, its
+        // figures are drawn: the row must say so. Played as the public print (`macro` off, the
+        // scenario's flash), it keeps the calendar's source.
+        let cal = MacroCalendar::from_toml(CAL).unwrap();
+        let c = print("P1", PrintKind::HicpFlashHeadline, true);
+        let own = |status| ScheduledPrint {
+            time: c.t,
+            reference_month: "2026-02".parse().unwrap(),
+            source: "synthetic test fixture".into(),
+            print: c.print.clone(),
+            importance: 3,
+            status,
+        };
+        let row = |status| {
+            let rows = day_rows(
+                &cal,
+                day(),
+                std::slice::from_ref(&c),
+                &[own(status)],
+                t("11:00"),
+            );
+            let e = rows
+                .into_iter()
+                .find(|e| e.print_id.as_deref() == Some("P1"));
+            e.map(|e| (e.source, e.status)).unwrap()
+        };
+        assert_eq!(
+            row(PrintStatus::Synthetic),
+            ("synthetic test fixture".into(), Status::Synthetic)
+        );
+        assert_eq!(row(PrintStatus::Public), ("x".into(), Status::Public));
+    }
+
+    #[test]
+    fn golden_macro_card_lines() {
+        // Negotiated wages 2.9 vs 2.6: +0.30 pp over sd 0.3 = +1.0 sd. L(tau) = 0.6 e^(-tau/8) + 0.1:
+        // 1y 0.6 x 0.882497 + 0.1 = 0.63, 10y 0.6 x 0.286505 + 0.1 = 0.27. Importance 2: pull
+        // 20 s, back 3-20 s, wide 2 min, pacer T-2 min to T+3 min.
+        let f = Facts {
+            window: Window::of(2),
+            against: 2.6,
+        };
+        let wages = macro_lines(
+            &out(PrintKind::NegotiatedWages, 2.9, 2.6),
+            PrintKind::NegotiatedWages,
+            f,
+        );
+        assert_eq!(
+            wages,
+            [
+                "surprise +0.30 pp = +1.0 sd",
+                "in this game, sd of the surprise 0.3 pp (D); move per +1 sd: 1y +0.6 bp, 10y +0.3 bp",
+                "window (importance 2): dealers pull their quotes 20 s before, are back 3-20 s \
+                 after, quote wide for 2 min; the pacer slows from T-2 min to T+3 min",
+            ]
+        );
+        // EA flash 1.9 vs 1.7 after an IT flash 0.6 above its consensus: effective consensus
+        // 1.7 + 0.229 x 0.6 = 1.8374, surprise +0.0626 pp = +0.6 sd of 0.1. Per sd: 100 x 0.7 x
+        // 0.1 / tau, 7.0 bp at 1y, 0.7 at 10y. Importance 3, today's flash window.
+        let f = Facts {
+            window: Window::FLASH,
+            against: 1.8374,
+        };
+        let ea = macro_lines(
+            &out(PrintKind::HicpFlashHeadline, 1.9, 1.7),
+            PrintKind::HicpFlashHeadline,
+            f,
+        );
+        assert_eq!(
+            ea,
+            [
+                "effective consensus 1.84: the national flashes out are read across, the EA \
+                 surprise is the rest",
+                "surprise +0.06 pp = +0.6 sd",
+                "in this game, sd of the surprise 0.1 pp (D); move per +1 sd: 1y +7.0 bp, 10y +0.7 bp",
+                "window (importance 3): dealers pull their quotes 1 min before, are back 5-60 s \
+                 after, quote wide for 5 min; the pacer slows from T-5 min to T+10 min",
+            ]
+        );
+        // EIA crude stocks, not out yet: Brent -0.4 % per sd of 3 mb; importance 1, no slowdown.
+        let mut eia = out(PrintKind::EiaCrudeStocks, 7.0, 1.0);
+        eia.actual = None;
+        let f = Facts {
+            window: Window::of(1),
+            against: 1.0,
+        };
+        let eia = macro_lines(&eia, PrintKind::EiaCrudeStocks, f);
+        assert_eq!(
+            eia[0],
+            "in this game, sd of the surprise 3 mb (D); move per +1 sd: Brent -0.4% (the curve \
+             then moves by its Brent beta)"
+        );
+        assert!(
+            eia[1].ends_with("quote wide for 30 s; the pacer keeps its speed"),
+            "{}",
+            eia[1]
+        );
+        assert_eq!(out(PrintKind::EiaCrudeStocks, 7.0, 1.0).unit, "mb");
+        assert_eq!(out(PrintKind::HicpFlashHeadline, 1.9, 1.7).unit, "%");
+    }
+
+    #[test]
+    fn the_card_shows_the_observed_surprise_in_sd() {
+        // PPI 3.3 vs 0.3: +3.00 pp over sd 0.5 = +6.0 sd; the engine caps z at 4 for the jump only.
+        let f = Facts {
+            window: Window::of(2),
+            against: 0.3,
+        };
+        let ppi = macro_lines(&out(PrintKind::EaPpi, 3.3, 0.3), PrintKind::EaPpi, f);
+        assert_eq!(ppi[0], "surprise +3.00 pp = +6.0 sd");
     }
 
     // 100 x 0.7 x 0.1 / tau: 7.0 bp at 1y, 1.4 at 5y, 0.7 at 10y. Core: 12 e^(-tau/5) x 0.1:

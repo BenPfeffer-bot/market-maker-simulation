@@ -13,13 +13,13 @@
 use std::collections::BTreeMap;
 
 use infl_core::{Bp8, Instrument, PLATFORM_MIN_MM, Party, PlatformLine, Side, SimTime, Tenor};
-use rand::Rng;
+use rand::RngExt;
 use rand_chacha::ChaCha8Rng;
 
 use crate::params::{
     AUCTION_MAX_MM, AUCTION_POST_DELAY_S, AUCTION_REPOST_MS, AUCTION_THRESHOLD_MM, AUCTION_THROUGH,
     AUCTION_WITHDRAW_PROB_PER_S, AXE_ANSWER_S, PLATFORM_CURIOUS_DARK, PLATFORM_CURIOUS_FLASH,
-    PLATFORM_JOIN_NEED, VOICE_MIN_EDGE, idb_clip_mm, idb_width_bp, spread_width_bp,
+    PLATFORM_JOIN_NEED, VOICE_MIN_EDGE, fly_width_bp, idb_clip_mm, idb_width_bp, spread_width_bp,
 };
 use crate::{Action, Top};
 
@@ -73,11 +73,39 @@ pub struct PlatformDesk<'a> {
     pub worth_bp: &'a [[f64; 2]],
     /// The most it posts on a line, EUR mm.
     pub max_mm: i64,
+    /// The lines off the EA pillars it holds and sees (the FR lines).
+    pub others: &'a [OtherLine],
+}
+
+/// A line off the EA pillars as a dealer holds and sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OtherLine {
+    pub line: PlatformLine,
+    pub inventory_mm: i64,
+    /// Its view, bp.
+    pub own_bp: f64,
+    /// The mid of the screen, bp.
+    pub mid_bp: Option<f64>,
+    /// Half the usual width of the screen, bp.
+    pub half_width_bp: f64,
+    /// Its price is a yield, which its buyer wants high: a linker's.
+    pub in_yield: bool,
+}
+
+impl OtherLine {
+    fn price_sign(&self) -> f64 {
+        if self.in_yield { -1.0 } else { 1.0 }
+    }
 }
 
 impl PlatformDesk<'_> {
     fn pillar(&self, instr: Instrument) -> Option<usize> {
-        self.pillars.iter().position(|t| *t == instr.tenor())
+        let hicp = instr.is_hicp();
+        hicp.then(|| self.pillars.iter().position(|t| *t == instr.tenor()))?
+    }
+
+    fn other(&self, line: PlatformLine) -> Option<&OtherLine> {
+        self.others.iter().find(|o| o.line == line)
     }
 
     /// What would cut its inventory on `line`: side, and how much at most.
@@ -85,6 +113,17 @@ impl PlatformDesk<'_> {
         let held = |i| Some(self.inventory_mm[self.pillar(i)?]);
         let side = |mm: i64| if mm > 0 { Side::Sell } else { Side::Buy };
         let (side, mm) = match line {
+            _ if self.other(line).is_some() => {
+                let mm = self.other(line)?.inventory_mm;
+                (side(mm), mm.abs())
+            }
+            // Not among the bonds or rate lines it quotes.
+            PlatformLine::Bond(..)
+            | PlatformLine::Fixing(_)
+            | PlatformLine::Roll(_)
+            | PlatformLine::Switch(_) => {
+                return None;
+            }
             PlatformLine::Outright(i) => {
                 let mm = held(i)?;
                 (side(mm), mm.abs())
@@ -101,6 +140,21 @@ impl PlatformDesk<'_> {
                 };
                 (side(long), mm)
             }
+            PlatformLine::Fly(f) => {
+                let [short, belly, long] = f.instruments();
+                let (s, b, l) = (held(short)?, held(belly)?, held(long)?);
+                let pv01 = |i| Some(self.pv01[self.pillar(i)?]);
+                // The belly a wing held covers: each wing carries half the belly's DV01.
+                let cover =
+                    |w, mm: i64| Some((mm.abs() as f64 * 2.0 * pv01(w)? / pv01(belly)?) as i64);
+                // All three shrink: both wings held against the belly.
+                let mm = if s * b < 0 && l * b < 0 {
+                    b.abs().min(cover(short, s)?).min(cover(long, l)?)
+                } else {
+                    0
+                };
+                (side(b), mm)
+            }
         };
         (mm > 0).then_some((side, mm))
     }
@@ -114,7 +168,16 @@ impl PlatformDesk<'_> {
             let mid = mid.map(|(b, o)| (b.0.as_bp() + o.0.as_bp()) / 2.0);
             Some((self.own_bp[k], mid))
         };
+        if let Some(o) = self.other(line) {
+            // In a price its buyer wants low, as the others.
+            let s = o.price_sign();
+            return Some((s * o.own_bp, o.mid_bp.map(|m| s * m), o.half_width_bp));
+        }
         match line {
+            PlatformLine::Bond(..)
+            | PlatformLine::Fixing(_)
+            | PlatformLine::Roll(_)
+            | PlatformLine::Switch(_) => None,
             PlatformLine::Outright(i) => {
                 let (own, mid) = at(i)?;
                 Some((own, mid, idb_width_bp(i.tenor().n_years()) / 2.0))
@@ -124,6 +187,13 @@ impl PlatformDesk<'_> {
                 let mid = long.1.zip(short.1).map(|(l, s)| l - s);
                 let width = spread_width_bp(s.short().n_years(), s.long().n_years());
                 Some((long.0 - short.0, mid, width / 2.0))
+            }
+            PlatformLine::Fly(f) => {
+                let [short, belly, long] = f.instruments().map(at);
+                let (s, b, l) = (short?, belly?, long?);
+                let mid = s.1.zip(b.1).zip(l.1).map(|((s, b), l)| 2.0 * b - s - l);
+                let [ys, yb, yl] = [f.short(), f.belly(), f.long()].map(Tenor::n_years);
+                Some((2.0 * b.0 - s.0 - l.0, mid, fly_width_bp(ys, yb, yl) / 2.0))
             }
         }
     }
@@ -226,7 +296,8 @@ impl PlatformTrader {
         let Some((own_bp, screen, half)) = desk.levels(l.line) else {
             return;
         };
-        let mid = l.mid.as_bp();
+        let sign = desk.other(l.line).map_or(1.0, OtherLine::price_sign);
+        let mid = sign * l.mid.as_bp();
         // The market fell: a buyer at the frozen mid overpays.
         let hurts = |side: Side| screen.is_some_and(|s| side.sign() as f64 * (mid - s) > half);
         let need = desk.need(l.line);
@@ -345,6 +416,7 @@ impl Default for PlatformDesk<'_> {
             own_bp: &[],
             worth_bp: &[],
             max_mm: AUCTION_MAX_MM,
+            others: &[],
         }
     }
 }
@@ -356,27 +428,29 @@ mod tests {
 
     const ME: Party = Party::Dealer(1);
 
-    fn pillars() -> [Tenor; 2] {
-        [5, 10].map(|y| Tenor::years(y).unwrap())
-    }
-
-    /// 5y at 200, 10y at 210, half-widths of 0.5 bp.
+    /// 5y at 200, 10y at 210, 30y at 230, half-widths of 0.5 bp; the first `inventory.len()`.
     struct Room {
-        pillars: [Tenor; 2],
-        inventory: [i64; 2],
-        own: [f64; 2],
-        best: [(Top, Top); 2],
-        worth: [[f64; 2]; 2],
+        pillars: Vec<Tenor>,
+        inventory: Vec<i64>,
+        own: Vec<f64>,
+        best: Vec<(Top, Top)>,
+        worth: Vec<[f64; 2]>,
+        pv01: Vec<f64>,
     }
 
-    fn room(inventory: [i64; 2]) -> Room {
+    fn room<const N: usize>(inventory: [i64; N]) -> Room {
         let top = |bp: i64| (Some((Bp8(bp * 8 - 4), 25)), Some((Bp8(bp * 8 + 4), 25)));
+        let (years, bp, pv01) = ([5, 10, 30], [200, 210, 230], [480.0, 920.0, 2400.0]);
         Room {
-            pillars: pillars(),
-            inventory,
-            own: [200.0, 210.0],
-            best: [top(200), top(210)],
-            worth: [[200.0; 2], [210.0; 2]],
+            pillars: years[..N]
+                .iter()
+                .map(|y| Tenor::years(*y).unwrap())
+                .collect(),
+            inventory: inventory.to_vec(),
+            own: bp[..N].iter().map(|b| *b as f64).collect(),
+            best: bp[..N].iter().map(|b| top(*b)).collect(),
+            worth: bp[..N].iter().map(|b| [*b as f64; 2]).collect(),
+            pv01: pv01[..N].to_vec(),
         }
     }
 
@@ -385,7 +459,7 @@ mod tests {
             PlatformDesk {
                 t: SimTime(t_s * 1000),
                 pillars: &self.pillars,
-                pv01: &[480.0, 920.0],
+                pv01: &self.pv01,
                 best: &self.best,
                 inventory_mm: &self.inventory,
                 own_bp: &self.own,
@@ -453,6 +527,86 @@ mod tests {
         assert_eq!(posts(&room([-100, 40]), &spread), Some((Side::Sell, 40)));
         assert_eq!(posts(&room([50, -40]), &spread), Some((Side::Buy, 26)));
         assert_eq!(posts(&room([100, 40]), &spread), None, "same side");
+    }
+
+    /// 5s10s30s at 2 × 210 − 200 − 230 = −10 bp. Each wing carries half the belly's DV01: 30mm of
+    /// 5y covers 30 × 2 × 480 / 920 = 31.3mm of 10y, 40mm of 30y covers 40 × 2 × 2400 / 920 =
+    /// 208.7mm, so 40mm of 10y held against both is cut by 31mm.
+    #[test]
+    fn golden_a_fly_cuts_its_three_legs() {
+        let fly = window("5s10s30s", -80, false);
+        assert_eq!(posts(&room([-30, 40, -40]), &fly), Some((Side::Sell, 31)));
+        assert_eq!(posts(&room([30, -40, 40]), &fly), Some((Side::Buy, 31)));
+        assert_eq!(
+            posts(&room([30, 40, -40]), &fly),
+            None,
+            "a wing on the same side"
+        );
+        assert_eq!(
+            posts(&room([-20, 40, -40]), &fly),
+            None,
+            "not above the threshold"
+        );
+    }
+
+    /// An FR line is cut from its own inventory, never from the EA pillar of its tenor.
+    #[test]
+    fn an_fr_line_is_cut_from_its_own_inventory() {
+        let fr = |inventory_mm| OtherLine {
+            line: line("fr10y"),
+            inventory_mm,
+            own_bp: 230.0,
+            mid_bp: Some(230.0),
+            half_width_bp: 0.75,
+            in_yield: false,
+        };
+        let window = window("fr10y", 1840, false);
+        let r = room([0, 300]);
+        let post = |o: OtherLine| {
+            let others = [o];
+            let desk = PlatformDesk {
+                others: &others,
+                ..r.desk(400)
+            };
+            let mut out = Vec::new();
+            trader(1).on_step(&desk, std::slice::from_ref(&window), &mut out);
+            out.iter().find_map(|a| match a {
+                Action::PlatformInterest { side, size_mm, .. } => Some((*side, *size_mm)),
+                _ => None,
+            })
+        };
+        assert_eq!(post(fr(-30)), Some((Side::Buy, 30)));
+        assert_eq!(post(fr(0)), None, "300mm of EA 10y is not FR");
+    }
+
+    /// A linker held long is sold: frozen 1 bp of yield under its view the bond is dear, a good
+    /// sale; 1 bp over it is cheap, through its view.
+    #[test]
+    fn a_linker_is_judged_in_yield() {
+        let r = room([0, 0]);
+        let post = |frozen_bp8: i64| {
+            let others = [OtherLine {
+                line: line("bond#3"),
+                inventory_mm: 40,
+                own_bp: 70.0,
+                mid_bp: Some(70.0),
+                half_width_bp: 0.75,
+                in_yield: true,
+            }];
+            let desk = PlatformDesk {
+                others: &others,
+                ..r.desk(400)
+            };
+            let mut out = Vec::new();
+            let w = window("bond#3", frozen_bp8, false);
+            trader(1).on_step(&desk, std::slice::from_ref(&w), &mut out);
+            out.iter().find_map(|a| match a {
+                Action::PlatformInterest { side, size_mm, .. } => Some((*side, *size_mm)),
+                _ => None,
+            })
+        };
+        assert_eq!(post(552), Some((Side::Sell, 40)), "69 bp: dear, it sells");
+        assert_eq!(post(568), None, "71 bp: cheap, through its view");
     }
 
     #[test]

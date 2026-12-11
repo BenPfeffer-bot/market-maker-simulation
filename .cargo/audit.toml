@@ -1,0 +1,8 @@
+# Read by `cargo audit` from the repository root (CI job "advisories (not blocking)").
+[advisories]
+ignore = [
+    # chrono unmaintained, no fixed release; used only for calendar date arithmetic. Revisit when a maintained fork or successor is published, or by 2027-06-01.
+    "RUSTSEC-2026-0543",
+    # paste unmaintained, no fixed release; compile-time proc-macro pulled in by egui_dock only. Revisit when egui_dock drops it, at each egui_dock bump.
+    "RUSTSEC-2024-0436",
+]

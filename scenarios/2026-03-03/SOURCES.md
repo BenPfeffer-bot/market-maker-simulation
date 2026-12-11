@@ -31,7 +31,8 @@ fiscaldata and federalreserve.gov have none). Two sources were replaced that day
   Destatis, ECB account and speeches: no time confirmed, so none shown.
 - **Figures**: priors are the values published in the earlier release (`known_on`). Finals use the flash as
   prior. The only actual is Italy's flash HICP of 3 March (1.6%, prior 1.0%), which the panel hides until 11:00. The EA flash
-  comes from `scenario.toml` (`print_id`). **No consensus**: none found in a public, reusable source.
+  comes from `scenario.toml` (`print_id`). **No consensus**: none found in a public, reusable source (searched again for
+  the IT flash on 2026-12-07, section "Macro prints").
 - **Auctions**: lines and sizes only with the day they were published. Finanzagentur sizes are the outlook of 18 Dec 2025
   (reproduction permitted with source); the Spanish date of 5 March is in the Banco de España's
   calendar of 15 January; its lines are not shown (source withdrawn). US lines of 10-12 March were announced on 5 March, so their details
@@ -134,3 +135,49 @@ after some requests: no more were sent, so PPI and the older releases of these t
 
 Conventions are those documented in the code with their sources; fixings as in `data/fixings/SOURCES.md`. The links of the sheets (Eurostat's
 HICP pages, the ECB's TARGET page) were opened on 2026-11-25.
+
+## FRCPI market (`frcpi.toml`, M8, header flag `frcpi`)
+
+| Figure | Source | Status |
+|---|---|---|
+| FRCPIxT fixings | `data/fixings/frcpixt_fr_i15.csv`, INSEE BDM series `001763852` (see `data/fixings/SOURCES.md`); months known from the 1st of M+2 | public |
+| Lag and interpolation of FR swaps | 3 months, daily interpolated as the OATi (AFT, OATi overview; GlobalCapital, *The Inflation Derivative Toolbox – Part I*). PLAN.md Q7, (D) | public practice, to confirm |
+| Opening FR–EA ZC spread by tenor | synthetic: the points of `frcpi_spread` in `bonds.toml` (made up, round numbers), so that the swaps and the OATi read one FR curve; checked against the committed fixings below | synthetic |
+| Latent FR–EA spread: half-life 5 days, 1.5 bp/√day | placeholders | synthetic |
+| Listed tenors 2y 5y 10y 15y 20y 30y | placeholder | synthetic |
+
+Calibration of the FR–EA spread (Python on the two committed fixings files, annualised
+FRCPIxT minus HICPxT inflation): 2025-01 to 2026-01 −137 bp; 2024-01 to 2026-01 −109 bp a year;
+2015-12 to 2025-12 −76 bp a year; 2010-12 to 2025-12 −58 bp a year. FR inflation was held down
+in 2025 by the cut in regulated electricity prices, which a one-year swap would not price in
+full again. The front end of the shipped curve (−80 bp at 1y, −50 bp at 2y) sits inside the
+realised gaps; its long end (−12 bp at 10y, −5 bp at 30y) is much tighter than the 15-year
+realised gap of −58 bp a year, which would argue for −25 to −30 bp. It is kept equal to
+`bonds.toml` so that one FR curve prices the swaps and the OATi; both are to be settled with the
+desk at once (D). No FR swap quote was read. FR ZC levels are the EA curve of `scenario.toml`
+plus this spread, e.g. 10y 2.09% − 0.12% = 1.97%.
+
+## Macro prints (`macro.toml`, header flag `macro`)
+
+Collected on 2026-12-07. One row per print; the EA flash headline and core stay in `scenario.toml`
+(first table). **No macro print this day**: `macro.toml` is empty.
+
+| Release (calendar) | Figures | Figure source | Consensus | Status |
+|---|---|---|---|---|
+| IT HICP flash y/y (Feb), 11:00 | actual 1.6%, prior 1.0% (calendar row, unchanged) | Istat, *Consumer prices, February 2026, provisional data*, 3 Mar 2026 (`istat.it/en/press-release/consumer-prices-february-2026/`) | **none citable**, so it is not a print | calendar row |
+
+Why there is no consensus for the IT flash, by the rule of "Removed on 2026-11-25" (a figure is cited
+only from a page whose robots.txt and terms allow AI agents; rules checked 2026-12-07):
+
+- Pages that report one, all left out: investingLive and TradingView (Reuters copy) disallow AI
+  crawlers; Reuters forbids automated collection; VT Markets answers with a bot challenge, so its rules
+  are unknown; Econoday (CME Group) forbids automated access.
+- MNI's *Eurozone Inflation Preview* of 26 Feb 2026 lists three named forecasts for Italy and no
+  consensus; it is a PDF on `media.marketnews.com`, whose robots.txt is refused (rules unknown), and
+  MNI's own robots.txt disallows PDFs. Not used, not even as the mean of the three.
+- Italian press with permissive robots.txt (LaPresse, Agrapress) reports the figure without the
+  expectation; Il Sole 24 Ore, Milano Finanza and ANSA disallow AI crawlers.
+
+Other releases of the day are auctions and the OBR forecast, which no print kind covers. The national
+flashes of DE, FR, ES fell on 27 February, before the session. The read-across coefficients for later
+days come from `data/calibration/` (Eurostat), method in its `SOURCES.md`.

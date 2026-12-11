@@ -249,12 +249,33 @@ impl Eye {
                 };
                 let leg = |(instr, side): (Instrument, Side), mm| Leg { instr, side, mm };
                 let legs = match (line, legs) {
+                    // As on their own screens, the FR lines and the bonds are not followed.
+                    (PlatformLine::Outright(i), _) if !i.is_hicp() => return None,
+                    (
+                        PlatformLine::Bond(..)
+                        | PlatformLine::Fixing(_)
+                        | PlatformLine::Roll(_)
+                        | PlatformLine::Switch(_),
+                        _,
+                    ) => {
+                        return None;
+                    }
                     (PlatformLine::Outright(i), _) => vec![leg((*i, side), *size_mm)],
                     (PlatformLine::Spread(_), None) => return None,
                     (PlatformLine::Spread(s), Some(l)) => {
                         let [short, long] = s.legs(side);
                         vec![leg(short, l.short_mm), leg(long, *size_mm)]
                     }
+                    (PlatformLine::Fly(f), Some(l)) => {
+                        let long_mm = l.fly.map(|b| b.long_mm)?;
+                        let [short, belly, long] = f.legs(side);
+                        vec![
+                            leg(short, l.short_mm),
+                            leg(belly, *size_mm),
+                            leg(long, long_mm),
+                        ]
+                    }
+                    (PlatformLine::Fly(_), None) => return None,
                 };
                 Some(Seen::Own {
                     trade_id: *trade_id,
@@ -684,6 +705,7 @@ mod tests {
                 short_mm: 19,
                 short_px: Bp8(1600),
                 long_px: Bp8(1608),
+                fly: None,
             };
             assert_eq!(
                 see(&trade("5s10s", ME, other, Some(package))),

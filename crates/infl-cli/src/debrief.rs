@@ -8,12 +8,16 @@ use infl_core::{Bp8, CheckEnd, Party, Side};
 use infl_risk::{BUCKETS, HORIZONS, PnlSplit, TradeRole};
 use infl_scenario::Scenario;
 use infl_sim::debrief::{
-    BrokerLine, CompositeRow, Debrief, FlowOutcome, FlowRow, LimitsReport, Markouts, Product,
-    TradeLine, humanise, limit_name,
+    BrokerLine, CompositeRow, Debrief, FlowOutcome, FlowRow, LimitsReport, MOVES_TITLE, Markouts,
+    Product, TradeLine, humanise, limit_name,
 };
 use infl_sim::{Inputs, diverged, player_commands};
 
 use crate::{AnyResult, eur};
+
+/// Above the index prints against the opening curve.
+const PRINTS_TITLE: &str =
+    "PRICED AT THE OPEN VS THE PRINTS: the breakeven is a price, not a forecast";
 
 /// Largest gap between a sum of components and the PnL, EUR.
 const SUM_TOLERANCE: f64 = 1e-6;
@@ -31,21 +35,43 @@ pub struct View {
     pub legs: bool,
 }
 
-pub fn debrief(path: &Path, dir: &Path, fixings: &Path, view: &View) -> AnyResult<()> {
-    let (scenario, seed, d, banks) = load(path, dir, fixings)?;
+pub fn debrief(
+    path: &Path,
+    dir: &Path,
+    fixings: &Path,
+    fr_fixings: &Path,
+    view: &View,
+) -> AnyResult<()> {
+    let Loaded {
+        scenario,
+        seed,
+        debrief: d,
+        banks,
+        bot,
+    } = load(path, dir, fixings, fr_fixings)?;
     check_sum(&d)?;
+    if let Some(bot) = bot {
+        print(&format!("played by {bot}\n"))?;
+    }
     if let Some(banks) = banks {
         print(&format!("banks: {banks}\n"))?;
     }
     print(&render(&scenario, seed, &d, view))
 }
 
+/// A journal re-run, with what its header says of who played.
+struct Loaded {
+    scenario: Scenario,
+    seed: u64,
+    debrief: Debrief,
+    /// The banks' legend, with named banks.
+    banks: Option<String>,
+    /// The bot that played (`bot:<strategy>`), if one did.
+    bot: Option<String>,
+}
+
 /// Re-runs a complete journal; refused unless the re-run is identical to it.
-fn load(
-    path: &Path,
-    dir: &Path,
-    fixings: &Path,
-) -> AnyResult<(Scenario, u64, Debrief, Option<String>)> {
+fn load(path: &Path, dir: &Path, fixings: &Path, fr_fixings: &Path) -> AnyResult<Loaded> {
     let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let j = infl_journal::read_complete(path).map_err(|e| at(&e))?;
     let end_t = j.trailer.as_ref().ok_or_else(|| at(&"no trailer"))?.end_t;
@@ -55,6 +81,16 @@ fn load(
         .and_then(|i| i.with_policies(dir, j.header.policies))
         .and_then(|i| i.with_hours(j.header.game.from, j.header.game.to))
         .and_then(|i| i.with_platforms(dir, j.header.platforms))
+        .and_then(|i| i.with_frcpi(dir, fr_fixings, j.header.frcpi))
+        .and_then(|i| i.with_bonds(dir, fixings, fr_fixings, j.header.bonds))
+        .and_then(|i| i.with_nominals(j.header.nominals))
+        .and_then(|i| i.with_iotas(j.header.iotas))
+        .and_then(|i| i.with_switches(j.header.switches))
+        .map(|i| {
+            i.with_fixing_swaps(j.header.fixings)
+                .with_rolls(j.header.rolls)
+        })
+        .and_then(|i| i.with_macro(dir, j.header.macro_prints))
         .map_err(|e| at(&e))?;
     let why = diverged(j.header.inputs.as_deref(), inputs.fingerprint());
     let (scenario, seed, sim) = inputs
@@ -62,6 +98,7 @@ fn load(
         .map_err(|e| at(&format!("{e}: {why}")))?;
     let sim = sim
         .with_spreads(j.header.spreads)
+        .with_flies(j.header.flies)
         .with_brokers(j.header.brokers)
         .with_colour(j.header.colour)
         .with_quotes(j.header.quotes);
@@ -78,7 +115,15 @@ fn load(
         ))
         .into());
     }
-    Ok((scenario, seed, d, banks))
+    // A bot names itself `bot:<strategy>` (`infl-cli bot`); a player's name is not shown.
+    let bot = j.header.game.player.filter(|p| p.starts_with("bot:"));
+    Ok(Loaded {
+        scenario,
+        seed,
+        debrief: d,
+        banks,
+        bot,
+    })
 }
 
 /// The attribution, and each way of slicing it, must sum to the PnL.
@@ -95,12 +140,12 @@ fn check_sum(d: &Debrief) -> Result<(), String> {
     ] {
         let sum: f64 = sum;
         // A NaN fails too.
-        if (sum - d.pnl).abs() <= SUM_TOLERANCE {
+        if (sum - d.swap_pnl()).abs() <= SUM_TOLERANCE {
             continue;
         }
         return Err(format!(
-            "the attribution {name} sums to {sum} EUR, the PnL is {}",
-            d.pnl
+            "the attribution {name} sums to {sum} EUR, the PnL of the swaps is {}",
+            d.swap_pnl()
         ));
     }
     Ok(())
@@ -125,10 +170,24 @@ fn render(s: &Scenario, seed: u64, d: &Debrief, view: &View) -> String {
     };
     line(&mut out, format!("{} — {}  (seed {seed})", s.id, s.title));
     line(&mut out, format!("session stopped at {stop}"));
+    // With bonds, the exit PnL is still of the swaps alone (`Sim::player_exit_pnl`).
+    let (mut bonds, exit) = match d.bond_pnl {
+        Some(b) => (format!(", bonds {}", eur(b)), "swaps only: touch"),
+        None => (String::new(), "touch"),
+    };
+    // The fixings and the rolls are outside the attribution too, as the bonds.
+    if let Some(r) = d.rate_pnl {
+        bonds += &format!(", fixings and rolls {}", eur(r));
+    }
+    let exit = if d.rate_pnl.is_some() {
+        "swaps only: touch"
+    } else {
+        exit
+    };
     line(
         &mut out,
         format!(
-            "{}, PnL {} marked at {}, exit PnL {} (touch, less own impact)",
+            "{}, PnL {} marked at {}{bonds}, exit PnL {} ({exit}, less own impact)",
             d.counts(),
             eur(d.pnl),
             if quotes.is_empty() {
@@ -151,6 +210,20 @@ fn render(s: &Scenario, seed: u64, d: &Debrief, view: &View) -> String {
         ),
     );
     line(&mut out, String::new());
+    if !d.prints.is_empty() {
+        line(&mut out, PRINTS_TITLE.into());
+        for p in &d.prints {
+            line(&mut out, p.text());
+        }
+        line(&mut out, String::new());
+    }
+    if !d.moves.is_empty() {
+        line(&mut out, MOVES_TITLE.into());
+        for m in &d.moves {
+            line(&mut out, m.text());
+        }
+        line(&mut out, String::new());
+    }
     let by_instr: Vec<_> = d
         .attribution
         .by_instr
@@ -767,6 +840,23 @@ mod tests {
         );
         // Not stuck to the next block.
         assert!(out.contains("\n\nTRADES"), "{out}");
+    }
+
+    #[test]
+    fn each_print_is_told_against_the_open_with_the_shared_line() {
+        let mut d = idle();
+        assert!(!render(&scenario(), 42, &d, &view()).contains(PRINTS_TITLE));
+        let print = infl_sim::debrief::PricedPrint {
+            t: SimTime::from_hms(11, 0, 0),
+            month: "2026-02".parse().unwrap(),
+            year_ago: 126.65,
+            priced_index: 128.68,
+            printed: 0.019,
+            synthetic: false,
+        };
+        d.prints = vec![print.clone()];
+        let out = render(&scenario(), 42, &d, &view());
+        assert_eq!(block(&out, PRINTS_TITLE)[1], print.text(), "{out}");
     }
 
     #[test]

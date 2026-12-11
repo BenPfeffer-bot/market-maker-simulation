@@ -185,6 +185,11 @@ fn link(flow: &mut RevealedFlow, after: &[EventRecord], rfqs: &BTreeMap<u64, Rfq
         let what = match *line {
             PlatformLine::Outright(i) => i.into(),
             PlatformLine::Spread(s) => Product::Spread(s),
+            PlatformLine::Fly(f) => Product::Fly(f),
+            PlatformLine::Bond(b, _) => Instrument::Bond(b).into(),
+            // shortcut: a fixing, a roll or a bond switch is no product of the reveal; add one
+            // when it explains them.
+            PlatformLine::Fixing(_) | PlatformLine::Roll(_) | PlatformLine::Switch(_) => return,
         };
         flow.order = Some((what, *side, *size_mm));
         flow.outcome = platform_fills(*platform_id, *interest_id, *by, *line, &after[1..]);
@@ -237,7 +242,8 @@ fn link(flow: &mut RevealedFlow, after: &[EventRecord], rfqs: &BTreeMap<u64, Rfq
                 trade_ids,
                 avg_px_bp,
             },
-            Product::Spread(_) => FlowOutcome::Spread {
+            // No client trades a fly: none is revealed (design of M7).
+            Product::Spread(_) | Product::Fly(_) => FlowOutcome::Spread {
                 trade_ids,
                 avg_px_bp,
             },

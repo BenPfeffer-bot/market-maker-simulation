@@ -2,7 +2,6 @@
 
 use egui::{Id, Rect, Ui, WidgetText};
 use egui_dock::{NodePath, TabViewer};
-use infl_core::Instrument;
 use infl_guide::Look;
 use infl_guide::maths::MathsPrefs;
 use infl_sim::debrief::Product;
@@ -17,7 +16,7 @@ use super::news::NewsView;
 use super::sheet::SheetView;
 use super::{
     BrokersView, Ticks, activity, blotter, book, brent, brokers, feed, grid, guide, hod, macro_,
-    market, maths, matrix, news, platforms, pnl, risk, sheet, spreads,
+    market, maths, matrix, news, platforms, pnl, risk, saison, sheet, spreads,
 };
 use crate::brokers::{Question, questions};
 use crate::command_bar::CommandBar;
@@ -57,8 +56,12 @@ pub enum PaneKind {
     News(NewsView),
     Matrix(MatrixView),
     Sheet(SheetView),
-    /// Government bonds, read only.
+    /// Government bonds: with bonds on, the linker and breakeven screens to trade; then the
+    /// read-only sheet.
     Bonds,
+    /// The seasonal factors of the curve, the index carry month by month, raw and adjusted
+    /// breakevens.
+    Seasonality,
 }
 
 impl PaneKind {
@@ -86,6 +89,7 @@ impl PaneKind {
             Self::matrix(),
             Self::sheet(),
             Self::Bonds,
+            Self::Seasonality,
         ]
     }
 
@@ -144,6 +148,7 @@ impl PaneKind {
             Self::Matrix(_) => "MATRIX",
             Self::Sheet(_) => "SHEETS",
             Self::Bonds => "BONDS",
+            Self::Seasonality => "SAISONNALITÉ",
         }
     }
 }
@@ -190,15 +195,18 @@ impl Pane {
     }
 }
 
-/// What an IDB panel shows: an index into `Sim::pillars`, then into the listed spreads.
+/// What an IDB panel shows: an index into the swap lines (the pillars, then the FR lines), then
+/// into the listed spreads and flies.
 pub fn idb_line(s: &Session, index: usize) -> Option<Product> {
     let sim = s.sim();
-    let pillars = sim.pillars();
-    match pillars.get(index) {
-        Some(t) => Some(Instrument::HicpZc(*t).into()),
+    let swaps = crate::lines::swap_lines(s);
+    match swaps.get(index) {
+        Some(i) => Some((*i).into()),
         None => {
-            let spread = sim.spreads().get(index - pillars.len()).copied()?;
-            Some(Product::Spread(spread))
+            let k = index - swaps.len();
+            let spreads = sim.spreads().into_iter().map(Product::Spread);
+            let flies = sim.flies().into_iter().map(Product::Fly);
+            spreads.chain(flies).nth(k)
         }
     }
 }
@@ -274,6 +282,7 @@ impl Viewer<'_> {
             PaneKind::News(view) => news::news(ui, self, view, id),
             PaneKind::Matrix(view) => matrix::matrix(ui, self, view, id),
             PaneKind::Sheet(view) => sheet::sheet(ui, self, view, id),
+            PaneKind::Seasonality => saison::saison(ui, self, id),
         }
     }
 }

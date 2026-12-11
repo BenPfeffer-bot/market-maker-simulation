@@ -103,7 +103,7 @@ fn a_lesson_is_played_with_the_buttons() {
     // A view to open: the panel comes, and the step is done.
     let runs = |h: &Desk| kinds(&h.state().layout()).contains(&"RUNS / CURVE");
     assert!(!runs(&h));
-    click(&mut h, "ouvrir l'écran");
+    click(&mut h, "ouvrir RUNS / CURVE");
     assert!(runs(&h));
     let step = h.state().session.tutor().guide().step().unwrap();
     assert_eq!(step.id, "ecran.mine");
@@ -136,7 +136,7 @@ fn a_lesson_done_is_marked_and_can_be_played_again() {
         click(&mut h, "suite");
     }
     assert!(shows(&h, "étape 4 sur 4"));
-    click(&mut h, "ouvrir le glossaire");
+    click(&mut h, "ouvrir GUIDE");
     assert!(shows(&h, "Leçon terminée : Carry et fixings."));
     assert!(shows(&h, "x Carry et fixings"));
     click(&mut h, "refaire Carry et fixings");

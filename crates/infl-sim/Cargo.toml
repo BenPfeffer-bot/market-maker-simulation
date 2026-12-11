@@ -14,6 +14,7 @@ workspace = true
 infl-core = { workspace = true }
 infl-curves = { workspace = true }
 infl-market = { workspace = true }
+infl-pricing = { workspace = true }
 infl-implied = { workspace = true }
 infl-agents = { workspace = true }
 infl-venue = { workspace = true }
@@ -21,3 +22,6 @@ infl-risk = { workspace = true }
 infl-scenario = { workspace = true }
 infl-data = { workspace = true }
 sha2 = { workspace = true }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+rand_distr = { workspace = true }

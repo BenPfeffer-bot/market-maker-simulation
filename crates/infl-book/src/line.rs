@@ -87,23 +87,36 @@ pub trait Line {
     fn carry(&self, px: f64) -> Option<CarryRoll>;
 }
 
-/// A HICPxT zero-coupon swap, price in bp.
+/// A zero-coupon inflation swap, price in bp: on the HICPxT, or on the FRCPIxT.
 #[derive(Clone, Debug)]
 pub struct ZcLine {
     id: LineId,
+    kind: &'static str,
     tenor: Tenor,
     pv01: f64,
     carry: Option<CarryTerms>,
 }
 
 impl ZcLine {
-    /// `pv01`: EUR per bp per mm, of the day.
+    /// On the HICPxT, named by its tenor (`10y`). `pv01`: EUR per bp per mm, of the day.
     pub fn new(tenor: Tenor, pv01: f64, carry: Option<CarryTerms>) -> Self {
         Self {
             id: LineId::new(tenor.to_string()),
+            kind: "HICPxT ZC",
             tenor,
             pv01,
             carry,
+        }
+    }
+
+    /// On the FRCPIxT, named as the command bar names it (`fr10y`); no carry is computed on it.
+    pub fn french(tenor: Tenor, pv01: f64) -> Self {
+        Self {
+            id: LineId::new(format!("fr{tenor}")),
+            kind: "FRCPIxT ZC",
+            tenor,
+            pv01,
+            carry: None,
         }
     }
 }
@@ -113,7 +126,7 @@ impl Line for ZcLine {
         &self.id
     }
     fn kind(&self) -> &str {
-        "HICPxT ZC"
+        self.kind
     }
     fn years(&self) -> f64 {
         f64::from(self.tenor.n_years())
@@ -135,7 +148,7 @@ impl Line for ZcLine {
             Side::Buy => "lift",
             Side::Sell => "hit",
         };
-        (mm > 0).then(|| format!("{verb} {} {mm}", self.tenor))
+        (mm > 0).then(|| format!("{verb} {} {mm}", self.id))
     }
     fn carry(&self, px: f64) -> Option<CarryRoll> {
         self.carry.as_ref().map(|c| c.per_day(px / 10_000.0))

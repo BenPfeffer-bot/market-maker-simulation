@@ -31,11 +31,6 @@ use infl_venue::{Act, Answer, Fill, Order, Reply, Screen, Show, ShowState, Venue
 use crate::talk::Through;
 use crate::{Sim, through_the_mid};
 
-/// No check from this long before a scheduled print (that of the dealers' withdrawal) to this
-/// long after (when the last dealer is back), placeholders (reference/assumptions.md).
-const PRINT_BEFORE_MS: i64 = infl_agents::params::PRINT_PULL_MS;
-const PRINT_AFTER_MS: i64 = SimTime::MINUTE;
-
 /// A check of one of the player's orders: the price, never who gave it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CheckView {
@@ -146,11 +141,10 @@ impl<S: MarketDataSource> Sim<S> {
 
     // ---------- clock ----------
 
+    /// No check, colour, axe or work-up from a print's pull (the dealers' withdrawal) to the last
+    /// dealer's return, by the print's window (`infl_core::Window::quiet`).
     pub(crate) fn in_print_window(&self) -> bool {
-        self.prints.iter().any(|p| {
-            let t = self.t.0 - p.0;
-            (-PRINT_BEFORE_MS..PRINT_AFTER_MS).contains(&t)
-        })
+        self.prints.iter().any(|(p, w)| w.quiet(*p, self.t))
     }
 
     /// Ends what the time makes moot, and what is due.

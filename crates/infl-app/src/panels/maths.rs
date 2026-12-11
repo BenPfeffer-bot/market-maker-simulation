@@ -17,6 +17,15 @@ use crate::prefs::palette;
 
 static TEXT: LazyLock<MathsText> = LazyLock::new(MathsText::french);
 
+/// Where a lesson asked for from elsewhere waits for the panel to show it.
+const OPEN_AT: &str = "maths open at";
+
+/// Shows the lesson on `theme` the next time the panel is drawn: a step of the tutorial links
+/// to it.
+pub fn open_at(ctx: &egui::Context, theme: Theme) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique(OPEN_AT), theme));
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
     #[default]
@@ -64,6 +73,17 @@ enum Said {
 pub fn maths(ui: &mut Ui, v: &mut Viewer<'_>, pane: Id) {
     let id = pane.with("maths");
     let mut view: View = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let asked = ui.data_mut(|d| {
+        let at = Id::unique(OPEN_AT);
+        let theme = d.get_temp::<Theme>(at);
+        d.remove::<Theme>(at);
+        theme
+    });
+    if let Some(theme) = asked {
+        view.tab = Tab::Lessons;
+        view.theme = Theme::ALL.iter().position(|t| *t == theme).unwrap_or(0);
+        view.step = 0;
+    }
     ui.horizontal_wrapped(|ui| {
         for (tab, key) in [
             (Tab::Lessons, "maths.lessons"),
@@ -93,8 +113,8 @@ fn word(v: &Viewer<'_>, key: &str) -> String {
     v.session.tutor().ui(key)
 }
 
-/// The themes as buttons, `name` each, with a mark on those mastered. They do not move, so
-/// nothing holds them: they wrap with the width.
+/// The themes as buttons, `name` each, with a mark on those mastered, under the title of their
+/// part. They do not move, so nothing holds them: they wrap with the width.
 fn themes(
     ui: &mut Ui,
     v: &Viewer<'_>,
@@ -102,18 +122,22 @@ fn themes(
     name: impl Fn(Theme) -> String,
 ) -> Option<usize> {
     let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        for (i, theme) in Theme::ALL.into_iter().enumerate() {
-            let label = name(theme);
-            let mark = if v.maths.mastered(theme) { "x " } else { "" };
-            let r = ui.selectable_label(i == chosen, format!("{mark}{label}"));
-            ui.ctx()
-                .accesskit_node_builder(r.id, |node| node.set_label(label.as_str()));
-            if r.clicked() {
-                picked = Some(i);
+    for (part, title) in &TEXT.parts {
+        ui.label(RichText::new(title).strong().color(palette(ui).dim));
+        ui.horizontal_wrapped(|ui| {
+            let mine = Theme::ALL.into_iter().enumerate();
+            for (i, theme) in mine.filter(|(_, t)| t.part() == part) {
+                let label = name(theme);
+                let mark = if v.maths.mastered(theme) { "x " } else { "" };
+                let r = ui.selectable_label(i == chosen, format!("{mark}{label}"));
+                ui.ctx()
+                    .accesskit_node_builder(r.id, |node| node.set_label(label.as_str()));
+                if r.clicked() {
+                    picked = Some(i);
+                }
             }
-        }
-    });
+        });
+    }
     picked
 }
 
@@ -123,14 +147,24 @@ fn lessons(ui: &mut Ui, v: &mut Viewer<'_>, view: &mut View, id: Id) {
     if !numbers.live() {
         ui.label(RichText::new(word(v, "maths.example")).color(pal.alert));
     }
-    let name = |t: Theme| TEXT.lesson(t).title.clone();
+    let name = |t: Theme| TEXT.lesson(t).short.clone();
     if let Some(i) = themes(ui, v, view.theme, name) {
         (view.theme, view.step) = (i, 0);
     }
     ui.separator();
+    // A line a reader can follow, as wide as the coach's text at most.
+    let width = ui.available_width().min(pal.size(760.0));
+    ui.vertical(|ui| {
+        ui.set_max_width(width);
+        lesson(ui, v, view, id, &numbers);
+    });
+}
+
+fn lesson(ui: &mut Ui, v: &Viewer<'_>, view: &mut View, id: Id, numbers: &Numbers) {
+    let pal = palette(ui);
     let theme = Theme::ALL[view.theme];
     let lesson = TEXT.lesson(theme);
-    let steps = TEXT.lesson_steps(theme, &numbers);
+    let steps = TEXT.lesson_steps(theme, numbers);
     view.step = view.step.min(steps.len() - 1);
     ui.label(RichText::new(&lesson.title).strong().color(pal.strong));
     ui.label(RichText::new(&lesson.about).color(pal.dim));

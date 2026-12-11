@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use infl_scenario::calendar::MacroCalendar;
-use infl_scenario::{Scenario, provenance};
+use infl_scenario::{Scenario, macro_prints, provenance};
 
 use crate::{AnyResult, read};
 
@@ -59,6 +59,7 @@ fn problems(dir: &Path, name: &str) -> Vec<String> {
     if let Err(e) = MacroCalendar::load(dir) {
         out.push(e.to_string());
     }
+    out.extend(macro_prints::check_day(dir, &s));
     match read(&dir.join("provenance.toml")) {
         Ok(text) => out.extend(provenance::check(&s, &text)),
         Err(e) => out.push(e.to_string()),

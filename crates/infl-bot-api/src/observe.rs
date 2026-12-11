@@ -400,6 +400,7 @@ mod tests {
             spreads: true,
             brokers: false,
             quotes: false,
+            flies: false,
         };
         let params = MarketParams::default();
         Sim::new(

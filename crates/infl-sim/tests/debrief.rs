@@ -32,6 +32,10 @@ fn small_timeline() -> Timeline {
         dispersion_bp: Vec::new(),
         positions: vec![0, 0],
         pnl: 0.0,
+        fr_mid_bp: Vec::new(),
+        fr_positions: Vec::new(),
+        quoted: vec![true; 2],
+        screen_bp: vec![Some(mid_2y), Some(mid_10y)],
     };
     Timeline {
         pillars: vec![Tenor::years(2).unwrap(), Tenor::years(10).unwrap()],
@@ -40,6 +44,7 @@ fn small_timeline() -> Timeline {
             sample(11, 181.0, 211.0),
             sample(12, 182.0, 212.0),
         ],
+        fr_tenors: Vec::new(),
     }
 }
 
@@ -884,6 +889,8 @@ fn debrief_links_client_trades_to_their_flow() {
             },
             (TradeVenue::Auction(_), _) => panic!("no auction in this session"),
             (TradeVenue::Spread(_), _) => panic!("no spreads in this session"),
+            (TradeVenue::Fly(_), _) => panic!("no flies in this session"),
+            (TradeVenue::Iota(_), _) => panic!("no iotas in this session"),
         }
     }
 }

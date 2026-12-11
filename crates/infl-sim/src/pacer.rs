@@ -4,16 +4,14 @@
 //! seconds in. Nothing in here reads a clock, so the sim stays deterministic; pacing
 //! only decides *when* the sim advances, never *what* happens.
 
-use infl_core::SimTime;
+use infl_core::{SimTime, Window};
 
 /// Highest player-selectable acceleration.
 pub const MAX_ACCEL: u32 = 60;
-/// Acceleration cap around a scheduled print (PLAN.md §1.5: "1–2×"; placeholder).
+/// Acceleration cap around a scheduled print (PLAN.md §1.5: "1–2×"; placeholder). From how long
+/// before to how long after: the print's window (`infl_core::Window::pacer_ms`), none for
+/// importance 1.
 pub const SLOW_ACCEL: u32 = 2;
-/// The slowdown starts this long before a scheduled print.
-pub const SLOW_BEFORE: i64 = 5 * SimTime::MINUTE;
-/// The slowdown ends this long after a scheduled print.
-pub const SLOW_AFTER: i64 = 10 * SimTime::MINUTE;
 /// The slowdown starts this long before an auction and ends with it.
 pub const SLOW_BEFORE_AUCTION: i64 = 10 * SimTime::SECOND;
 /// Acceleration cap while a question waits for the player.
@@ -40,11 +38,12 @@ pub struct Pacer {
 }
 
 impl Pacer {
-    /// Starts at `start`, ×1, running. `prints` are the scheduled print times.
-    pub fn new(start: SimTime, prints: &[SimTime]) -> Self {
+    /// Starts at `start`, ×1, running. `prints` are the scheduled print times and their windows.
+    pub fn new(start: SimTime, prints: &[(SimTime, Window)]) -> Self {
         let mut windows: Vec<_> = prints
             .iter()
-            .map(|t| (SimTime(t.0 - SLOW_BEFORE), SimTime(t.0 + SLOW_AFTER)))
+            .filter_map(|(t, w)| w.pacer_ms.map(|(before, after)| (*t, before, after)))
+            .map(|(t, before, after)| (SimTime(t.0 - before), SimTime(t.0 + after)))
             .collect();
         windows.sort();
         Self {
@@ -202,6 +201,9 @@ mod tests {
 
     const T0: SimTime = SimTime(9 * SimTime::HOUR);
     const FLASH: SimTime = SimTime(11 * SimTime::HOUR);
+    /// The EA flash's slowdown: from 5 min before to 10 min after.
+    const SLOW_BEFORE: i64 = 5 * SimTime::MINUTE;
+    const SLOW_AFTER: i64 = 10 * SimTime::MINUTE;
 
     fn ms(p: &Pacer) -> i64 {
         p.released().0 - T0.0
@@ -294,7 +296,7 @@ mod tests {
     fn the_pace_follows_from_the_wall_time_wanted() {
         let from = SimTime::from_hms(10, 30, 0);
         let to = SimTime::from_hms(12, 0, 0);
-        let mut p = Pacer::new(from, &[FLASH]);
+        let mut p = Pacer::new(from, &[(FLASH, Window::FLASH)]);
         p.set_accel(10);
         assert!((p.wall_s(to) - 900.0).abs() < 1e-6);
         assert_eq!(p.accel_for(to, 900.0), 10);
@@ -312,7 +314,7 @@ mod tests {
 
     #[test]
     fn slows_to_x2_around_a_print() {
-        let mut p = Pacer::new(T0, &[FLASH]);
+        let mut p = Pacer::new(T0, &[(FLASH, Window::FLASH)]);
         p.set_accel(60);
         let before = SimTime(FLASH.0 - SLOW_BEFORE);
         let after = SimTime(FLASH.0 + SLOW_AFTER);
@@ -326,11 +328,37 @@ mod tests {
     }
 
     #[test]
+    fn the_pacer_slows_for_importance_two_and_three() {
+        // Importance 2 at 14:00: T−2 → T+3 min; importance 1 at 16:00: no slowdown.
+        let two = SimTime(14 * SimTime::HOUR);
+        let one = SimTime(16 * SimTime::HOUR);
+        let prints = [
+            (FLASH, Window::of(3)),
+            (two, Window::of(2)),
+            (one, Window::of(1)),
+        ];
+        let mut p = Pacer::new(T0, &prints);
+        p.set_accel(60);
+        let m = SimTime::MINUTE;
+        for (t, accel) in [
+            (FLASH.0 - SLOW_BEFORE, SLOW_ACCEL),
+            (FLASH.0 + SLOW_AFTER - 1, SLOW_ACCEL),
+            (two.0 - 2 * m - 1, 60),
+            (two.0 - 2 * m, SLOW_ACCEL),
+            (two.0 + 3 * m - 1, SLOW_ACCEL),
+            (two.0 + 3 * m, 60),
+            (one.0, 60),
+        ] {
+            assert_eq!(p.effective_accel(SimTime(t)), accel, "{}", SimTime(t));
+        }
+    }
+
+    #[test]
     fn crossing_into_the_window_switches_speed_at_its_edge() {
         // Start 1 s before the window at ×60: 0.25 s of wall time would be 15 s at ×60.
         // The first 1 s costs 1/60 s of wall; the remaining 0.2333 s runs at ×2 = 466 ms.
         let start = SimTime(FLASH.0 - SLOW_BEFORE - SimTime::SECOND);
-        let mut p = Pacer::new(start, &[FLASH]);
+        let mut p = Pacer::new(start, &[(FLASH, Window::FLASH)]);
         p.set_accel(60);
         p.advance(0.25);
         assert_eq!(p.released().0 - start.0, 1000 + 466);
@@ -340,7 +368,7 @@ mod tests {
     fn leaving_the_window_speeds_back_up() {
         // 100 ms before the window end at ×2 costs 0.05 s of wall; 0.2 s left at ×60 = 12 s.
         let start = SimTime(FLASH.0 + SLOW_AFTER - 100);
-        let mut p = Pacer::new(start, &[FLASH]);
+        let mut p = Pacer::new(start, &[(FLASH, Window::FLASH)]);
         p.set_accel(60);
         p.advance(0.25);
         assert_eq!(p.released().0 - start.0, 100 + 12_000);
@@ -367,7 +395,7 @@ mod tests {
         // The choice stays the player's.
         assert_eq!(p.accel(), 60);
         // Also near a print, where it is ×2.
-        let mut p = Pacer::new(FLASH, &[FLASH]);
+        let mut p = Pacer::new(FLASH, &[(FLASH, Window::FLASH)]);
         p.set_accel(60);
         p.set_question(FLASH, Some(FLASH.plus(10_000)));
         assert_eq!(p.effective_accel(FLASH), QUESTION_ACCEL);
@@ -444,7 +472,7 @@ mod tests {
     #[test]
     fn slows_to_x2_from_ten_seconds_before_an_auction_to_its_end() {
         let (open, close) = (SimTime::from_hms(9, 30, 0), SimTime::from_hms(9, 33, 0));
-        let mut p = Pacer::new(T0, &[FLASH]).with_auctions(&[(open, close)]);
+        let mut p = Pacer::new(T0, &[(FLASH, Window::FLASH)]).with_auctions(&[(open, close)]);
         p.set_accel(60);
         let before = SimTime(open.0 - 10_000);
         assert_eq!(p.effective_accel(SimTime(before.0 - 1)), 60);

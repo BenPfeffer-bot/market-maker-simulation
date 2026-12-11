@@ -1,6 +1,8 @@
 //! Hard limits as rules: what a bot may not even try.
 
-use infl_core::{Command, Instrument, Party, PlatformLine, Side, SpreadId, spread_legs};
+use infl_core::{
+    Command, FlyId, Instrument, Party, PlatformLine, Side, SpreadId, fly_legs, spread_legs,
+};
 use infl_data::ReplaySource;
 use infl_risk::{BUCKETS, bucket_weights};
 use infl_sim::Sim;
@@ -16,10 +18,24 @@ fn legs_of(sim: &Session, spread: SpreadId, side: Side, size_mm: i64) -> [Leg; 2
     [(short, short_side, short_mm), (long, long_side, size_mm)]
 }
 
+fn fly_legs_of(sim: &Session, fly: FlyId, side: Side, size_mm: i64) -> [Leg; 3] {
+    let pv01 = |t| sim.player_book().pv01_table().get(t);
+    let wing = |t| fly_legs(size_mm, pv01(fly.belly()), pv01(t));
+    let sizes = [wing(fly.short()), size_mm, wing(fly.long())];
+    let legs = fly.legs(side);
+    [0, 1, 2].map(|n| (legs[n].0, legs[n].1, sizes[n]))
+}
+
 fn line_legs(sim: &Session, line: PlatformLine, side: Side, size_mm: i64) -> Vec<Leg> {
     match line {
         PlatformLine::Outright(i) => vec![(i, side, size_mm)],
         PlatformLine::Spread(s) => legs_of(sim, s, side, size_mm).to_vec(),
+        PlatformLine::Fly(f) => fly_legs_of(sim, f, side, size_mm).to_vec(),
+        // On the bond screens or the rate lines' books, with their own limits.
+        PlatformLine::Bond(..)
+        | PlatformLine::Fixing(_)
+        | PlatformLine::Roll(_)
+        | PlatformLine::Switch(_) => Vec::new(),
     }
 }
 
@@ -31,6 +47,9 @@ fn pending(sim: &Session, cmd: &Command) -> Vec<Leg> {
     }
     for (spread, o) in sim.player_spread_orders() {
         out.extend(legs_of(sim, spread, o.side, o.size_mm));
+    }
+    for (fly, o) in sim.player_fly_orders() {
+        out.extend(fly_legs_of(sim, fly, o.side, o.size_mm));
     }
     for s in sim.player_shows() {
         out.push((s.instr, s.side, s.size_mm));
@@ -114,6 +133,16 @@ fn added(sim: &Session, cmd: &Command) -> Vec<Leg> {
             .into_iter()
             .flat_map(|side| legs_of(sim, spread, side, size_mm))
             .collect(),
+        Command::PostFly {
+            fly, side, size_mm, ..
+        }
+        | Command::AggressFly { fly, side, size_mm } => {
+            fly_legs_of(sim, fly, side, size_mm).to_vec()
+        }
+        Command::TwoWayFly { fly, size_mm, .. } => [Side::Buy, Side::Sell]
+            .into_iter()
+            .flat_map(|side| fly_legs_of(sim, fly, side, size_mm))
+            .collect(),
         Command::PlatformInterest {
             line,
             side,
@@ -147,7 +176,14 @@ fn added(sim: &Session, cmd: &Command) -> Vec<Leg> {
         | Command::Withdraw { .. }
         | Command::AskColour { .. }
         | Command::NoMore { .. }
-        | Command::Join { .. } => Vec::new(),
+        | Command::Join { .. }
+        // Bonds are not in the swap buckets: the sim holds them to its face limit.
+        | Command::BondPost { .. }
+        | Command::BondAggress { .. }
+        | Command::RatePost { .. }
+        | Command::RateAggress { .. }
+        | Command::BondInterest { .. }
+        | Command::PullBondInterest { .. } => Vec::new(),
         Command::More {
             workup_id,
             size_mm,

@@ -1,0 +1,48 @@
+# Provenance of every number of scenario.toml of the training day, checked by `infl-cli scenario
+# validate` (rules: crates/infl-scenario/src/provenance.rs). The items are those of
+# scenarios/2026-03-03/provenance.toml for what was copied from that day; the day has no
+# [[prints]] (its prints are in macro.toml, all synthetic, which carry their own status) and
+# leaves out the 10:55 headline of 3 March, which named that day's published consensus.
+
+[[item]]
+path = "curves.inflation"
+status = "synthetic"
+method = "Inflation swap curves are paywalled. Levels near the pre-war 10y area (about 2.1%), front end lifted by Monday's oil shock."
+
+[[item]]
+path = "curves.discount"
+status = "synthetic"
+method = "EUR STR zero curve: placeholder consistent with an ECB deposit rate of 2.00% and markets starting to price hikes."
+
+[[item]]
+path = "prev_settle.brent"
+status = "press"
+source = "Reuters coverage relayed by public outlets (e.g. Engineering News, 2 Mar 2026)"
+published_at = "2026-03-02"
+retrieved = "2026-11-22"
+vintage = "first"
+
+[[item]]
+path = "drivers.brent[06:00-18:30]"
+status = "synthetic"
+method = "Shaped on press descriptions: gains through the European day, pared late after the US naval-escort pledge. No public intraday data used."
+
+# Known at the settlement, after the close of the session; the press carried it that evening.
+[[item]]
+path = "drivers.brent[20:30]"
+status = "press"
+source = "Reuters coverage relayed by Yahoo Finance, 3 Mar 2026"
+published_at = "2026-03-03T20:30+01:00"
+retrieved = "2026-11-22"
+vintage = "first"
+
+# Headlines are ours, at approximate times, so they claim no publication.
+[[item]]
+path = "headlines[07:00]"
+status = "synthetic"
+method = "Paraphrased from public press summaries, approximate time; never copied from a wire."
+
+[[item]]
+path = "headlines[15:00]"
+status = "synthetic"
+method = "Paraphrased from public press summaries, approximate time; never copied from a wire."

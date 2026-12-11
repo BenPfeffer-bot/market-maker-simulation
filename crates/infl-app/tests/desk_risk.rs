@@ -38,7 +38,7 @@ fn the_ladder_sums_to_the_totals() {
             book.dv01_buckets().iter().sum(),
         );
         for r in &rows {
-            let i = Instrument::HicpZc(r.tenor);
+            let i = r.instr;
             assert_eq!(r.position, book.position(i));
             near(r.dv01, book.dv01(i));
         }
@@ -65,7 +65,10 @@ fn a_closed_position_keeps_its_pnl() {
     s.submit("hit 10y 25").unwrap();
     let rows = ladder(s.sim());
     let ten = Tenor::years(10).unwrap();
-    let r = rows.iter().find(|r| r.tenor == ten).unwrap();
+    let r = rows
+        .iter()
+        .find(|r| r.instr == Instrument::HicpZc(ten))
+        .unwrap();
     assert_eq!(r.position, 0);
     near(r.dv01, 0.0);
     assert!(r.pnl < -100.0, "the bid/offer was paid: {}", r.pnl);
@@ -140,7 +143,10 @@ fn the_panel_shows_them_with_signs_and_words() {
     let rows = ladder(sim);
     for (years, position) in [(10, "+25"), (5, "-10")] {
         let tenor = Tenor::years(years).unwrap();
-        let r = rows.iter().find(|r| r.tenor == tenor).unwrap();
+        let r = rows
+            .iter()
+            .find(|r| r.instr == Instrument::HicpZc(tenor))
+            .unwrap();
         let text = format!(
             "{years}y {position} DV01 {:+.1}k PnL {}",
             r.dv01 / 1e3,

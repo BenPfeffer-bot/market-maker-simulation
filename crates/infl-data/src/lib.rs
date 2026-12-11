@@ -2,5 +2,6 @@
 //! fetch/cache.
 
 pub mod replay;
+pub mod wire;
 
 pub use replay::{ReplayParams, ReplaySource};

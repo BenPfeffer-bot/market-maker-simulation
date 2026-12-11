@@ -1,9 +1,9 @@
 //! Limits and head of desk: their wording, and how the day went against them.
 
-use infl_core::{Event, LimitState, PrintKind, SimTime, Tenor};
+use infl_core::{Event, Instrument, LimitState, PrintKind, SimTime};
 use infl_risk::{BUCKETS, LimitsConfig, Pv01Table, bucket_weights};
 
-use super::{Recording, Sample};
+use super::{Recording, Sample, Timeline};
 
 /// How much of a limit the player used.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,8 +34,22 @@ impl PrintRisk {
         self.buckets.iter().sum()
     }
 
-    /// "flash HICP + core".
+    /// "flash HICP + core"; with macro prints, their labels: "IT HICP flash + flash HICP".
     pub fn label(&self) -> String {
+        if !self.kinds.iter().all(|k| k.is_ea_flash()) {
+            let mut labels: Vec<&str> = Vec::new();
+            for k in &self.kinds {
+                let l = match k {
+                    PrintKind::HicpFlashHeadline => "flash HICP",
+                    PrintKind::HicpFlashCore => "core",
+                    k => k.label(),
+                };
+                if !labels.contains(&l) {
+                    labels.push(l);
+                }
+            }
+            return labels.join(" + ");
+        }
         let headline = self.kinds.contains(&PrintKind::HicpFlashHeadline);
         let core = self.kinds.contains(&PrintKind::HicpFlashCore);
         match (headline, core) {
@@ -71,10 +85,9 @@ pub struct LimitsReport {
 
 /// `pv01` and `cfg` are those of the session `r` comes from.
 pub fn limits_report(r: &Recording, pv01: &Pv01Table, cfg: &LimitsConfig) -> LimitsReport {
-    let pillars = &r.timeline.pillars;
     LimitsReport {
         limits: limits(r, pv01, cfg),
-        prints: prints(r, |s| buckets(s, pillars, pv01)),
+        prints: prints(r, |s| buckets(s, &r.timeline, pv01)),
         hod_messages: r
             .events
             .iter()
@@ -84,15 +97,19 @@ pub fn limits_report(r: &Recording, pv01: &Pv01Table, cfg: &LimitsConfig) -> Lim
     }
 }
 
-/// DV01 per bucket of a sample's positions, EUR/bp (as [`infl_risk::Book::dv01_buckets`]).
-fn buckets(s: &Sample, pillars: &[Tenor], pv01: &Pv01Table) -> [f64; 6] {
+/// DV01 per bucket of a sample's positions on both indices, EUR/bp (as
+/// [`infl_risk::Book::dv01_buckets`]).
+fn buckets(s: &Sample, tl: &Timeline, pv01: &Pv01Table) -> [f64; 6] {
+    let ea = tl.pillars.iter().map(|t| Instrument::HicpZc(*t));
+    let fr = tl.fr_tenors.iter().map(|t| Instrument::FrZc(*t));
+    let held = ea.zip(&s.positions).chain(fr.zip(&s.fr_positions));
     let mut out = [0.0; 6];
-    for (tenor, mm) in pillars.iter().zip(&s.positions) {
+    for (instr, mm) in held {
         if *mm == 0 {
             continue;
         }
-        for (b, w) in bucket_weights(tenor.n_years()) {
-            out[b] += w * *mm as f64 * pv01.get(*tenor);
+        for (b, w) in bucket_weights(instr.tenor().n_years()) {
+            out[b] += w * *mm as f64 * pv01.of(instr);
         }
     }
     out
@@ -115,7 +132,7 @@ fn limits(r: &Recording, pv01: &Pv01Table, cfg: &LimitsConfig) -> Vec<LimitUse> 
 
     // The limits report transitions only: what happens inside a breach is in the samples.
     for s in r.timeline.samples.iter().chain(&r.replaced) {
-        let by_bucket = buckets(s, &r.timeline.pillars, pv01);
+        let by_bucket = buckets(s, &r.timeline, pv01);
         let total: f64 = by_bucket.iter().sum();
         let usages = by_bucket.iter().map(|d| d.abs() / cfg.bucket_dv01).chain([
             total.abs() / cfg.total_dv01,

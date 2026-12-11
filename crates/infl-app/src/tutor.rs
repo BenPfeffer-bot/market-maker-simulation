@@ -5,11 +5,11 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use infl_core::{EventRecord, Instrument, Party, SimTime};
+use infl_core::{Bp8, EventRecord, Instrument, Party, SimTime};
 use infl_data::ReplaySource;
 use infl_guide::{
-    Action, Blocked, Content, Cue, Day, DeskView, Guide, Lesson, Look, Notice, PlatformPlan,
-    Resting, Review, SERIOUS, Target, Ticket, Tips, Tracker, Vars,
+    Action, Blocked, COURSE, Content, Cue, Day, DeskView, Did, Guide, Kind, Lesson, Look, Notice,
+    PlatformPlan, Resting, Review, SERIOUS, Target, Ticket, Tips, Tracker, Tutorial, Vars,
 };
 use infl_scenario::Scenario;
 use infl_sim::{PlatformView, Sim};
@@ -29,6 +29,25 @@ pub fn desk_view(sim: &Sim<ReplaySource>) -> DeskView<'_> {
         let touch = sim.order_book(i).touch_excluding(Party::Player)?;
         Some((Instrument::HicpZc(*t), touch))
     });
+    // The best bid and offer of the listed spreads and flies, the player's own included: the
+    // prices of their rows on SPREADS, which the lessons point at.
+    let listed = sim.spreads().into_iter();
+    let listed = listed.filter_map(|s| Some((s, sim.spread_book(s)?.touch()?)));
+    let flies = sim.flies().into_iter();
+    let flies = flies.filter_map(|f| Some((f, sim.fly_book(f)?.touch()?)));
+    // The FR lines and the bond screens, the player's own included, as RUNS and BONDS show them.
+    let fr = sim.fr_lines().into_iter();
+    let fr = fr.filter_map(|i| Some((i, sim.fr_book(i)?.touch()?)));
+    let bonds = sim
+        .bond_linkers()
+        .into_iter()
+        .filter_map(|code| sim.bond_screen(&code));
+    let bonds = bonds.flat_map(|s| {
+        let two = |b: Option<(Bp8, i64)>, o: Option<(Bp8, i64)>| Some((b?.0, o?.0));
+        let linker = two(s.linker_bid, s.linker_offer).map(|t| (s.code.clone(), t));
+        let be = two(s.be_bid, s.be_offer).map(|t| (format!("{}BE", s.code), t));
+        linker.into_iter().chain(be)
+    });
     let unanswered = sim.player_rfqs().into_iter();
     let unanswered = unanswered.filter(|r| !r.quotes.contains_key(&Party::Player));
     let (auction, platforms) = (sim.player_auction(), sim.platforms());
@@ -37,7 +56,7 @@ pub fn desk_view(sim: &Sim<ReplaySource>) -> DeskView<'_> {
         over: sim.is_over(),
         book: sim.player_book(),
         limits: sim.limits(),
-        pnl: sim.player_pnl(),
+        pnl: sim.player_total_pnl(),
         // Those left in the books at the close are no longer anybody's.
         orders: match sim.is_over() {
             true => Vec::new(),
@@ -60,6 +79,19 @@ pub fn desk_view(sim: &Sim<ReplaySource>) -> DeskView<'_> {
         axes: sim.axes().iter().filter(|a| a.mine).count(),
         at_brokers: sim.player_shows().len(),
         touch: touch.collect(),
+        spreads: listed.collect(),
+        flies: flies.collect(),
+        fr: fr.collect(),
+        bonds: bonds.collect(),
+        bonds_held: sim
+            .player_bond_risk()
+            .positions
+            .into_iter()
+            .filter_map(|p| match p.instr {
+                Instrument::Bond(id) => Some((id, (p.code, p.face_mm))),
+                _ => None,
+            })
+            .collect(),
     }
 }
 
@@ -94,8 +126,13 @@ pub fn programme(s: &Scenario, sim: &Sim<ReplaySource>) -> Day {
         auctions: auctions(sim, s.session_end),
         platforms: plans(sim, s.session_end),
         spreads: !sim.spreads().is_empty(),
+        flies: !sim.flies().is_empty(),
+        frcpi: sim.frcpi(),
+        bonds: sim.bonds_on(),
         brokers: sim.config().brokers,
         banks: sim.bank(Party::Player).is_some(),
+        macro_prints: sim.macro_on(),
+        scenario: s.id.clone(),
     }
 }
 
@@ -117,8 +154,21 @@ pub struct TipPrefs {
     pub silenced: BTreeSet<String>,
 }
 
+/// Where the tutorial is, in a session that plays it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The chapter waits for the player: an option to try or skip, or a chapter left.
+    Offered(usize),
+    Playing(usize),
+    Done,
+}
+
 pub struct Tutor {
     guide: Guide,
+    /// The tutorial, if this session plays it.
+    course: Option<Place>,
+    /// The lesson of the chapter played came to its end.
+    ended: bool,
     tracker: Tracker,
     tips: Tips,
     /// In force in `tips`.
@@ -134,6 +184,8 @@ impl Tutor {
     pub fn new(day: Day) -> Self {
         Self {
             guide: Guide::new(day.clone()),
+            course: None,
+            ended: false,
             tracker: Tracker::new(day.clone()),
             tips: Tips::new(day),
             prefs: TipPrefs::default(),
@@ -166,7 +218,7 @@ impl Tutor {
     }
 
     pub fn vars(&self, v: &DeskView) -> Vars {
-        Vars::of(&v.limits.cfg, self.guide.day(), v.t)
+        Vars::on(self.guide.day(), v)
     }
 
     pub fn review(&self, v: &DeskView) -> Review {
@@ -180,28 +232,40 @@ impl Tutor {
         self.tracker.update(events, v);
         self.tips.update(events, v);
         self.listen();
+        self.follow(v);
     }
 
     // ---------- lessons ----------
 
+    /// Begins a lesson of the player's choice. Not during the tutorial: its strip would hide it;
+    /// nor on a day without what it watches.
     pub fn begin(&mut self, lesson: &'static Lesson, v: &DeskView) {
+        if self.coaching() || !lesson.playable(self.guide.day(), v.t) {
+            return;
+        }
         self.guide.begin(lesson, v);
         self.listen();
+        self.follow(v);
     }
 
     pub fn read(&mut self, v: &DeskView) {
         self.guide.act(Action::Next, v);
         self.listen();
+        self.follow(v);
     }
 
     pub fn skip(&mut self, v: &DeskView) {
         self.guide.skip_step(v);
         self.listen();
+        self.follow(v);
     }
 
     pub fn leave(&mut self) {
         self.guide.leave();
         self.listen();
+        if let Some(Place::Playing(i)) = self.course {
+            self.course = Some(Place::Offered(i));
+        }
     }
 
     /// The player opened a view.
@@ -209,6 +273,113 @@ impl Tutor {
         self.guide.act(Action::Look(look), v);
         self.tips.looked(look);
         self.listen();
+        self.follow(v);
+    }
+
+    /// The desk did what the player asked, without the market.
+    pub fn did(&mut self, did: Did, v: &DeskView) {
+        self.guide.act(Action::Did(did), v);
+        self.listen();
+        self.follow(v);
+    }
+
+    // ---------- the tutorial ----------
+
+    pub fn course(&self) -> Option<Place> {
+        self.course
+    }
+
+    /// Plays the tutorial from chapter `at`.
+    pub fn start_course(&mut self, at: usize, v: &DeskView) {
+        self.guide.leave();
+        self.listen();
+        self.enter(at, v);
+    }
+
+    /// Plays the chapter offered.
+    pub fn try_chapter(&mut self, v: &DeskView) {
+        if let Some(Place::Offered(i)) = self.course {
+            self.play(i, v);
+        }
+    }
+
+    /// Passes the chapter offered, an option.
+    pub fn skip_chapter(&mut self, v: &DeskView) {
+        if let Some(Place::Offered(i)) = self.course
+            && COURSE[i].kind != Kind::Core
+        {
+            self.enter(i + 1, v);
+        }
+    }
+
+    /// Stops the tutorial for good.
+    pub fn skip_course(&mut self) {
+        if self.course.take().is_some() {
+            self.guide.leave();
+            self.listen();
+        }
+    }
+
+    /// What to remember of it; none if this session does not play it.
+    pub fn progress(&self) -> Option<Tutorial> {
+        Some(match self.course? {
+            Place::Done => Tutorial::Finished,
+            Place::Offered(i) | Place::Playing(i) => Tutorial::Running {
+                chapter: COURSE[i].lesson.id.into(),
+                replay: false,
+            },
+        })
+    }
+
+    /// The tutorial runs: a chapter is offered or played.
+    pub fn coaching(&self) -> bool {
+        matches!(self.course, Some(Place::Offered(_) | Place::Playing(_)))
+    }
+
+    /// The tutorial runs, but not its chapter on the platforms: their pop-ups would float over
+    /// what it points at. What they ask stays in AUCTIONS.
+    pub fn holds_platform_popups(&self) -> bool {
+        match self.course {
+            Some(Place::Playing(i)) => COURSE[i].lesson.id != "enchere",
+            Some(Place::Offered(_)) => true,
+            _ => false,
+        }
+    }
+
+    /// Goes to chapter `at`: a core one begins, an option waits for the player.
+    fn enter(&mut self, at: usize, v: &DeskView) {
+        match COURSE.get(at) {
+            None => self.course = Some(Place::Done),
+            Some(c) if c.kind == Kind::Core => self.play(at, v),
+            Some(_) => self.course = Some(Place::Offered(at)),
+        }
+    }
+
+    fn play(&mut self, at: usize, v: &DeskView) {
+        self.course = Some(Place::Playing(at));
+        self.ended = false;
+        self.guide.begin(COURSE[at].lesson, v);
+        self.listen();
+        self.follow(v);
+    }
+
+    /// After the guide moved: the next chapter once the one played is over.
+    fn follow(&mut self, v: &DeskView) {
+        let Some(Place::Playing(i)) = self.course else {
+            return;
+        };
+        if self
+            .guide
+            .lesson()
+            .is_some_and(|l| l.id == COURSE[i].lesson.id)
+        {
+            return;
+        }
+        if std::mem::take(&mut self.ended) {
+            self.enter(i + 1, v);
+        } else {
+            self.course = Some(Place::Offered(i));
+        }
     }
 
     /// The player has the messages of the head of desk before the eyes.
@@ -223,6 +394,9 @@ impl Tutor {
             }
             if matches!(n, Notice::Step(_)) {
                 self.hinted = false;
+            }
+            if let (Notice::End { lesson, .. }, Some(Place::Playing(i))) = (&n, self.course) {
+                self.ended |= lesson.id == COURSE[i].lesson.id;
             }
             self.hinted |= matches!(n, Notice::Hint(_));
             if let Some(line) = self.line(&n) {

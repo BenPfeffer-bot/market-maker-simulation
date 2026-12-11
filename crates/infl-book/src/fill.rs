@@ -124,7 +124,9 @@ pub fn fills(trades: &[TradeRecord], feed: &Feed) -> Vec<Fill> {
             TradeVenue::Idb(id) if feed.is_broker(id) => (Channel::Broker, None),
             TradeVenue::Idb(_) => (Channel::Idb, None),
             TradeVenue::Auction(_) => (Channel::Auction, None),
-            TradeVenue::Spread(id) => (Channel::Package, Some(id)),
+            TradeVenue::Spread(id) | TradeVenue::Fly(id) | TradeVenue::Iota(id) => {
+                (Channel::Package, Some(id))
+            }
         };
         let px = t.px.as_bp();
         Fill {

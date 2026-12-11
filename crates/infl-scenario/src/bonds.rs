@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use infl_core::bond::{
     BondLevels, BondSetup, BondTerms, BpPoints, Indexation, Issuer, LinkerIndex,
 };
@@ -163,6 +163,13 @@ fn terms(b: RawBond) -> Result<BondTerms, String> {
         return Err("frequency must be 1 or 2".into());
     }
     let maturity = date(&b.maturity)?;
+    // The command line reads a bond as its code, letters then these digits (`parse_bond_target`).
+    if !b.code.ends_with(&format!("{:02}", maturity.year() % 100)) {
+        return Err(format!(
+            "its code ends with the year of its maturity, {}",
+            maturity.year()
+        ));
+    }
     let indexation = match (b.index, b.comparator) {
         (None, None) => None,
         (Some(i), Some(comparator)) => {
@@ -327,6 +334,19 @@ mod tests {
         assert!(broken("frequency = 2", "frequency = 4").contains("frequency"));
         assert!(broken("issuer = \"france\"", "issuer = \"belgium\"").contains("belgium"));
         assert!(broken("code = \"OAT29\"", "code = \"OATEI29\"").contains("twice"));
+    }
+
+    /// A bond is typed as its code, which the command line reads as letters then the maturity
+    /// year: a code that does not end with it (`DBRI33A`, `DBRI34` for 2033) could not be typed
+    /// or would read as another bond.
+    #[test]
+    fn a_code_ends_with_its_maturity_year() {
+        let to = |c: &str| format!("code = \"{c}\"");
+        for code in ["DBRI33A", "DBRI34", "DBRI2033X"] {
+            let e = broken(&to("DBRI33"), &to(code));
+            assert!(e.contains(code) && e.contains("2033"), "{e}");
+        }
+        assert_eq!(infl_core::bond_trade::parse_bond_target("DBRI33A"), None);
     }
 
     #[test]

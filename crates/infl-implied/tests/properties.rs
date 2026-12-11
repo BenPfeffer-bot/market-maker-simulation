@@ -93,11 +93,15 @@ proptest! {
     }
 
     /// The orders of a chain leave the target and nothing else but roundings: less than one
-    /// million of every leg of every order.
+    /// million of every leg of every order. Planned at the mids the chain was found around: a
+    /// forward's weights move with the curve, so a plan at another curve also leaves their
+    /// difference (a 5y5y found at mids of 539 and 376 weighs 1/0.969 against the 5y of a fly,
+    /// and at the curve's 230 and 223 leaves 3% of a 30y's DV01 in the 5y).
     #[test]
     fn a_plan_is_the_target(case in case(), mm in 1i64..200) {
-        let (curve, board) = market(&case);
-        let z = |t: Tenor| curve.get(&t).copied();
+        let (_, board) = market(&case);
+        let mids = board.mids();
+        let z = |t: Tenor| mids.bp(t);
         for name in PRODUCTS {
             for side in [Side::Buy, Side::Sell] {
                 let Some(c) = board.implied(name.parse().unwrap(), side) else {

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{DAY, fixings, open, play, scenarios};
+use common::{DAY, fixings, open, open_prefs, play, scenarios};
 use egui::OutputCommand;
 use egui_dock::DockState;
 use egui_kittest::Harness;
@@ -13,8 +13,9 @@ use infl_app::panels::matrix::{Against, Figure, MatrixView, Step, Window};
 use infl_app::panels::news::NewsView;
 use infl_app::panels::sheet::SheetView;
 use infl_app::panels::{Pane, PaneKind};
-use infl_app::session::{JournalTo, Session};
+use infl_app::session::{JournalTo, Session, SessionPrefs};
 use infl_core::SimTime;
+use infl_data::wire::Lang;
 use infl_sim::hash_events;
 
 type Desk = Harness<'static, DeskApp>;
@@ -308,4 +309,94 @@ fn pictures() {
     picture(&mut h, "matrix-tenors");
     let mut h = sized(at("12:55"), PaneKind::news(), [420.0, 500.0]);
     picture(&mut h, "news-narrow");
+}
+
+/// Seed 11 with the macro prints on and the generated wire in `lang`, played to `time`.
+fn with_macro(lang: Lang, time: &str) -> Session {
+    let prefs = SessionPrefs {
+        macro_prints: true,
+        wire_lang: lang,
+        ..SessionPrefs::default()
+    };
+    let mut s = open_prefs(11, JournalTo::Off, prefs);
+    play(&mut s, time.parse().unwrap(), false);
+    s
+}
+
+/// The labels of the generated lines that have every word of `words`.
+fn generated(h: &Desk, words: &[&str]) -> Vec<String> {
+    h.query_all_by_label_contains("[SYNTHETIC]")
+        .filter_map(|n| n.accesskit_node().label())
+        .filter(|l| words.iter().all(|w| l.contains(w)))
+        .collect()
+}
+
+#[test]
+fn off_there_is_no_generated_wire() {
+    let s = at("11:01");
+    assert!(s.wire_seen(SimTime(i64::MAX)).is_empty());
+    let h = panel(s, PaneKind::news());
+    assert!(generated(&h, &["1.7% expected"]).is_empty());
+}
+
+/// The whole day is generated at the open; the panel shows an item only from its time.
+#[test]
+fn a_generated_item_is_not_shown_before_its_time() {
+    let s = with_macro(Lang::En, "10:59");
+    assert!(s.wire_seen(SimTime(i64::MAX)).len() > s.wire_seen(s.sim().time()).len());
+    let h = panel(s, PaneKind::news());
+    assert_eq!(
+        generated(&h, &["10:45", "EA HICP flash", "1.7%"]).len(),
+        1,
+        "the T−15 preview"
+    );
+    let early = generated(&h, &["EA HICP flash", "1.9%"]);
+    assert!(early.is_empty(), "the actual of 11:00: {early:?}");
+    for line in generated(&h, &[]) {
+        assert!(line[..5] <= *"10:59", "{line}");
+    }
+}
+
+#[test]
+fn on_the_generated_wire_is_in_the_panel_in_its_language() {
+    let s = with_macro(Lang::En, "11:01");
+    let now = s.sim().time();
+    let wire = s.wire_seen(now);
+    assert!(wire.iter().all(|i| i.time <= now && i.page.is_none()));
+    assert!(
+        wire.iter().any(|i| i.time == "10:45".parse().unwrap()),
+        "the T−15 preview"
+    );
+    let h = panel(s, PaneKind::news());
+    let result = generated(&h, &["11:00", "1.9%", "1.7% expected", "2.4%"]);
+    assert_eq!(result.len(), 1, "{result:?}");
+    // The real Eurostat item is still there, unchanged.
+    assert_eq!(
+        count(
+            &h,
+            "EA HICP flash 1.9% y/y in February, from 1.7%  [Eurostat]"
+        ),
+        1
+    );
+
+    let h = panel(with_macro(Lang::Fr, "11:01"), PaneKind::news());
+    assert_eq!(
+        generated(&h, &["11:00", "1,9 %", "1,7 %", "attendu"]).len(),
+        1
+    );
+    assert!(generated(&h, &["1.7% expected"]).is_empty());
+}
+
+/// Writes `target/infl-app-wire-{en,fr}-{1600x950,900x600}.png`. Needs a GPU adapter. Run:
+/// `cargo test -p infl-app --test news_panels -- --ignored wire_pictures`.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn wire_pictures() {
+    for (lang, name) in [(Lang::En, "en"), (Lang::Fr, "fr")] {
+        for size in [[1600.0, 950.0], [900.0, 600.0]] {
+            let mut h = sized(with_macro(lang, "11:20"), PaneKind::news(), size);
+            let [w, ht] = size;
+            picture(&mut h, &format!("wire-{name}-{w}x{ht}"));
+        }
+    }
 }

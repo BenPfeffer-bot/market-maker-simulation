@@ -1,6 +1,6 @@
 //! A scripted player, judged against the naive trader (see `exploits.rs`).
 
-use infl_core::{Bp8, Command, Instrument, Side, SimTime, SpreadId, Tenor};
+use infl_core::{Bp8, Command, FlyId, Instrument, Side, SimTime, SpreadId, Tenor};
 use infl_data::ReplaySource;
 use infl_sim::Sim;
 
@@ -55,6 +55,18 @@ impl Bot {
         Self::make(seed, |sim| sim.with_spreads(true))
     }
 
+    /// The same day with the broker's spreads and flies.
+    pub fn with_flies(seed: u64) -> Self {
+        Self::make(seed, |sim| sim.with_spreads(true).with_flies(true))
+    }
+
+    /// With spreads, flies and brokers.
+    pub fn with_flies_and_brokers(seed: u64) -> Self {
+        Self::make(seed, |sim| {
+            sim.with_spreads(true).with_flies(true).with_brokers(true)
+        })
+    }
+
     /// The same day with prices given to brokers.
     pub fn with_brokers(seed: u64) -> Self {
         Self::make(seed, |sim| sim.with_brokers(true))
@@ -87,7 +99,11 @@ impl Bot {
     /// Adds the trades done since the last call to the naive trader's.
     pub fn shadow(&mut self) {
         for t in &self.sim.player_book().trades()[self.naive.len()..] {
-            let i = self.sim.pillar_of(t.instr).unwrap();
+            // The naive trader trades the EA pillars only: an FR trade earns it nothing.
+            let Some(i) = self.sim.pillar_of(t.instr) else {
+                self.naive.push((0.0, 0, 0.0));
+                continue;
+            };
             let dv01 = t.side.sign() as f64
                 * t.size_mm as f64
                 * self.sim.player_book().pv01_table().get(t.instr.tenor());
@@ -156,6 +172,50 @@ impl Bot {
         self.aggress(s.short().n_years(), side.opposite(), short_mm);
     }
 
+    /// Lifts or hits a fly at its best price.
+    pub fn fly(&mut self, fly: &str, side: Side, size_mm: i64) -> bool {
+        let cmd = Command::AggressFly {
+            fly: fly.parse().unwrap(),
+            side,
+            size_mm,
+        };
+        self.send(cmd).is_ok()
+    }
+
+    pub fn post_fly(&mut self, fly: &str, side: Side, px: Bp8, size_mm: i64) {
+        let _ = self.send(Command::PostFly {
+            fly: fly.parse().unwrap(),
+            side,
+            px,
+            size_mm,
+        });
+    }
+
+    /// The legs of `mm` of a fly on `side` on the outright screen: the belly, and each wing
+    /// the other way with half its DV01.
+    pub fn fly_legs(&mut self, fly: &str, side: Side, mm: i64) {
+        let f: FlyId = fly.parse().unwrap();
+        let pv01 = |t| self.sim.player_book().pv01_table().get(t);
+        let wing = |t| infl_core::fly_legs(mm, pv01(f.belly()), pv01(t));
+        let (short_mm, long_mm) = (wing(f.short()), wing(f.long()));
+        self.aggress(f.belly().n_years(), side, mm);
+        self.aggress(f.short().n_years(), side.opposite(), short_mm);
+        self.aggress(f.long().n_years(), side.opposite(), long_mm);
+    }
+
+    /// The same through the two spreads of the fly on their screens: `AsBs` on `side` for half
+    /// the belly, `BsCs` the other way for the other half.
+    pub fn fly_spreads(&mut self, fly: &str, side: Side, mm: i64) -> bool {
+        let f: FlyId = fly.parse().unwrap();
+        let pv01 = |t| self.sim.player_book().pv01_table().get(t);
+        let front = format!("{}s{}s", f.short().n_years(), f.belly().n_years());
+        let back = format!("{}s{}s", f.belly().n_years(), f.long().n_years());
+        let back_mm = (mm as f64 * pv01(f.belly()) / (2.0 * pv01(f.long()))).round() as i64;
+        let a = self.spread(&front, side, (mm / 2).max(1));
+        let b = self.spread(&back, side.opposite(), back_mm.max(1));
+        a && b
+    }
+
     pub fn position(&self, years: u32) -> i64 {
         self.sim.player_book().position(zc(years))
     }
@@ -169,7 +229,11 @@ impl Bot {
             }
             for (instr, mm) in open {
                 let side = if mm > 0 { Side::Sell } else { Side::Buy };
-                self.aggress(instr.tenor().n_years(), side, mm.abs());
+                let _ = self.send(Command::Aggress {
+                    instr,
+                    side,
+                    size_mm: mm.abs(),
+                });
             }
             self.wait(10);
         }

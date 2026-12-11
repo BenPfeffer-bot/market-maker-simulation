@@ -6,12 +6,13 @@
 //! X_k: level/slope/curvature OU factors; ε: fast mean-reverting per-pillar noise.
 //! Driven only by `step(t)` calls and inputs; the RNG is seeded from the session seed.
 
-use infl_core::{DriverId, MacroPrint, PrintKind, SimTime, Tenor, rng::stream_seed};
+use infl_core::{DriverId, MacroPrint, SimTime, Tenor, rng::stream_seed};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, StandardNormal};
 
 use crate::impact::{Impact, ImpactParams};
+use crate::macro_jump::{ReadAcross, print_jump_bp};
 use crate::params::{FactorParams, MarketParams};
 use crate::source::MarketInput;
 
@@ -25,6 +26,8 @@ pub struct MarketEngine {
     factors: [f64; 3],
     idio: Vec<f64>,
     jumps_bp: Vec<f64>,
+    /// What the day's prints have told, for the read-across of the EA flash.
+    read_across: ReadAcross,
     impact: Vec<Impact>,
     brent_open: Option<f64>,
     brent: Option<f64>,
@@ -33,7 +36,7 @@ pub struct MarketEngine {
     rng: ChaCha8Rng,
 }
 
-fn ou_step(x: f64, p: FactorParams, dt_days: f64, z: f64) -> f64 {
+pub(crate) fn ou_step(x: f64, p: FactorParams, dt_days: f64, z: f64) -> f64 {
     if dt_days <= 0.0 {
         return x;
     }
@@ -58,6 +61,7 @@ impl MarketEngine {
             factors: [0.0; 3],
             idio: vec![0.0; n],
             jumps_bp: vec![0.0; n],
+            read_across: ReadAcross::default(),
             impact: vec![Impact::default(); n],
             brent_open: None,
             brent: None,
@@ -118,15 +122,15 @@ impl MarketEngine {
     }
 
     fn apply_print(&mut self, p: &MacroPrint) {
-        let (s_h, s_c) = match p.kind {
-            PrintKind::HicpFlashHeadline => (p.surprise(), 0.0),
-            PrintKind::HicpFlashCore => (0.0, p.surprise()),
-        };
+        let shock = self.read_across.take(&self.params, p);
         for (i, tenor) in self.pillars.iter().enumerate() {
-            self.jumps_bp[i] += self
-                .params
-                .flash_jump_bp(f64::from(tenor.n_years()), s_h, s_c);
+            self.jumps_bp[i] += print_jump_bp(&self.params, &shock, f64::from(tenor.n_years()));
         }
+    }
+
+    /// Parameters of the fair.
+    pub fn params(&self) -> &MarketParams {
+        &self.params
     }
 
     /// Parameters of the flow impact.
@@ -216,6 +220,7 @@ mod tests {
 
     #[test]
     fn golden_flash_jump_applied() {
+        use infl_core::PrintKind;
         let mut m = quiet();
         let print = |kind, actual, consensus| MacroPrint {
             id: "x".into(),

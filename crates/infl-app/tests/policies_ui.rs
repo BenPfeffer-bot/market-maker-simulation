@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use common::ui::{click, desk_of, shows, type_line};
-use common::{DAY, Store, fixings, root, scenarios, tmp};
+use common::{DAY, Store, fixings, fr_fixings, root, scenarios, tmp};
 use eframe::Storage;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -21,6 +21,7 @@ use infl_app::session::{JournalTo, Pace, Session, SessionPrefs, Setup};
 use infl_app::start::DayPlan;
 use infl_app::store::{SESSION_KEY, Saved};
 use infl_core::SimTime;
+use infl_guide::Tutorial;
 use infl_sim::{Inputs, hash_events, player_commands, replay_commands};
 use infl_voice::{Lang, Persona};
 
@@ -99,7 +100,8 @@ fn setup(policies: bool) -> Setup {
     }
 }
 
-fn open_game(dir: &Path, journal: JournalTo, setup: Setup) -> Session {
+fn open_game(dir: &Path, journal: JournalTo, mut setup: Setup) -> Session {
+    setup.fr_fixings = fr_fixings();
     let persona = Persona::plain(Lang::Fr);
     Session::open_game(dir, DAY, &fixings(), Some(42), journal, persona, setup).unwrap()
 }
@@ -212,11 +214,17 @@ fn policies_need_a_bank() {
 
 type Opened = Rc<RefCell<Vec<Setup>>>;
 
-fn start_screen(saved: Saved) -> (Harness<'static, GameApp>, Opened) {
+/// Past the tutorial: these are about normal games (see tests/tutorial.rs).
+fn start_screen(mut saved: Saved) -> (Harness<'static, GameApp>, Opened) {
+    if saved.tutorial == Tutorial::NotStarted {
+        saved.tutorial = Tutorial::Skipped;
+    }
     let opened = Opened::default();
     let o = opened.clone();
-    let opener: infl_app::game::Opener = Box::new(move |seed, setup| {
+    let opener: infl_app::game::Opener = Box::new(move |seed, mut setup| {
         o.borrow_mut().push(setup.clone());
+        // As the app's opener (`main.rs`).
+        setup.fr_fixings = fr_fixings();
         let persona = Persona::plain(Lang::Fr);
         Session::open_game(
             &scenarios(),

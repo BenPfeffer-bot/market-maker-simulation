@@ -163,6 +163,10 @@ fn more(aggressor: Side, lang: Lang) -> &'static str {
 pub fn instr_name(instr: Instrument, lang: Lang) -> String {
     match instr {
         Instrument::HicpZc(t) => tenor(t, lang),
+        // The brokers do not call FR prices yet (M8): written as typed.
+        Instrument::FrZc(_) | Instrument::FrEa(_) => instr.to_string(),
+        // Brokers do not call bonds yet (M9 increment 1): said as the desk writes it.
+        Instrument::Bond(b) => b.to_string(),
     }
 }
 

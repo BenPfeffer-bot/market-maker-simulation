@@ -368,6 +368,38 @@ fn flows_limits_the_list_and_says_so() {
     assert!(none.contains(&format!("0 of {n}")), "{none}");
 }
 
+/// On the training day the EA flash is made up: its line against the open says so, and does not
+/// say it printed (brief of the lesson `macro`: no synthetic figure passes for a published one).
+#[test]
+fn on_the_training_day_the_flash_against_the_open_is_said_synthetic() {
+    let j = TempJournal::new("training");
+    let args = [
+        "play",
+        "2026-03-03-training",
+        "--macro",
+        "--seed",
+        "7",
+        "--journal",
+    ];
+    let mut child = cli(&args)
+        .arg(&j.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"end\n").unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+    let out = debrief(&j.0, &[]);
+    let lines = section(&out, "PRICED AT THE OPEN");
+    assert_eq!(lines.len(), 1, "{out}");
+    assert!(
+        lines[0].contains("synthetic HICP all items"),
+        "{}",
+        lines[0]
+    );
+    assert!(!lines[0].contains("printed"), "{}", lines[0]);
+}
+
 #[test]
 fn a_session_without_trades_has_zeros_and_empty_tables() {
     let j = TempJournal::new("idle");

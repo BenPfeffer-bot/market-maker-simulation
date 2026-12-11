@@ -119,9 +119,14 @@ impl DebriefView {
         Ok(view.told(Names::of_sim(s.sim()), s.who()))
     }
 
-    /// Of a saved journal.
-    pub fn of_journal(path: &Path, scenarios_dir: &Path, fixings: &Path) -> Result<Self, String> {
-        let (debrief, names, who) = journal::read(path, scenarios_dir, fixings)?;
+    /// Of a saved journal, with the French fixings it was played with.
+    pub fn of_journal(
+        path: &Path,
+        scenarios_dir: &Path,
+        fixings: &Path,
+        fr_fixings: &Path,
+    ) -> Result<Self, String> {
+        let (debrief, names, who) = journal::read(path, scenarios_dir, fixings, fr_fixings)?;
         Ok(Self::new(debrief).told(names, who))
     }
 
@@ -152,8 +157,17 @@ impl DebriefView {
                     .color(tables::colour(&pal, pnl)),
             );
             let exit = eur(self.debrief.exit_pnl);
-            ui.label(RichText::new(format!("exit PnL {exit} EUR")).color(pal.dim))
-                .on_hover_text("touch, less own impact");
+            let others = self.debrief.bond_pnl.or(self.debrief.rate_pnl);
+            let (exit, how) = match others {
+                Some(_) => (
+                    format!("exit PnL {exit} EUR (swaps only)"),
+                    "the swaps at the touch, less own impact; the bonds, the fixings and the \
+                     rolls are not in it",
+                ),
+                None => (format!("exit PnL {exit} EUR"), "touch, less own impact"),
+            };
+            ui.label(RichText::new(exit).color(pal.dim))
+                .on_hover_text(how);
             ui.separator();
             ui.label(RichText::new(&self.title).color(pal.dim));
         });

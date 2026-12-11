@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use infl_core::{EventRecord, Instrument, Party, SimTime};
+use infl_core::{Bp8, EventRecord, Instrument, Party, SimTime};
 use infl_data::ReplaySource;
 use infl_guide::content::amount;
 use infl_guide::{
@@ -26,8 +26,9 @@ const IMPORTANT: u8 = 2;
 
 /// The lesson `id`, or what there is.
 pub fn lesson(id: &str) -> Result<&'static Lesson, String> {
-    lesson_named(id).ok_or_else(|| {
-        let all: Vec<&str> = LESSONS.iter().map(|l| l.id).collect();
+    lesson_named(id).filter(|l| !l.desk_only()).ok_or_else(|| {
+        let terminal = LESSONS.iter().filter(|l| !l.desk_only());
+        let all: Vec<&str> = terminal.map(|l| l.id).collect();
         format!("no lesson `{id}` ({})", all.join(", "))
     })
 }
@@ -42,6 +43,25 @@ pub fn desk_view(sim: &Sim<ReplaySource>) -> DeskView<'_> {
         let touch = sim.order_book(i).touch_excluding(Party::Player)?;
         Some((Instrument::HicpZc(*t), touch))
     });
+    // The best bid and offer of the listed spreads and flies, the player's own included: the
+    // prices of their rows on SPREADS, which the lessons point at.
+    let listed = sim.spreads().into_iter();
+    let listed = listed.filter_map(|s| Some((s, sim.spread_book(s)?.touch()?)));
+    let flies = sim.flies().into_iter();
+    let flies = flies.filter_map(|f| Some((f, sim.fly_book(f)?.touch()?)));
+    // The FR lines and the bond screens, the player's own included.
+    let fr = sim.fr_lines().into_iter();
+    let fr = fr.filter_map(|i| Some((i, sim.fr_book(i)?.touch()?)));
+    let bonds = sim
+        .bond_linkers()
+        .into_iter()
+        .filter_map(|code| sim.bond_screen(&code));
+    let bonds = bonds.flat_map(|s| {
+        let two = |b: Option<(Bp8, i64)>, o: Option<(Bp8, i64)>| Some((b?.0, o?.0));
+        let linker = two(s.linker_bid, s.linker_offer).map(|t| (s.code.clone(), t));
+        let be = two(s.be_bid, s.be_offer).map(|t| (format!("{}BE", s.code), t));
+        linker.into_iter().chain(be)
+    });
     let unanswered = sim.player_rfqs().into_iter();
     let unanswered = unanswered.filter(|r| !r.quotes.contains_key(&Party::Player));
     let (auction, platforms) = (sim.player_auction(), sim.platforms());
@@ -50,7 +70,7 @@ pub fn desk_view(sim: &Sim<ReplaySource>) -> DeskView<'_> {
         over: sim.is_over(),
         book: sim.player_book(),
         limits: sim.limits(),
-        pnl: sim.player_pnl(),
+        pnl: sim.player_total_pnl(),
         orders: orders
             .chain(spreads.map(|(s, o)| resting(Target::Spread(s), o.side, o.px)))
             .collect(),
@@ -71,6 +91,19 @@ pub fn desk_view(sim: &Sim<ReplaySource>) -> DeskView<'_> {
         axes: sim.axes().iter().filter(|a| a.mine).count(),
         at_brokers: sim.player_shows().len(),
         touch: touch.collect(),
+        spreads: listed.collect(),
+        flies: flies.collect(),
+        fr: fr.collect(),
+        bonds: bonds.collect(),
+        bonds_held: sim
+            .player_bond_risk()
+            .positions
+            .into_iter()
+            .filter_map(|p| match p.instr {
+                Instrument::Bond(id) => Some((id, (p.code, p.face_mm))),
+                _ => None,
+            })
+            .collect(),
     }
 }
 
@@ -106,8 +139,13 @@ impl Coach {
             auctions: sim.auction_windows().into_iter().chain(windows).collect(),
             platforms,
             spreads: !sim.spreads().is_empty(),
+            flies: !sim.flies().is_empty(),
+            frcpi: sim.frcpi(),
+            bonds: sim.bonds_on(),
             brokers: sim.config().brokers,
             banks: sim.bank(Party::Player).is_some(),
+            macro_prints: sim.macro_on(),
+            scenario: s.id.clone(),
         };
         let calendar = MacroCalendar::load(dir)?;
         let today = calendar.on(s.date);
@@ -126,7 +164,7 @@ impl Coach {
     }
 
     fn vars(&self, v: &DeskView) -> Vars {
-        Vars::of(&v.limits.cfg, self.guide.day(), v.t)
+        Vars::on(self.guide.day(), v)
     }
 
     /// Before the open.
@@ -211,6 +249,11 @@ impl Coach {
         match words {
             ["lecons"] => self.list(),
             ["lecon", id] => match lesson_named(id) {
+                Some(l) if l.desk_only() => {
+                    println!(
+                        "  « {id} » se joue sur le bureau, `infl-app` : ses panneaux ne sont pas ici."
+                    );
+                }
                 Some(l) => self.guide.begin(l, v),
                 None => println!("  Pas de leçon « {id} » : tape `lecons`."),
             },
@@ -329,7 +372,7 @@ impl Coach {
 
     fn list(&self) {
         println!("Leçons (`lecon rfq` pour commencer) :");
-        for l in LESSONS {
+        for l in LESSONS.iter().filter(|l| !l.desk_only()) {
             let text = self.content.lesson(l);
             let done = if self.guide.is_done(l.id) { "x" } else { " " };
             println!(
@@ -425,6 +468,16 @@ mod tests {
             colour: false,
             quotes: false,
             policies: false,
+            flies: false,
+            frcpi: false,
+            fr_fixings: root.join("data/fixings/frcpixt_fr_i15.csv"),
+            bonds: false,
+            nominals: false,
+            iotas: false,
+            switches: false,
+            fixing_swaps: false,
+            rolls: false,
+            macro_prints: false,
         }
     }
 
@@ -481,12 +534,12 @@ mod tests {
                     Look::Rfqs => "rfqs",
                     Look::Orders => "orders",
                     Look::Glossary => "glossaire carry",
-                    // No lesson waits for them.
-                    Look::Auction | Look::Messages | Look::Debrief | Look::Brokers => "help",
+                    // No lesson of the terminal waits for them.
+                    _ => "help",
                 }
                 .into(),
             ],
-            Waits::AtRisk => vec!["mine 10y 10".into()],
+            Waits::AtRisk | Waits::FirstTrade => vec!["mine 10y 10".into()],
             Waits::Take(side) => vec![format!(
                 "{} 10y 10",
                 if side == Side::Buy { "mine" } else { "yours" }
@@ -494,6 +547,9 @@ mod tests {
             Waits::Flat | Waits::FlatFront => flatten(d),
             Waits::HedgedElsewhere => vec!["yours 7y 12".into()],
             Waits::SpreadTrade => vec!["yours 5s10s 10".into()],
+            Waits::FlyTrade => vec!["lift 5s10s30s 10".into()],
+            Waits::FrTrade => vec!["lift fr10y 10".into()],
+            Waits::BondTrade => vec!["lift DBRI33 10".into()],
             Waits::TwoWay => {
                 let ten: Instrument = Instrument::HicpZc("10y".parse().unwrap());
                 let quote =
@@ -501,6 +557,8 @@ mod tests {
                 touch(d, ten).map(quote).into_iter().collect()
             }
             Waits::NoOrders => vec!["cxl all".into()],
+            // Of the desk's tutorial only.
+            Waits::Did(_) | Waits::Resting | Waits::Over => vec!["help".into()],
             Waits::RfqOpen => vec!["n".into()],
             Waits::Quoted => {
                 let open = desk_view(&d.sim).rfqs;
@@ -563,7 +621,7 @@ mod tests {
             let name = format!("lessons{seed}");
             let (mut d, args) = guided(&name, seed);
             let mut typed = Vec::new();
-            for l in LESSONS {
+            for l in LESSONS.iter().filter(|l| !l.desk_only()) {
                 typed.extend(play_lesson(&mut d, l.id));
                 assert!(
                     coach(&d).guide.is_done(l.id),
@@ -612,7 +670,7 @@ mod tests {
         const CARRIED: f64 = 60_000.0;
         for id in desk_view(&d.sim).rfqs.into_iter().map(|r| r.id) {
             let r = d.sim.rfq(id).expect("open").clone();
-            let pv01 = d.sim.player_book().pv01_table().get(r.instr.tenor());
+            let pv01 = d.sim.player_book().pv01_table().of(r.instr);
             let after = d.sim.player_book().dv01(r.instr)
                 - r.client_side.sign() as f64 * r.size_mm as f64 * pv01;
             if after.abs() <= CARRIED

@@ -516,6 +516,9 @@ impl Scene {
             | Fact::Passed { .. }
             | Fact::Took(_)
             | Fact::SpreadTraded
+            | Fact::FlyTraded { .. }
+            | Fact::FrTraded { .. }
+            | Fact::BondTraded { .. }
             | Fact::Limit { .. } => {}
         }
     }

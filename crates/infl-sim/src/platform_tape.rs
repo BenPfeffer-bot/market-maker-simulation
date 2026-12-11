@@ -23,9 +23,26 @@ pub struct PlatformTape {
     /// The player's axes.
     axes: BTreeSet<u64>,
     enquiries: BTreeSet<u64>,
+    /// How the desk names a line when it is not its journal name: a bond by its code.
+    line_names: BTreeMap<PlatformLine, String>,
 }
 
 impl PlatformTape {
+    /// A tape that names these lines so.
+    pub fn naming(line_names: BTreeMap<PlatformLine, String>) -> Self {
+        Self {
+            line_names,
+            ..Self::default()
+        }
+    }
+
+    fn line_name(&self, line: PlatformLine) -> String {
+        self.line_names
+            .get(&line)
+            .cloned()
+            .unwrap_or_else(|| line.to_string())
+    }
+
     /// The line of an event, if the player may see it.
     pub fn read(&mut self, e: &Event) -> Option<TapeLine> {
         let me = Party::Player;
@@ -72,6 +89,7 @@ impl PlatformTape {
             } if *by == me => {
                 self.interests.insert(*interest_id, (*platform_id, *line));
                 let (name, side) = (self.name(*platform_id), side_word(*side));
+                let line = self.line_name(*line);
                 let text = format!("{name}: your interest, {side} {line} {size_mm}mm");
                 (text, true)
             }
@@ -80,7 +98,7 @@ impl PlatformTape {
                 interest_id,
             } => {
                 let (_, line) = self.interests.remove(interest_id)?;
-                let name = self.name(*platform_id);
+                let (name, line) = (self.name(*platform_id), self.line_name(line));
                 (format!("{name}: your interest in {line} is off"), true)
             }
             Event::PlatformTrade {
@@ -94,6 +112,7 @@ impl PlatformTape {
             } if *buyer == me || *seller == me => {
                 let side = bought(*buyer == me);
                 let (name, px) = (self.name(*platform_id), line.px_text(*px));
+                let line = self.line_name(*line);
                 let text = format!("{name}: you {side} {line} {size_mm}mm at {px}");
                 (text, true)
             }
@@ -104,6 +123,7 @@ impl PlatformTape {
                 size_mm,
             } => {
                 let (name, px) = (self.name(*platform_id), line.px_text(*px));
+                let line = self.line_name(*line);
                 (format!("{name} result: {line} {px} {size_mm}mm"), false)
             }
             Event::PlatformClose { platform_id } => {

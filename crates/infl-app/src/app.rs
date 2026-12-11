@@ -6,9 +6,10 @@
 use egui::{Rect, Ui};
 use egui_dock::{DockArea, DockState, Style, TabPath};
 use infl_core::{Instrument, Tenor};
-use infl_guide::{Cue, Look, Target};
+use infl_guide::{Cue, Look, Target, Tutorial};
 
 use crate::brokers::Question;
+use crate::coach::Coach;
 use crate::command_bar::{CommandBar, Routed, route};
 use crate::debrief::DebriefView;
 use crate::desks::Desks;
@@ -96,8 +97,13 @@ pub struct DeskApp {
     /// Which window is being drawn, 0 the main one, and which has the keyboard, or had it last.
     pub(crate) window: u32,
     pub focus: u32,
+    /// The layer the main window's dock is drawn in.
+    dock_layer: egui::LayerId,
     /// The player wants another game.
     pub new_game: bool,
+    /// Where the player is in the tutorial, remembered.
+    pub tutorial: Tutorial,
+    pub coach: Coach,
 }
 
 impl DeskApp {
@@ -140,7 +146,10 @@ impl DeskApp {
             desks: Desks::default(),
             window: 0,
             focus: 0,
+            dock_layer: egui::LayerId::background(),
             new_game: false,
+            tutorial: Tutorial::default(),
+            coach: Coach::default(),
         }
     }
 
@@ -156,6 +165,7 @@ impl DeskApp {
         app.keymap = saved.keymap;
         app.notes = saved.notes;
         app.voice_prefs = saved.voice;
+        app.tutorial = saved.tutorial;
         let mut notices = saved.notices;
         app.aside = saved.aside;
         let workspaces = app
@@ -180,6 +190,14 @@ impl DeskApp {
         app
     }
 
+    /// Plays the tutorial from chapter `at`.
+    pub fn start_course(&mut self, at: usize) {
+        self.session.with_tutor(|t, v| t.start_course(at, v));
+        if let Some(p) = self.session.tutor().progress() {
+            self.tutorial = self.tutorial.then(p);
+        }
+    }
+
     /// Writes what [`Saved::load`] reads.
     pub fn store(&self, storage: &mut dyn eframe::Storage) {
         for a in &self.aside {
@@ -199,6 +217,7 @@ impl DeskApp {
         store::write(storage, store::WORKSPACES_KEY, &workspaces);
         store::write(storage, store::DESKS_KEY, &self.desks.to_saved());
         store::write(storage, store::VOICE_KEY, &self.voice_prefs);
+        store::write(storage, store::TUTORIAL_KEY, &self.tutorial);
     }
 
     pub fn layout(&self) -> Layout {
@@ -335,6 +354,7 @@ impl DeskApp {
         self.clear.clear();
         self.talk(ui.ctx(), now);
         self.shortcuts(ui.ctx());
+        self.hold();
         self.session.tick(dt);
         self.ticks.update(&self.session, now);
         self.questions = self.question_line.follow(&self.session, now);
@@ -343,6 +363,7 @@ impl DeskApp {
 
         egui::Panel::top("status").show(ui, |ui| self.status(ui));
         egui::Panel::bottom("command").show(ui, |ui| self.command_bar(ui));
+        self.coach_strip(ui);
         self.show_questions(ui, now);
         let central = egui::CentralPanel::default().show(ui, |ui| {
             if self.screen == Screen::Debrief
@@ -370,6 +391,10 @@ impl DeskApp {
             self.show_tip(&ctx, area);
         }
         self.show_talk(&ctx, area);
+        self.coach_overlay(&ctx);
+        if let Some(p) = self.session.tutor().progress() {
+            self.tutorial = self.tutorial.then(p);
+        }
         // A flash pulses even paused.
         let flashing = self
             .session
@@ -412,6 +437,9 @@ impl DeskApp {
             clear: Vec::new(),
             wanted: Wanted::default(),
         };
+        if self.window == 0 {
+            self.dock_layer = ui.layer_id();
+        }
         let mut area = DockArea::new(&mut self.dock);
         if self.window != 0 {
             area = area.id(egui::Id::unique(("dock", self.window)));
@@ -562,24 +590,31 @@ impl DeskApp {
 
     /// Puts what a lesson asks to look at in front: where it is, or a new panel.
     pub(crate) fn look_at(&mut self, look: Look) {
-        let kinds = panels_of(look, None);
-        let mut kinds = kinds.into_iter();
-        let found = kinds.clone().find_map(|kind| {
-            let name = kind.name();
-            self.dock.find_tab_from(|p| p.kind.name() == name)
-        });
-        if let Some(path) = found {
-            if let (Some(tab), Ok(leaf)) = (tab_of(look), self.dock.leaf_mut(path.node_path()))
-                && let PaneKind::Blotter(view) = &mut leaf.tabs[path.tab.0].kind
-            {
+        // The view itself, on its tab: the panels that stand in for it are only pointed at.
+        let mut shown = true;
+        if let Some(mut kind) = panels_of(look, None).into_iter().next() {
+            let tab = tab_of(look);
+            if let (PaneKind::Blotter(view), Some(tab)) = (&mut kind, tab) {
                 view.show_tab(tab);
             }
-            // The tab was just found.
-            let _ = self.dock.set_active_tab(path);
-        } else if let Some(kind) = kinds.next() {
-            self.open(kind);
+            let name = kind.name();
+            match self.dock.find_tab_from(|p| p.kind.name() == name) {
+                Some(path) => {
+                    if let (Some(tab), Ok(leaf)) = (tab, self.dock.leaf_mut(path.node_path()))
+                        && let PaneKind::Blotter(view) = &mut leaf.tabs[path.tab.0].kind
+                    {
+                        view.show_tab(tab);
+                    }
+                    // The tab was just found.
+                    let _ = self.dock.set_active_tab(path);
+                }
+                // Not opened, too many panels: the bar says so, and nothing was looked at.
+                None => shown = self.open(kind).is_some(),
+            }
         }
-        self.session.with_tutor(|t, v| t.looked(look, v));
+        if shown {
+            self.session.with_tutor(|t, v| t.looked(look, v));
+        }
     }
 
     /// Parts of the dock a tip may not cover, as last drawn.
@@ -589,7 +624,9 @@ impl DeskApp {
 
     /// The tip pop-up.
     pub(crate) fn show_tip(&mut self, ctx: &egui::Context, area: Rect) {
-        let wanted = self.screen == Screen::Desk && self.tips.show != Show::Off;
+        // The tutorial says enough.
+        let coached = self.session.tutor().course().is_some();
+        let wanted = self.screen == Screen::Desk && self.tips.show != Show::Off && !coached;
         if !wanted || !self.tip.poll(&mut self.session) {
             self.tip.hide();
             return;
@@ -604,7 +641,7 @@ impl DeskApp {
         let mut clear = std::mem::take(&mut self.clear);
         if self.window == 0 {
             clear.extend(self.auction.rect());
-            clear.extend(self.platforms.rects());
+            clear.extend(self.platforms.rects().iter().map(|(r, _)| *r));
             clear.extend(self.settings.rect);
         }
         let answer = self.tip.show(ctx, area, panel, &clear, &self.session);
@@ -630,26 +667,51 @@ impl DeskApp {
 
     /// Where the panel a tip is about is in the main window, if it is in sight.
     fn panel_of(&self, cue: &Cue) -> Option<Rect> {
-        if cue.tip.look == Look::Auction
-            && self.window == 0
-            && let Some(rect) = self
-                .auction
-                .rect()
-                .or(self.platforms.rects().first().copied())
-        {
+        self.front_of(cue.tip.look, cue.target)
+    }
+
+    /// Where a panel that shows `look` is in front in the main window, if one is in sight.
+    pub(crate) fn front_of(&self, look: Look, target: Option<Target>) -> Option<Rect> {
+        if let Some((rect, _)) = self.floating(look) {
             return Some(rect);
         }
-        panels_of(cue.tip.look, cue.target)
+        panels_of(look, target)
             .into_iter()
             .find_map(|kind| {
                 let leaves = self.dock.main_surface().iter().filter_map(|n| n.get_leaf());
                 let mut front = leaves.filter(|l| {
                     let tab = l.tabs.get(l.active.0);
-                    tab.is_some_and(|p| p.kind.name() == kind.name())
+                    tab.is_some_and(|p| p.kind.name() == kind.name() && on_tab(&p.kind, look))
                 });
                 Some(front.next()?.rect)
             })
             .filter(|r| r.is_positive() && r.is_finite())
+    }
+
+    /// The window of the auction, or of a platform, that shows the auction view in the main
+    /// window, and its layer.
+    fn floating(&self, look: Look) -> Option<(Rect, egui::LayerId)> {
+        if look != Look::Auction || self.window != 0 {
+            return None;
+        }
+        let auction = self.auction.rect().zip(self.auction.layer());
+        auction.or(self.platforms.rects().first().copied())
+    }
+
+    /// The layer `spot` is drawn in, where [`Self::spot_rect`] finds it: the auction's window,
+    /// the dock of the main window for a panel, else the layer of its mark.
+    pub(crate) fn spot_layer(
+        &self,
+        ctx: &egui::Context,
+        spot: infl_guide::Spot,
+    ) -> Option<egui::LayerId> {
+        match spot {
+            infl_guide::Spot::View(look) => match self.floating(look) {
+                Some((_, layer)) => Some(layer),
+                None => Some(self.dock_layer),
+            },
+            _ => crate::marks::layer(ctx, spot),
+        }
     }
 
     /// Shows `line` on an IDB panel, in front of those it shares its place with: the first
@@ -694,14 +756,20 @@ impl DeskApp {
 
     /// Handles one line of the command bar.
     fn submit(&mut self, line: &str) -> Result<String, String> {
-        match route(line)? {
+        let routed = route(line)?;
+        let did = crate::coach::did_of(&routed);
+        let done = match routed {
             Routed::Debrief => self.open_debrief().map(|()| "back with `desk`".into()),
             Routed::Desk => {
                 self.screen = Screen::Desk;
                 Ok(String::new())
             }
             routed => self.session.apply(routed),
+        };
+        if let (Ok(_), Some(did)) = (&done, did) {
+            self.session.with_tutor(|t, v| t.did(did, v));
         }
+        done
     }
 
     /// Ends the session and tells where its journal is.
@@ -743,7 +811,7 @@ fn ten_years(session: &Session) -> usize {
 }
 
 /// The panels that show what a tip or a lesson is about, the best one first.
-fn panels_of(look: Look, target: Option<Target>) -> Vec<PaneKind> {
+pub(crate) fn panels_of(look: Look, target: Option<Target>) -> Vec<PaneKind> {
     use PaneKind as K;
     let idb = || K::Idb { pillar: 0 };
     match (look, target) {
@@ -751,11 +819,34 @@ fn panels_of(look: Look, target: Option<Target>) -> Vec<PaneKind> {
         (Look::Auction, _) => vec![K::Auctions, K::Runs, K::grid(), idb(), K::Spreads],
         (Look::Screen, _) => vec![K::Runs, K::grid(), idb(), K::Spreads],
         (Look::Risk, _) => vec![K::Risk],
-        (Look::Rfqs | Look::Orders, _) => vec![K::blotter()],
+        (Look::Rfqs | Look::Orders | Look::Trades, _) => vec![K::blotter()],
         (Look::Messages, _) => vec![K::Hod],
         (Look::Glossary, _) => vec![K::Guide],
         (Look::Brokers, _) => vec![K::brokers()],
         (Look::Debrief, _) => vec![],
+        (Look::Idb, _) => vec![idb()],
+        (Look::Grid, _) => vec![K::grid()],
+        (Look::Pnl, _) => vec![K::Pnl],
+        (Look::Squawk, _) => vec![K::Squawk],
+        (Look::Activity, _) => vec![K::activity()],
+        (Look::Macro, _) => vec![K::Macro],
+        (Look::Brent, _) => vec![K::Brent],
+        (Look::Spreads, _) => vec![K::Spreads],
+        (Look::Book, _) => vec![K::book()],
+        (Look::Maths, _) => vec![K::Maths],
+        (Look::News, _) => vec![K::news()],
+        (Look::Matrix, _) => vec![K::matrix()],
+        (Look::Sheets, _) => vec![K::sheet()],
+        (Look::Bonds, _) => vec![K::Bonds],
+        (Look::Seasonality, _) => vec![K::Seasonality],
+    }
+}
+
+/// A blotter shows a list of it only on its tab.
+fn on_tab(kind: &PaneKind, look: Look) -> bool {
+    match (kind, tab_of(look)) {
+        (PaneKind::Blotter(view), Some(tab)) => view.tab == tab,
+        _ => true,
     }
 }
 
@@ -764,6 +855,7 @@ fn tab_of(look: Look) -> Option<Tab> {
     match look {
         Look::Rfqs => Some(Tab::Rfqs),
         Look::Orders => Some(Tab::Orders),
+        Look::Trades => Some(Tab::Trades),
         _ => None,
     }
 }

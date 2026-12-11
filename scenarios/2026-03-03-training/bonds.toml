@@ -1,0 +1,217 @@
+# Government bonds of the EUR inflation world on 3 March 2026. Reading: crates/infl-scenario/src/bonds.rs.
+# TERMS are real and public, one source per bond here and the story in SOURCES.md.
+# LEVELS ARE SYNTHETIC: no bond price, yield, spread or iota here was ever quoted anywhere.
+
+schema_version = 1
+prices = "synthetic"
+
+# (years to maturity, basis points), linear between points, flat outside.
+[levels]
+# FRCPIxT zero-coupon swap rate less the HICPxT one.
+frcpi_spread = [[1.0, -80.0], [2.0, -50.0], [5.0, -25.0], [10.0, -12.0], [30.0, -5.0]]
+# Repo less €STR, bp.
+repo_spread_bp = 0.0
+# Share of a driver's move of the breakeven that nominal rates take.
+rate_pass_through = 0.5
+# Share of the rest of a swap move that iotas take: cash lags swaps.
+iota_flow_share = 0.25
+
+# Z-spread of the nominal bonds: added to the €STR zero rates.
+[levels.z_spread]
+france = [[2.0, 25.0], [5.0, 45.0], [10.0, 75.0], [20.0, 110.0], [30.0, 125.0]]
+germany = [[2.0, 0.0], [5.0, 8.0], [10.0, 20.0], [30.0, 45.0]]
+italy = [[2.0, 25.0], [5.0, 45.0], [10.0, 75.0], [30.0, 115.0]]
+spain = [[2.0, 15.0], [5.0, 32.0], [10.0, 55.0], [30.0, 90.0]]
+
+# Z-spread of the linker on its projected flows less that of its comparator.
+[levels.iota.hicpxt]
+france = [[3.0, 10.0], [10.0, 18.0], [20.0, 24.0], [30.0, 28.0]]
+germany = [[4.0, 20.0], [7.0, 24.0]]
+italy = [[7.0, 28.0]]
+spain = [[10.0, 25.0]]
+
+[levels.iota.frcpixt]
+france = [[10.0, 20.0]]
+
+# ---- France -------------------------------------------------------------------------------
+
+[[bond]]
+code = "OATEI29"
+isin = "FR0013410552"
+issuer = "france"
+coupon = 0.10
+maturity = "2029-03-01"
+frequency = 1
+index = "hicpxt"
+base_date = "2019-03-01"
+base_index = 103.85
+base_status = "derived"
+comparator = "OAT29"
+source = "AFT, results of the auction of 21 March 2019 (settled 25 March 2019), aft.gouv.fr/en/node/11757; OAT€i debt outstanding, aft.gouv.fr/en/encours-detaille-oatei"
+
+[[bond]]
+code = "OAT29"
+isin = "FR001400HI98"
+issuer = "france"
+coupon = 2.75
+maturity = "2029-02-25"
+frequency = 1
+source = "AFT, monthly bulletin of July 2026, aft.gouv.fr (434)"
+
+[[bond]]
+code = "OATEI36"
+isin = "FR0013327491"
+issuer = "france"
+coupon = 0.10
+maturity = "2036-07-25"
+frequency = 1
+index = "hicpxt"
+base_date = "2017-07-25"
+base_index = 101.92032
+base_status = "derived"
+comparator = "OAT36"
+source = "AFT, launch of 28 March 2018 (settled 6 April 2018), aft.gouv.fr/en/node/9835"
+
+[[bond]]
+code = "OATI36"
+isin = "FR0013524014"
+issuer = "france"
+coupon = 0.10
+maturity = "2036-03-01"
+frequency = 1
+index = "frcpixt"
+base_date = "2020-03-01"
+base_index = 104.39
+base_status = "derived"
+comparator = "OAT36"
+source = "AFT, launch of 8 July 2020, aft.gouv.fr/en/node/12107"
+
+[[bond]]
+code = "OAT36"
+isin = "FR0013154044"
+issuer = "france"
+coupon = 1.25
+maturity = "2036-05-25"
+frequency = 1
+source = "AFT, OAT outstanding list, aft.gouv.fr, read in search results"
+
+[[bond]]
+code = "OATEI47"
+isin = "FR0013209871"
+issuer = "france"
+coupon = 0.10
+maturity = "2047-07-25"
+frequency = 1
+index = "hicpxt"
+base_date = "2016-07-25"
+base_index = 100.44968
+base_status = "derived"
+comparator = "OAT48"
+source = "AFT, OAT€i debt outstanding, aft.gouv.fr/en/encours-detaille-oatei; reopened 20 April 2017, aft.gouv.fr/en/node/9906"
+
+[[bond]]
+code = "OAT48"
+isin = "FR0013257524"
+issuer = "france"
+coupon = 2.00
+maturity = "2048-05-25"
+frequency = 1
+source = "AFT, OAT outstanding list, aft.gouv.fr, read in search results"
+
+# ---- Germany ------------------------------------------------------------------------------
+
+[[bond]]
+code = "DBRI30"
+isin = "DE0001030559"
+issuer = "germany"
+coupon = 0.50
+maturity = "2030-04-15"
+frequency = 1
+index = "hicpxt"
+base_date = "2014-04-10"
+base_index = 99.15592
+base_status = "derived"
+comparator = "DBR30"
+source = "Finanzagentur factsheet, deutsche-finanzagentur.de/en/federal-securities/factsheet/isin/DE0001030559"
+
+[[bond]]
+code = "DBR30"
+isin = "DE0001102499"
+issuer = "germany"
+coupon = 0.00
+maturity = "2030-02-15"
+frequency = 1
+source = "Finanzagentur factsheet, deutsche-finanzagentur.de/en/federal-securities/factsheet/isin/DE0001102499"
+
+[[bond]]
+code = "DBRI33"
+isin = "DE0001030583"
+issuer = "germany"
+coupon = 0.10
+maturity = "2033-04-15"
+frequency = 1
+index = "hicpxt"
+base_date = "2021-02-11"
+base_index = 104.475
+base_status = "published"
+comparator = "DBR33"
+source = "Finanzagentur factsheet, deutsche-finanzagentur.de/en/federal-securities/factsheet/isin/DE0001030583; base index in the Bundesbank tender notice of 4 October 2022"
+
+[[bond]]
+code = "DBR33"
+isin = "DE000BU2Z007"
+issuer = "germany"
+coupon = 2.30
+maturity = "2033-02-15"
+frequency = 1
+source = "Finanzagentur factsheet, deutsche-finanzagentur.de/en/federal-securities/factsheet/isin/DE000BU2Z007"
+
+# ---- Italy --------------------------------------------------------------------------------
+
+[[bond]]
+code = "BTPEI33"
+isin = "IT0005482994"
+issuer = "italy"
+coupon = 0.10
+maturity = "2033-05-15"
+frequency = 2
+index = "hicpxt"
+base_date = "2021-11-15"
+base_index = 107.78267
+base_status = "published"
+comparator = "BTP33"
+source = "Banca d'Italia, coupon notice of 16 November 2026, bancaditalia.it (cs-BTP-Indicizzati-16112026.pdf); base index in the Treasury's example of 15 May 2022 as quoted on rivaluta.it"
+
+[[bond]]
+code = "BTP33"
+isin = "IT0005518128"
+issuer = "italy"
+coupon = 4.40
+maturity = "2033-05-01"
+frequency = 2
+source = "Borsa Italiana sheet, borsaitaliana.it/borsa/obbligazioni/mot/btp/scheda/IT0005518128.html; issue of 28 October 2022 in the press"
+
+# ---- Spain --------------------------------------------------------------------------------
+
+[[bond]]
+code = "BONOEI36"
+isin = "ES0000012O18"
+issuer = "spain"
+coupon = 1.15
+maturity = "2036-11-30"
+frequency = 1
+index = "hicpxt"
+base_date = "2023-11-30"
+base_index = 124.04667
+base_status = "derived"
+comparator = "BONO37"
+source = "BOE-A-2026-4949 (Tesoro, 2 March 2026), ISIN in the Banco de España result of 5 March 2026 (BON10032026.pdf)"
+
+[[bond]]
+code = "BONO37"
+isin = "ES0000012I24"
+issuer = "spain"
+coupon = 0.85
+maturity = "2037-07-30"
+frequency = 1
+source = "Banco de España, Comu2554 (2025): ISIN, coupon and maturity"

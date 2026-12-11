@@ -1,15 +1,20 @@
 //! With their temperament as policy (`Rules`), the traders of the named banks do what they did
 //! before policies existed: whole days with the banks on, pinned.
 
+#[cfg(target_os = "macos")]
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
 use infl_core::{Event, SimTime};
+#[cfg(target_os = "macos")]
 use infl_sim::{Sim, hash_events, load_session};
 
+#[cfg(target_os = "macos")]
 fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
+#[cfg(target_os = "macos")]
 fn day(seed: u64, quotes: bool) -> u64 {
     let (_, _, sim) = load_session(
         &root().join("scenarios"),

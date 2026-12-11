@@ -4,7 +4,7 @@
 mod common;
 
 use common::ui::{Desk, click, desk_of, painted, shows};
-use common::{DAY, fixings, open, play, root, scenarios};
+use common::{DAY, fixings, fr_fixings, open, play, root, scenarios};
 use infl_app::app::DeskApp;
 use infl_app::bonds::{DeskBonds, Drivers, EVERY_MS};
 use infl_app::layout::{Area, Layout};
@@ -32,7 +32,7 @@ fn noon() -> Session {
 fn the_sheet_is_that_of_the_public_mids_and_the_drivers_out() {
     let mut s = noon();
     let scenario = Scenario::load(&scenarios().join(DAY)).unwrap();
-    let mut mine = DeskBonds::load(&scenarios().join(DAY), &scenario, &fixings())
+    let mut mine = DeskBonds::load(&scenarios().join(DAY), &scenario, &fixings(), &fr_fixings())
         .unwrap()
         .unwrap();
     let opening = mine.open().unwrap();
@@ -75,13 +75,17 @@ fn it_is_priced_again_every_thirty_seconds_of_market() {
 }
 
 fn bonds_desk(s: Session) -> Desk {
+    bonds_desk_at(s, SIZE)
+}
+
+fn bonds_desk_at(s: Session, size: [f32; 2]) -> Desk {
     let mut a = DeskApp::new(s, None);
     a.tips.show = infl_app::tutor::Show::Off;
     a.arrange(Layout::docked(Area::tabs(vec![Pane::new(
         PaneKind::Bonds,
         1,
     )])));
-    let mut h = desk_of(a, SIZE);
+    let mut h = desk_of(a, size);
     h.run_steps(3);
     h
 }
@@ -120,14 +124,16 @@ fn its_lessons_are_one_click_away() {
     assert!(tabs.any(|(_, p)| p.kind.name() == "MATHS"));
 }
 
-/// Writes `target/infl-app-bonds.png`. Needs a GPU adapter.
-/// Run: `cargo test -p infl-app --test bonds_panel -- --ignored`.
+/// Writes `target/infl-app-bonds.png` and `target/infl-app-bonds-900x600.png`. Needs a GPU
+/// adapter. Run: `cargo test -p infl-app --test bonds_panel -- --ignored`.
 #[test]
 #[ignore]
 fn render_bonds() {
-    let mut h = bonds_desk(noon());
-    h.state_mut().session.submit("pause").unwrap();
-    h.run_steps(3);
-    let out = root().join("target/infl-app-bonds.png");
-    h.render().expect("wgpu render").save(&out).unwrap();
+    for (size, name) in [(SIZE, "bonds"), ([900.0, 600.0], "bonds-900x600")] {
+        let mut h = bonds_desk_at(noon(), size);
+        h.state_mut().session.submit("pause").unwrap();
+        h.run_steps(3);
+        let out = root().join(format!("target/infl-app-{name}.png"));
+        h.render().expect("wgpu render").save(&out).unwrap();
+    }
 }

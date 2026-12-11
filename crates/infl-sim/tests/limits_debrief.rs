@@ -113,6 +113,10 @@ fn sample(min: i64, thirty: i64, pnl: f64) -> Sample {
         dispersion_bp: Vec::new(),
         positions: vec![100, 10, thirty],
         pnl,
+        fr_mid_bp: Vec::new(),
+        fr_positions: Vec::new(),
+        quoted: vec![true; 3],
+        screen_bp: vec![Some(200.0); 3],
     }
 }
 
@@ -159,6 +163,7 @@ fn report(events: Vec<(i64, Event)>, samples: Vec<Sample>, replaced: Vec<Sample>
         timeline: Timeline {
             pillars: tenors(),
             samples,
+            fr_tenors: Vec::new(),
         },
         replaced,
         end_t,

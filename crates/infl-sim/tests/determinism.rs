@@ -53,7 +53,9 @@ fn without_auctions_the_streams_are_the_pinned_ones() {
 }
 
 /// The same day with auctions on, taken again when they went from 3 to 5 minutes (the first
-/// event that differs is the 08:45 opening, whose `closes_at` is 08:50 instead of 08:48).
+/// event that differs is the 08:45 opening, whose `closes_at` is 08:50 instead of 08:48), and
+/// when the dealers came to judge a frozen mid against their view of a minute before too
+/// (2026-12-07: a few interests fewer, see `AUCTION_SLOW_VIEW_MS`).
 #[cfg(target_os = "macos")]
 #[test]
 fn with_auctions_the_stream_is_the_pinned_one() {
@@ -67,7 +69,7 @@ fn with_auctions_the_stream_is_the_pinned_one() {
     .unwrap();
     sim.run_until(SimTime::from_hms(23, 0, 0), false);
     let got = hash_events(&sim.take_events());
-    assert_eq!(got, 0xd1e1_60ee_b83e_5061, "{got:016x}");
+    assert_eq!(got, 0x7697_8824_9858_d5c1, "{got:016x}");
 }
 
 #[test]

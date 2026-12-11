@@ -10,7 +10,7 @@ use infl_pricing::PricingError;
 use infl_pricing::asw::{AswKind, SwapValue, dirty_at_z, iota, z_spread};
 use infl_pricing::bond::{Cashflows, settlement};
 use infl_pricing::breakeven::{
-    cash_breakeven, fly, forward_breakeven, forward_yield, matched_swap_breakeven,
+    cash_breakeven, fisher_breakeven, fly, forward_breakeven, forward_yield, matched_swap_breakeven,
 };
 use infl_pricing::linker::{deseasonalised, index_ratio, project};
 
@@ -304,6 +304,53 @@ fn golden_breakeven_arithmetic() {
     let curve = index(&[], Seasonality::none());
     let b = matched_swap_breakeven(&curve, settle(), d(2029, 3, 5), 3.0).unwrap();
     assert!(close(b, 0.020_331_234_095_447_2, 1e-11));
+}
+
+/// France 0.10% real, 1 March 2029 (OAT€i, AFT), and its comparator, France 2.75% 25 February
+/// 2029: same maturity within four days.
+fn oatei_29() -> BondTerms {
+    BondTerms {
+        indexation: Some(Indexation {
+            index: LinkerIndex::HicpXt,
+            base_index: 103.85,
+            comparator: "OAT29".into(),
+        }),
+        ..bond(0.001, d(2029, 3, 1), 1)
+    }
+}
+
+#[test]
+fn golden_real_dv01_is_longer_than_the_nominal_one() {
+    // DV01 per 100 = 1e-4 · Σ t·CF·(1 + y)^−(t+1).
+    // OAT€i 2029 at 0.50% real: last coupon 1 March 2026, 361 of 365 days to the next, t =
+    // 0.98904110, 1.98904110, 2.98904110 on 0.10, 0.10, 100.10: 0.029360293254 per 100 of real
+    // face, 293.60 EUR per bp for 1mm real (real dirty price 98.817301752188).
+    let c = Cashflows::new(&oatei_29(), settle()).unwrap();
+    assert!(close(c.dirty(0.005), 98.817_301_752_187_53, 1e-9));
+    let real = 1e4 * c.dv01(0.005);
+    assert!(close(real, 293.602_932_544_927_3, 1e-4));
+    // OAT 2.75% 2029 at 2.50%: 357 of 365 days to 25 Feb 2027, t = 0.97808219 + i on 2.75,
+    // 2.75, 102.75: 0.028498467635 per 100, 284.98 EUR per bp for 1mm (dirty 100.768527863715).
+    let n = Cashflows::new(&bond(0.0275, d(2029, 2, 25), 1), settle()).unwrap();
+    assert!(close(n.dirty(0.025), 100.768_527_863_715_3, 1e-9));
+    let nominal = 1e4 * n.dv01(0.025);
+    assert!(close(nominal, 284.984_676_347_928_5, 1e-4));
+    // Same maturity, yet the low real coupon and yield put more weight on the redemption.
+    assert!(real > nominal);
+}
+
+#[test]
+fn golden_fisher_breakeven() {
+    // (1 + y_nom)/(1 + y_real) − 1 = (y_nom − y_real)/(1 + y_real).
+    // 2.60% nominal, 0.60% real: 0.02/1.006 = 1.988071570577%, 1.19 bp below the 2% simple
+    // difference: a positive real yield puts the exact one below.
+    let simple = cash_breakeven(0.026, 0.006);
+    let exact = fisher_breakeven(0.026, 0.006);
+    assert!(close(exact, 0.019_880_715_705_765_41, 1e-15));
+    assert!(close(1e4 * (exact - simple), -1.192_842_942_345_93, 1e-9));
+    // 2.60% nominal, −0.50% real: 0.031/0.995 = 3.115577889447%, 1.56 bp above the 3.10%.
+    let exact = fisher_breakeven(0.026, -0.005);
+    assert!(close(exact, 0.031_155_778_894_472_36, 1e-15));
 }
 
 #[test]

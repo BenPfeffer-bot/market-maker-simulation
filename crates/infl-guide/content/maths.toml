@@ -2,6 +2,67 @@
 # `tests/maths.rs`. Figures come from the live market, or from an example while it is empty:
 # placeholders only, see `Numbers::vars`. Prices are in bp.
 
+[parts]
+a = "L'inflation et l'indice"
+b = "Les obligations"
+c = "Swaps et obligations"
+d = "Outils du desk"
+
+[lessons.real]
+short = "Réel"
+title = "Réel, nominal et breakeven"
+about = "Ce qu'est un rendement réel, et pourquoi l'écart avec le nominal est l'inflation que le marché paie."
+steps = [
+  "Un placement nominal promet des euros ; un placement réel promet du pouvoir d'achat. Le rendement réel est ce qu'il te reste une fois l'inflation passée. Une indexée vend cette certitude : tu sais ce que ton argent achètera, pas combien d'euros il fera.",
+  "Le rendement nominal contient le réel, l'inflation attendue, et une prime pour l'incertitude sur cette inflation. L'inflation qui rend égales une nominale et une indexée de même échéance s'appelle le breakeven : au-dessus, l'indexée gagne ; en dessous, la nominale.",
+  "Sur l'exemple allemand de 2033, la nominale rend {nominal} %, l'indexée {real} % réel. Les écrans prennent la différence : {cash_be} bp.",
+  "La relation exacte se compose : un plus le nominal égale un plus le réel, fois un plus le breakeven. Elle donne {fisher_be} bp, soit {fisher_gap} bp de moins que la différence ; l'écart grandit avec le rendement réel. Le panneau des obligations montre les deux. Deacon et al., ch. 1, p. 5–6, ch. 5, p. 85–88 et ch. 10, p. 297–300.",
+]
+
+[lessons.index]
+short = "Indice"
+title = "Quel indice ? HICPxT et FRCPI"
+about = "Ce qu'un contrat indexé paie vraiment : un indice précis, pas ton inflation."
+steps = [
+  "Un swap ou une obligation indexée paie la hausse d'un indice choisi au contrat, pas celle de ton panier. En euro, deux indices servent : celui des prix harmonisés de la zone euro hors tabac (HICPxT), publié par Eurostat, et celui des prix français hors tabac (FRCPI), publié par l'INSEE.",
+  "En {index_month}, sur une base 100 en 2015, le HICPxT vaut {hicp_last} : il a monté de {hicp_yoy} % en un an. Le FRCPI vaut {fr_last}, soit {fr_yoy} % sur un an. Deux indices, deux inflations.",
+  "Le tabac est retiré des deux. En France la loi exclut le tabac de toute indexation, pour qu'une hausse de taxe sur les cigarettes ne se retrouve pas dans les salaires et les contrats ; les titres sur la zone euro suivent la même série sans tabac.",
+  "Si tu dois de l'inflation française et que tu te couvres en HICPxT, il te reste l'écart entre les deux indices : c'est le risque de base. Sur le desk, il se traite comme un spread entre la France et la zone euro. Deacon et al., ch. 2, p. 10–13.",
+]
+
+[lessons.lag]
+short = "Décalage"
+title = "Le décalage d'indexation"
+about = "Quel mois d'indice compte pour un flux, et pourquoi trois mois plus tôt."
+steps = [
+  "Un indice ne sort qu'après la fin de son mois, et celui qui règle doit connaître le montant exact. Les flux suivent donc l'indice de quelques mois plus tôt : c'est le décalage, trois mois pour les produits en euro.",
+  "Un swap zéro-coupon prend l'indice d'un seul mois. Traité le {day}, il part de l'indice {swap_base_of}, {swap_base}, et finira sur celui {swap_end_of}.",
+  "Une indexée avance chaque jour entre deux mois. Achetée le {day}, elle se règle le {settle} : on part de l'indice {ref_first_of} ({ref_first}) et on parcourt {ref_weight} de l'écart vers celui {ref_second_of} ({ref_second}). L'indice de référence vaut {ref_index}, arrondi à la cinquième décimale.",
+  "Le décalage a un prix : l'inflation des trois derniers mois avant l'échéance n'est pas payée, et à sa place vient celle des trois mois avant le départ, déjà connue. Sur une obligation longue l'écart est faible ; sur une courte il pèse. Deacon et al., ch. 2, p. 26–28.",
+]
+
+[lessons.seasonality]
+short = "Saison"
+title = "La saisonnalité"
+about = "Pourquoi janvier fait baisser l'indice, et ce que cela change pour une indexée courte."
+steps = [
+  "L'indice n'est pas corrigé des saisons. Les soldes tirent les prix vers le bas en janvier et en juillet ; les nouvelles collections et l'énergie les remontent au printemps et à l'automne.",
+  "Le moteur mesure l'effet de chaque mois sur les {season_years} dernières années de HICPxT : sa hausse moyenne moins la hausse moyenne de tous les mois, en variation logarithmique : les effets de plusieurs mois s'additionnent. Janvier ressort à {season_jan} %, juillet à {season_jul} %, mars à {season_mar} %.",
+  "Ces effets se compensent sur douze mois : un swap d'un nombre entier d'années ne les voit pas. Ils comptent entre deux dates qui ne sont pas à un an d'écart : de décembre à juin, la saison seule fait monter l'indice de {season_june} %.",
+  "Une indexée courte dont la référence tombe en juin semble donc payer plus d'inflation qu'une autre si on lit son breakeven avec une inflation constante : sur deux ans, l'écart vaut environ {season_be2} bp par an. Le panneau de saisonnalité montre ces effets mois par mois. Deacon et al., ch. 2, p. 15–17.",
+]
+
+[lessons.release]
+short = "Publication"
+title = "Un chiffre : flash, final, retard, révision"
+about = "Quand un indice compte, et ce qui se passe s'il manque ou change."
+steps = [
+  "Eurostat donne l'inflation d'un mois deux fois : une estimation rapide, le flash, à la fin du mois ou juste après, puis l'indice final vers le milieu du mois suivant. Seul le final fixe les paiements ; le flash fait bouger les prix parce qu'il annonce l'essentiel du final.",
+  "L'indice {ref_second_of} est sorti le {release_second} : le {day}, la référence d'une indexée réglée le {settle} est donc connue. Celui {release_next_of} sortira le {release_next}.",
+  "Un chiffre peut être corrigé plus tard. Les contrats gardent le premier publié : une correction ne change aucun flux déjà fixé. Quand l'institut change d'année de base, la nouvelle série est raccordée à l'ancienne pour que les coefficients ne bougent pas : l'INSEE est passé à la base 2025 début 2026, et le FRCPI du jeu est raccordé ainsi.",
+  "Si le chiffre manque le jour où il faut payer, le contrat prévoit un indice de secours : le dernier connu, prolongé au rythme moyen de l'année passée. Ce secours ignore la saison, et le vrai chiffre, une fois sorti, ne refait en général pas le paiement. Deacon et al., ch. 2, p. 13–15.",
+]
+
 [lessons.zc]
 short = "Taux zéro-coupon"
 title = "Le taux zéro-coupon"
@@ -101,15 +162,70 @@ steps = [
   "Une journée de simulation ne fait ni fixing ni vieillissement : ces chiffres servent à comprendre le prix, pas à calculer le PnL du jour.",
 ]
 
-[lessons.bonds]
-short = "Obligations"
-title = "Nominale et indexée"
-about = "Ce que paie une obligation indexée, et ce qu'on paie pour l'acheter."
+[lessons.issuers]
+short = "Émetteurs"
+title = "Les émetteurs de la zone euro"
+about = "Qui émet des indexées en euro, sur quel indice, et contre quelle nominale."
 steps = [
-  "Une obligation nominale paie des coupons fixes et rend cent à l'échéance. Son rendement est un taux nominal : il contient l'inflation que le marché attend.",
-  "Une indexée paie un coupon réel sur un nominal qui suit l'indice des prix. Le coefficient d'indexation est l'indice de référence du jour sur celui de son émission. Dans un exemple, {reference} sur {base} font {ratio}.",
-  "Elle se cote en réel : un prix propre de {clean} et un coupon couru de {accrued}. On paie leur somme multipliée par le coefficient, soit {cash} pour cent de nominal.",
-  "À l'échéance elle rend cent fois le coefficient de ce jour-là, et au moins cent : le plancher ne porte que sur le remboursement. Son rendement réel se lit sur le prix réel ; le rendement nominal est celui d'une nominale voisine, sa référence.",
+  "Une obligation nominale paie des coupons fixes et rend cent : son rendement contient l'inflation que le marché attend. Une indexée paie un coupon réel sur un nominal qui suit l'indice des prix : son rendement est réel.",
+  "En euro, quatre États émettent des indexées, tous sur le même modèle : le coupon et le remboursement sont multipliés par le coefficient d'indexation. Le jeu en traite {n_linkers} : France {n_fr}, Allemagne {n_de}, Italie {n_it}, Espagne {n_es}.",
+  "Toutes suivent l'indice de la zone euro hors tabac, sauf {frcpi_codes}, sur l'indice français. La France tient les deux courbes : l'OATi depuis 1998 sur son propre indice, l'OAT€i depuis 2001 sur celui de la zone euro.",
+  "Chaque indexée a une nominale de référence, du même État et d'échéance voisine : son breakeven se mesure contre elle. Les coupons sont annuels, sauf ceux de {semiannual_codes}, payés deux fois par an. Deacon et al., ch. 6, p. 106–112 et ch. 7, p. 226–228.",
+]
+
+[lessons.bonds]
+short = "Coefficient"
+title = "Le coefficient d'indexation"
+about = "Combien tu paies pour cent de nominal d'une indexée."
+steps = [
+  "Le nominal d'une indexée suit l'indice depuis sa date de base, fixée à son émission. Le coefficient d'indexation mesure ce chemin : l'indice de référence du jour divisé par celui de la base.",
+  "Prends l'indexée allemande {ex_coupon} % réel du {ex_maturity}, de base {base}. Réglée le {settle}, sa référence vaut {ref_index} : le coefficient est {ratio}, tronqué à la sixième décimale puis arrondi à la cinquième.",
+  "Elle se cote en réel. À un rendement réel de {real} %, le prix propre est {clean} et le coupon couru {accrued}. Tu paies leur somme multipliée par le coefficient : {cash} pour cent de nominal.",
+  "Chaque coupon et le remboursement sont multipliés par le coefficient de leur date. Un titre émis il y a longtemps porte toute l'inflation passée ; un titre neuf démarre près de un. Deacon et al., ch. 6, p. 109 et p. 165–167.",
+]
+
+[lessons.floor]
+short = "Plancher"
+title = "Le plancher de déflation"
+about = "Ce que l'État garantit si les prix baissent, et quand cela compte."
+steps = [
+  "À l'échéance, une indexée rend cent fois le coefficient de ce jour-là. Si les prix ont baissé depuis la base, le coefficient passe sous un : les États de la zone euro rendent alors cent quand même. C'est le plancher, et il ne porte que sur le remboursement, pas sur les coupons.",
+  "Pour l'indexée allemande de {ex_maturity}, au coefficient {ratio}, il faudrait que l'indice baisse de {floor_fall} % d'ici l'échéance pour que le plancher serve : il ne vaut presque rien.",
+  "Un titre émis récemment est plus près de son plancher. {young_code}, au coefficient {young_ratio}, n'a besoin que d'une baisse de {young_fall} % : la garantie compte davantage pour lui.",
+  "Le plancher est une option que l'État donne au porteur : le droit de recevoir cent au lieu de cent fois le coefficient. Le jeu la compte pour ce qu'elle rapporterait aujourd'hui, rien tant que l'indice est au-dessus de la base ; sa vraie valeur grandit avec l'incertitude sur l'inflation. Deacon et al., ch. 2, p. 28–30 et ch. 9, p. 293.",
+]
+
+[lessons.real-yield]
+short = "Rendement réel"
+title = "Le rendement réel et ses pièges"
+about = "Ce que mesure un rendement réel coté, et ce qu'un bp de réel pèse."
+steps = [
+  "Le rendement réel se calcule sur le prix réel, comme celui d'une nominale sur son prix : on actualise les coupons et le remboursement réels. À {real} %, l'indexée allemande de 2033 vaut {clean} en réel.",
+  "Ce rendement se mesure en indice décalé de trois mois. Sur une indexée courte, l'inflation des mois déjà publiés mais pas encore entrés dans la référence suffit à l'écarter d'un vrai rendement réel ; la saison la fait bouger pour la même raison.",
+  "Ses flux sont repoussés vers la fin : coupon faible, remboursement indexé. Pour un million de nominal réel, un bp de rendement réel vaut {real_dv01} euros, contre {beta_dv_nominal} pour sa nominale, qui paie 2,30 % ; coefficient compris, l'indexée porte {cash_dv01} euros.",
+  "Un bp de réel n'est donc pas un bp de nominal : on couvre l'un par l'autre en DV01, puis au bêta. Le jeu ne trace pas de courbe réelle zéro-coupon : il part des swaps et d'un écart propre à chaque obligation. Deacon et al., ch. 5, p. 73–77 et ch. 2, p. 23–26.",
+]
+
+[lessons.forecast]
+short = "Pas une prévision"
+title = "Le breakeven n'est pas une prévision"
+about = "Pourquoi un breakeven peut s'écarter de l'inflation attendue, dans un sens ou dans l'autre."
+steps = [
+  "Un breakeven de {cash_be} bp n'est pas l'inflation que le marché attend. C'est un prix, et trois effets s'y ajoutent à l'attente.",
+  "La prime de risque : le porteur d'une nominale perd si l'inflation surprend à la hausse, et se fait payer pour ce risque. Elle pousse le breakeven au-dessus de l'attente.",
+  "La liquidité : les indexées se traitent moins que les nominales, et leurs acheteurs exigent un rendement réel plus haut. Le breakeven baisse d'autant. La convexité le tire aussi un peu vers le bas sur les échéances longues.",
+  "Ces effets se contrarient et ne se mesurent pas un par un. Un État qui émet des indexées économise la prime de risque s'il y en a une, mais paie la liquidité ; la France a ouvert la voie dans la zone euro. Lis un breakeven comme un prix. Deacon et al., ch. 5, p. 90–92 et ch. 4, p. 57–72.",
+]
+
+[lessons.square]
+short = "Carré"
+title = "Le carré nominal-réel-swaps"
+about = "Quatre marchés, trois écarts : chacun se lit à partir des autres."
+steps = [
+  "Quatre marchés se tiennent : les obligations nominales, les indexées, les swaps de taux et les swaps d'inflation. Trois écarts les relient, et le moins liquide se déduit des trois autres.",
+  "Nominale contre indexée, c'est le breakeven obligataire : sur l'exemple allemand de 2033, {nominal} % moins {real} %, soit {cash_be} bp.",
+  "Obligation contre swap de taux, c'est l'asset swap : on échange les flux de chaque titre contre le taux court. La nominale rend alors {z_comparator} bp au-dessus de la courbe, l'indexée {z_linker} bp.",
+  "Le dernier coin, le swap d'inflation sur les mêmes dates, est à {swap_be} bp. Le carré se referme : swap moins breakeven obligataire, {iota_y} bp, et asset swap de l'indexée moins celui de la nominale, {iota_z} bp, mesurent presque la même chose, l'iota. Dans le jeu, les indexées sont calculées à partir des swaps et de leur iota. Deacon et al., ch. 9, p. 269–272.",
 ]
 
 [lessons.breakeven]
@@ -117,10 +233,11 @@ short = "Breakeven"
 title = "Le breakeven et l'iota"
 about = "L'inflation que le marché obligataire paie, comparée à celle des swaps."
 steps = [
-  "Le breakeven d'une indexée est le rendement de sa nominale de référence moins son rendement réel : {nominal} % moins {real} %, soit {cash_be} bp. C'est l'inflation qui rend les deux placements égaux.",
-  "Le swap d'inflation sur les mêmes dates de référence est à {swap_be} bp. Swap moins obligation, ici {iota_y} bp : l'inflation est moins chère dans l'obligation.",
+  "Le breakeven de l'indexée allemande de 2033 vaut {cash_be} bp, vu dans la leçon sur le réel. Le swap d'inflation sur les mêmes dates de référence est à {swap_be} bp. Swap moins obligation, ici {iota_y} bp : l'inflation est moins chère dans l'obligation.",
   "Vu de l'obligation, on échange chaque flux contre le taux court. L'indexée paie {z_linker} bp au-dessus de la courbe, sa référence {z_comparator} : l'écart, {iota_z} bp, est l'iota.",
   "Un iota positif se garde en achetant l'indexée, en lui échangeant ses flux par un swap et en la finançant par la nominale. Il paie le bilan, le repo, et le risque qu'il s'élargisse encore. La convention compte : en asset swap par le produit, le même iota n'a pas la même valeur.",
+  "Le financement se fait en repo : l'indexée achetée est prêtée contre du cash, la nominale vendue est empruntée. Chaque taux de repo peut s'écarter du taux court. Le jeu prend un repo égal à l'€STR, écart de {repo_spread} bp : ce coût n'y pèse pas encore.",
+  "Tant que l'iota reste sous ce que coûtent le bilan et le repo, personne n'a intérêt à le fermer : swaps et obligations bougent ensemble, dans une bande. S'il en sort, l'arbitrage le ramène. Deacon et al., ch. 9, p. 279–281.",
 ]
 
 [lessons.bfly]
@@ -129,9 +246,52 @@ title = "Le butterfly de breakevens"
 about = "Trois indexées d'un même émetteur : le milieu est-il à sa place ?"
 steps = [
   "Le fly de breakevens vaut deux fois celui du milieu moins ceux des ailes. Dans un exemple, 2 × {fly_belly} − {fly_short} − {fly_long} font {bfly} bp : le milieu est bas contre ses voisins.",
-  "On les compare corrigés de la saisonnalité : deux indexées remboursées sur des mois différents n'ont pas le même rendement réel pour la seule raison du mois.",
+  "On les compare corrigés de la saisonnalité, vue dans sa propre leçon : deux indexées remboursées sur des mois différents n'ont pas le même rendement réel pour la seule raison du mois.",
   "Acheter le fly, c'est acheter le breakeven du milieu deux fois et vendre chaque aile une fois, en DV01 de breakeven. Pour vingt-cinq millions de milieu à {dv_belly} euros par bp et par million, les ailes à {dv_short} et {dv_long} demandent {wing_short} et {wing_long} millions.",
   "Chaque breakeven est une indexée contre une nominale : un fly en compte six. Les coûts de l'écart et du financement mangent vite ce qu'un fly promet.",
+]
+
+[lessons.zero-par]
+short = "Zéro/pair"
+title = "Zéro contre pair"
+about = "Pourquoi un swap zéro-coupon cote au-dessus d'une obligation à coupons quand la courbe monte."
+steps = [
+  "Un swap zéro-coupon paie toute l'inflation en une fois, à l'échéance. Une obligation à coupons en paie une part chaque année : son breakeven est une moyenne des taux zéro-coupon de ses dates de paiement.",
+  "Quand la courbe monte, cette moyenne est sous le taux de la dernière date ; quand elle baisse, au-dessus. Ici le 2y est à {z2} bp et le 10y à {z10} : {zero_par}",
+  "Les indexées en euro ont des coupons très bas, {ex_coupon} % pour l'allemande de 2033 : elles ressemblent à des zéro-coupon et l'écart reste petit. Il grandit avec le coupon et la pente. Deacon et al., ch. 9, p. 285–288.",
+]
+
+[lessons.beta]
+short = "Bêta"
+title = "Le bêta d'une indexée"
+about = "Pourquoi une indexée couverte point pour point par une nominale garde du risque."
+steps = [
+  "Une indexée et sa nominale ne bougent pas d'autant. Quand les taux nominaux montent, le rendement réel monte en général moins : une partie du mouvement passe dans le breakeven.",
+  "Le bêta mesure cette part : variation du rendement réel sur variation du rendement nominal. Si la nominale allemande prend {beta_dy} bp pendant que l'indexée en prend {beta_dr}, le bêta vaut {beta}.",
+  "Vingt-cinq millions de l'indexée de 2033 portent {beta_dv_linker} euros par bp de rendement réel, coefficient compris ; un million de sa nominale en porte {beta_dv_nominal}. Couvrir point pour point demande {beta_full} millions de nominale ; au bêta, {beta_hedge} suffisent.",
+  "Le bêta change d'une période à l'autre : couvert au bêta, il reste un risque. Au jour le jour, le breakeven bouge surtout par sa jambe nominale. Deacon et al., ch. 5, p. 77–81 et p. 92.",
+]
+
+[lessons.hedge]
+short = "Couverture"
+title = "Couvrir un swap avec une indexée"
+about = "Ce que fait une banque qui paie l'inflation sur un swap et n'a pas de swap en face."
+steps = [
+  "Une banque qui paie l'inflation à un client sur un swap zéro-coupon doit la recevoir ailleurs. Sans swap en face, elle achète une indexée et vend une nominale d'échéance voisine : elle garde le breakeven, sans le risque de taux.",
+  "Les tailles se fixent au DV01. Vingt-cinq millions de 10y portent {hedge_swap_dv} euros par bp ; l'indexée allemande de 2033 en porte {hedge_linker_dv} par million, coefficient compris. Il en faut {hedge_mm} millions, et autant de DV01 de nominale vendue.",
+  "L'indexée a {ex_years} ans à courir et le swap dix : il reste un pari sur la pente entre les deux. Une échéance qui tombe entre deux indexées se couvre avec les deux, et les poids changent à mesure que la plus courte approche de sa fin.",
+  "En pratique, le desk compense d'abord les clients qui paient l'inflation avec ceux qui la reçoivent, puis traite le reste chez le broker, où un swap zéro-coupon couvre un fixing précis mieux qu'une obligation. Deacon et al., ch. 9, p. 281–285.",
+]
+
+[lessons.linker-carry]
+short = "Carry indexée"
+title = "Carry d'une indexée"
+about = "Ce que rapporte un mois de portage d'une indexée, saison comprise."
+steps = [
+  "Garder une indexée un mois rapporte l'inflation de ce mois, par son coefficient, et coûte son financement. Comme le coefficient suit l'indice de trois mois plus tôt, ce qui compte, ce sont les mois qui entrent dans la référence.",
+  "Réglée le {settle} et gardée un mois, l'indexée allemande voit sa référence avancer d'un mois, sur des mois que la saison tire vers le bas : son coefficient baisse.",
+  "Financées au repo, l'indexée rapporte {carry_real} bp de rendement sur le mois et sa nominale {carry_nominal} bp. Le breakeven, indexée achetée contre nominale vendue, porte {carry_be} bp : c'est ce que le mois lui coûte, et il doit monter d'autant pour que le porteur ne perde rien. Le panneau BONDS montre ces carrys.",
+  "Quand la référence atteint le printemps, l'indice remonte et le carry s'inverse. On n'achète pas un breakeven en février parce qu'il paraît bas sans regarder les mois qui viennent. Le swap zéro-coupon a son propre carry, dans la leçon Carry. Deacon et al., ch. 8, p. 245 et ch. 9, p. 290.",
 ]
 
 [exercises."zc.0"]
@@ -228,3 +388,103 @@ solution = "2 × {belly} − {short} − {long} donne {answer} bp."
 question = "Tu achètes {mm} millions du breakeven du milieu, à {dvbelly} euros/bp par million. Combien de millions d'une aile à {dvwing} euros/bp par million faut-il vendre ? (entier)"
 hint = "Chaque aile porte la moitié du DV01 du milieu."
 solution = "{mm} × {dvbelly} / 2 / {dvwing} donne {answer} millions."
+
+[exercises."index.0"]
+question = "L'indice valait {before} en {month_before} et vaut {now} en {month}. Quelle est l'inflation sur un an, en % ? (deux décimales)"
+hint = "Divise l'indice du jour par celui d'un an plus tôt, puis ôte un."
+solution = "({now} / {before} − 1) × 100 donne {answer} %."
+
+[exercises."lag.0"]
+question = "Une indexée se règle le {date}. L'indice vaut {i1} en {first} et {i2} en {second}. Quel est son indice de référence ? (cinq décimales)"
+hint = "Pars de l'indice du premier mois et avance d'une part de l'écart : les jours passés du mois, le premier exclu, sur le nombre de jours du mois."
+solution = "{i1} + ({day} − 1) / {days} × ({i2} − {i1}), soit {i1} + {weight} × ({i2} − {i1}), donne {answer}."
+
+[exercises."lag.1"]
+question = "Un swap zéro-coupon traité le {date} démarre deux jours ouvrés plus tard. Quel mois d'indice fixe sa base ?"
+hint = "Trois mois avant le mois où il démarre."
+solution = "Trois mois avant son départ : {answer}."
+
+[exercises."seasonality.0"]
+question = "Effet de saison de chaque mois, en variation logarithmique : {factors}. De l'indice {from_of} à celui {to_of}, de combien la saison seule fait-elle varier l'indice, en % ?"
+hint = "Les variations logarithmiques s'additionnent : fais la somme des mois après le départ, jusqu'au dernier compris, puis passe à une variation en % avec e^x − 1."
+solution = "{factors} : leur somme fait {sum} % en logarithme, et e^({sum} %) − 1 = {answer} %."
+
+[exercises."release.0"]
+question = "Nous sommes le {today}. L'indice final {month_of} est-il déjà publié ?"
+hint = "Eurostat publie le final d'un mois vers le milieu du mois suivant."
+solution = "Le final {month_of} sort le {release} : {answer}."
+
+[exercises."issuers.0"]
+question = "Sur quel indice {code} est-il indexé ?"
+hint = "Une seule indexée du jeu suit l'indice français : l'OATi."
+solution = "{code} suit le {answer}."
+
+[exercises."issuers.1"]
+question = "Combien de coupons {code} paie-t-il par an ?"
+hint = "Les indexées en euro paient un coupon par an, sauf les italiennes."
+solution = "{code} en paie {answer}."
+
+[exercises."issuers.2"]
+question = "Quel État émet {code} ?"
+hint = "OAT pour la France, DBR pour l'Allemagne, BTP pour l'Italie, BONO pour l'Espagne."
+solution = "{code} est émis par : {answer}."
+
+[exercises."floor.0"]
+question = "Une indexée de base {base} est remboursée le {maturity}, sur un indice de référence de {last}. Combien rend-elle pour cent de nominal ?"
+hint = "Cent fois le coefficient, sans descendre sous cent."
+solution = "100 × {last} / {base}, et au moins 100 : {answer}."
+
+[exercises."square.0"]
+question = "En asset swap, l'indexée rend {linker} bp au-dessus de la courbe et sa nominale {comparator} bp. Quel est l'iota, en bp ?"
+hint = "L'iota est l'écart d'asset swap entre l'indexée et sa nominale."
+solution = "{linker} − {comparator} donne {answer} bp."
+
+[exercises."zero-par.0"]
+question = "La courbe va en ligne droite du 2y à {z2} bp au 10y à {z10} bp. Le breakeven d'une obligation indexée à coupons de dix ans est-il au-dessus ou au-dessous du zéro-coupon 10y ?"
+hint = "Ses coupons font une moyenne des taux de ses dates : regarde la pente."
+solution = "Une moyenne des taux de ses dates : {answer}."
+
+[exercises."beta.0"]
+question = "La nominale prend {dy} bp et l'indexée {dr} bp de rendement réel. Quel est le bêta ? (deux décimales)"
+hint = "Variation du rendement réel sur variation du rendement nominal."
+solution = "{dr} / {dy} donne {answer}."
+
+[exercises."beta.1"]
+question = "Tu as {mm} millions d'une indexée à {dvl} euros par bp et par million ; sa nominale porte {dvn} euros par bp et par million, et le bêta vaut {beta}. Combien de millions de nominale vends-tu ? (entier)"
+hint = "Le DV01 de l'indexée, multiplié par le bêta, divisé par celui d'un million de nominale."
+solution = "{beta} × {mm} × {dvl} / {dvn} donne {answer} millions."
+
+[exercises."hedge.0"]
+question = "Tu paies l'inflation sur {mm} millions de {tenor} à {pv} euros par bp et par million. Combien de millions d'une indexée à {dvl} euros par bp et par million achètes-tu ? (entier)"
+hint = "Même DV01 des deux côtés."
+solution = "{mm} × {pv} / {dvl} donne {answer} millions."
+
+[exercises."linker-carry.0"]
+question = "Une indexée sur le HICPxT est achetée le {bought} et revendue le {sold}, réglée chaque fois deux jours ouvrés plus tard : le {bought_settle} et le {sold_settle}. HICPxT publiés : {fixings}. Son coefficient monte-t-il ou baisse-t-il entre les deux règlements ?"
+hint = "Le coefficient suit la référence du jour de règlement : l'indice de trois mois plus tôt, plus une part de l'écart avec celui de deux mois plus tôt, (jour − 1) sur le nombre de jours du mois."
+solution = "La référence passe de {from} le {bought_settle} à {to} le {sold_settle} : {answer}."
+
+[exercises."real.0"]
+question = "La nominale rend {nominal} %, l'indexée {real} % réel. Quel est le breakeven exact, composé, en bp ? (une décimale)"
+hint = "Un plus le nominal, divisé par un plus le réel, moins un."
+solution = "(1 + {nominal} %) / (1 + {real} %) − 1 donne {answer} bp."
+
+[exercises."real-yield.0"]
+question = "Une indexée zéro-coupon rembourse cent réel dans {n} ans. À un rendement réel de {y} %, quel est son prix réel ?"
+hint = "Cent actualisé sur le nombre d'années au rendement réel."
+solution = "100 / (1 + {y} %) puissance {n} donne {answer}."
+
+[exercises."forecast.0"]
+question = "Le breakeven est à {be} bp. Les investisseurs demandent plus pour porter le risque d'une inflation surprise, l'attente ne bouge pas. Que fait le breakeven ?"
+hint = "Qui porte ce risque, la nominale ou l'indexée ?"
+solution = "La prime de risque se paie dans le nominal : {answer}."
+
+[exercises."forecast.1"]
+question = "Le breakeven est à {be} bp. Les indexées deviennent plus difficiles à traiter que les nominales, l'attente ne bouge pas. Que fait le breakeven ?"
+hint = "Une indexée moins liquide doit rendre plus en réel."
+solution = "Le rendement réel monte, le breakeven : {answer}."
+
+[exercises."forecast.2"]
+question = "Le breakeven est à {be} bp. L'incertitude sur l'inflation grandit et seule la convexité compte. Que fait le breakeven ?"
+hint = "La convexité joue contre l'attente sur les longues échéances."
+solution = "La convexité tire le breakeven vers le bas : {answer}."

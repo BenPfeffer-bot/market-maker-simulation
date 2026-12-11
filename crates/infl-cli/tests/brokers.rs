@@ -179,7 +179,7 @@ fn run_takes_the_flag_too() {
     assert_ne!(hash(&[]), off);
     // The stream of the pinned day with auctions (infl-sim, determinism.rs).
     if cfg!(target_os = "macos") {
-        assert_eq!(off, "journal hash d1e160eeb83e5061");
+        assert_eq!(off, "journal hash 769788249858d5c1");
     }
 }
 

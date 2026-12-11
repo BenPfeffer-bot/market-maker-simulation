@@ -6,8 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AxeEnd, Bp8, BrokerId, CheckEnd, Command, EnquiryEnd, Instrument, Party, PlatformKind,
-    PlatformLine, Said, Segment, ShowEnd, Side, SimTime, SpreadId, Tenor, WorkupOver,
+    AxeEnd, BondBook, BondId, BondLeg, BondSwitch, Bp8, BrokerId, CheckEnd, Command, EnquiryEnd,
+    FlyId, Instrument, Party, PlatformKind, PlatformLine, Said, Segment, ShowEnd, Side, SimTime,
+    SpreadId, Tenor, WorkupOver,
 };
 
 /// Exogenous market drivers.
@@ -36,13 +37,258 @@ impl DriverId {
     }
 }
 
-/// Which measure a macro print refers to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Which measure a macro print refers to. The first two are those of `scenario.toml`; the others
+/// come from `macro.toml`, with the header flag `macro` (phase 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PrintKind {
     /// Euro-area flash HICP, headline year-on-year rate.
     HicpFlashHeadline,
     /// Euro-area flash HICP, core (ex energy, food, alcohol & tobacco) year-on-year rate.
     HicpFlashCore,
+    /// National flash HICP, y/y, pp: Destatis, INSEE, Istat, INE.
+    DeHicpFlash,
+    FrHicpFlash,
+    ItHicpFlash,
+    EsHicpFlash,
+    /// Euro-area final HICP, headline y/y; its consensus and prior are the flash.
+    HicpFinal,
+    /// National final HICP, y/y; consensus and prior are the national flash.
+    DeHicpFinal,
+    FrHicpFinal,
+    ItHicpFinal,
+    EsHicpFinal,
+    /// French CPI (the index of the FR swaps and OATi), flash and final, y/y.
+    FrCpiFlash,
+    FrCpiFinal,
+    /// Euro-area PPI, m/m, pp (Eurostat `sts_inppd_m`).
+    EaPpi,
+    /// Negotiated wages, y/y, pp (ECB indicator; Destatis for DE).
+    NegotiatedWages,
+    /// Composite PMI flash, points.
+    PmiCompositeFlash,
+    /// ECB rate decision: change of the deposit facility rate, bp.
+    EcbRate,
+    /// ECB speech: tone −1 (dovish), 0, +1 (hawkish), typed from the text; consensus 0.
+    EcbSpeech,
+    /// US CPI core, m/m, pp (BLS, FRED `CPILFESL`).
+    UsCpiCore,
+    /// EIA weekly crude stocks change, million barrels.
+    EiaCrudeStocks,
+}
+
+/// Name in `scenario.toml` / `macro.toml`, label, published decimals, of every kind.
+const KINDS: [(PrintKind, &str, &str, u32); 20] = [
+    (
+        PrintKind::HicpFlashHeadline,
+        "hicp_flash_headline",
+        "EA HICP flash",
+        1,
+    ),
+    (
+        PrintKind::HicpFlashCore,
+        "hicp_flash_core",
+        "EA HICP core flash",
+        1,
+    ),
+    (PrintKind::DeHicpFlash, "de_hicp_flash", "DE HICP flash", 1),
+    (PrintKind::FrHicpFlash, "fr_hicp_flash", "FR HICP flash", 1),
+    (PrintKind::ItHicpFlash, "it_hicp_flash", "IT HICP flash", 1),
+    (PrintKind::EsHicpFlash, "es_hicp_flash", "ES HICP flash", 1),
+    (PrintKind::HicpFinal, "hicp_final", "EA HICP final", 1),
+    (PrintKind::DeHicpFinal, "de_hicp_final", "DE HICP final", 1),
+    (PrintKind::FrHicpFinal, "fr_hicp_final", "FR HICP final", 1),
+    (PrintKind::ItHicpFinal, "it_hicp_final", "IT HICP final", 1),
+    (PrintKind::EsHicpFinal, "es_hicp_final", "ES HICP final", 1),
+    (PrintKind::FrCpiFlash, "fr_cpi_flash", "FR CPI flash", 1),
+    (PrintKind::FrCpiFinal, "fr_cpi_final", "FR CPI final", 1),
+    (PrintKind::EaPpi, "ea_ppi", "EA PPI m/m", 1),
+    (
+        PrintKind::NegotiatedWages,
+        "negotiated_wages",
+        "Negotiated wages",
+        1,
+    ),
+    (
+        PrintKind::PmiCompositeFlash,
+        "pmi_composite_flash",
+        "PMI composite flash",
+        1,
+    ),
+    (PrintKind::EcbRate, "ecb_rate", "ECB rate decision", 0),
+    (PrintKind::EcbSpeech, "ecb_speech", "ECB speech", 0),
+    (PrintKind::UsCpiCore, "us_cpi_core", "US CPI core m/m", 1),
+    (
+        PrintKind::EiaCrudeStocks,
+        "eia_crude_stocks",
+        "EIA crude stocks",
+        1,
+    ),
+];
+
+impl PrintKind {
+    fn row(self) -> &'static (PrintKind, &'static str, &'static str, u32) {
+        KINDS
+            .iter()
+            .find(|r| r.0 == self)
+            .expect("every kind has a row")
+    }
+
+    /// Every kind.
+    pub fn all() -> impl Iterator<Item = PrintKind> {
+        KINDS.iter().map(|r| r.0)
+    }
+
+    /// Its name in the scenario files, e.g. `it_hicp_flash`.
+    pub fn name(self) -> &'static str {
+        self.row().1
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        KINDS.iter().find(|r| r.1 == s).map(|r| r.0)
+    }
+
+    /// A short label, e.g. "IT HICP flash".
+    pub fn label(self) -> &'static str {
+        self.row().2
+    }
+
+    /// Decimals the publisher prints its figure with.
+    pub fn decimals(self) -> u32 {
+        self.row().3
+    }
+
+    /// Unit of its figures, and of its surprise.
+    pub fn units(self) -> (&'static str, &'static str) {
+        match self {
+            PrintKind::PmiCompositeFlash => ("", "pt"),
+            PrintKind::EcbRate => ("bp", "bp"),
+            PrintKind::EcbSpeech => ("", "tone"),
+            PrintKind::EiaCrudeStocks => ("mb", "mb"),
+            _ => ("%", "pp"),
+        }
+    }
+
+    /// A figure of this kind as the desk shows it: `1.9%`, `25.0bp`, `-2.1mb`, `51.2`.
+    pub fn figure(self, x: f64) -> String {
+        // + 0.0: a draw rounded to zero from below is -0.0, shown unsigned.
+        format!("{:.1}{}", x + 0.0, self.units().0)
+    }
+
+    /// A final: its consensus and prior are the flash it revises.
+    pub fn is_final(self) -> bool {
+        use PrintKind::*;
+        matches!(
+            self,
+            HicpFinal | DeHicpFinal | FrHicpFinal | ItHicpFinal | EsHicpFinal | FrCpiFinal
+        )
+    }
+
+    /// A national flash HICP, whose surprise the EA flash of the same month reads across.
+    pub fn is_national_flash(self) -> bool {
+        use PrintKind::*;
+        matches!(self, DeHicpFlash | FrHicpFlash | ItHicpFlash | EsHicpFlash)
+    }
+
+    /// A print whose surprise the EA flash of the same month reads across: the national flashes
+    /// and the French CPI flash. They come before the EA flash within a second.
+    pub fn reads_across(self) -> bool {
+        self.is_national_flash() || self == PrintKind::FrCpiFlash
+    }
+
+    /// The EA flash, headline or core.
+    pub fn is_ea_flash(self) -> bool {
+        matches!(
+            self,
+            PrintKind::HicpFlashHeadline | PrintKind::HicpFlashCore
+        )
+    }
+
+    /// The region whose figure it is, as the calendar's country column writes it: EA for the
+    /// euro-area kinds and the ECB, US for US CPI and the EIA's crude stocks.
+    pub fn region(self) -> &'static str {
+        use PrintKind::*;
+        match self {
+            DeHicpFlash | DeHicpFinal => "DE",
+            FrHicpFlash | FrHicpFinal | FrCpiFlash | FrCpiFinal => "FR",
+            ItHicpFlash | ItHicpFinal => "IT",
+            EsHicpFlash | EsHicpFinal => "ES",
+            UsCpiCore | EiaCrudeStocks => "US",
+            HicpFlashHeadline | HicpFlashCore | HicpFinal | EaPpi | NegotiatedWages
+            | PmiCompositeFlash | EcbRate | EcbSpeech => "EA",
+        }
+    }
+}
+
+/// What dealers, brokers and the pacer do around a print, by its importance. (D) placeholders,
+/// PLAN Q13, awaiting the desk; importance 3 keeps the values the EA flash always had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    /// The print's importance, 1 to 3.
+    pub importance: u8,
+    /// Dealers pull their quotes this long before, ms.
+    pub pull_ms: i64,
+    /// Each dealer is back this many seconds after, drawn per dealer and print (inclusive).
+    pub back_s: (i64, i64),
+    /// Dealers who are back quote wide until this long after, ms.
+    pub wide_ms: i64,
+    /// The pacer slows from this long before to this long after, ms; none: it does not.
+    pub pacer_ms: Option<(i64, i64)>,
+}
+
+impl Window {
+    /// The window of the EA flash, importance 3.
+    pub const FLASH: Window = Window {
+        importance: 3,
+        pull_ms: 60_000,
+        back_s: (5, 60),
+        wide_ms: 5 * 60_000,
+        pacer_ms: Some((5 * 60_000, 10 * 60_000)),
+    };
+
+    /// The window of a print of `importance` (1 to 3; above 3 is 3, below 1 is 1).
+    pub fn of(importance: u8) -> Window {
+        match importance {
+            3.. => Window::FLASH,
+            2 => Window {
+                importance: 2,
+                pull_ms: 20_000,
+                back_s: (3, 20),
+                wide_ms: 2 * 60_000,
+                pacer_ms: Some((2 * 60_000, 3 * 60_000)),
+            },
+            _ => Window {
+                importance: 1,
+                pull_ms: 5_000,
+                back_s: (2, 8),
+                wide_ms: 30_000,
+                pacer_ms: None,
+            },
+        }
+    }
+
+    /// From the pull to the last dealer's return: nothing is checked, coloured, axed or worked up.
+    pub fn quiet(&self, print: SimTime, t: SimTime) -> bool {
+        t >= print.plus(-self.pull_ms) && t < print.plus(self.back_s.1 * SimTime::SECOND)
+    }
+
+    /// The strictest window of each print time of `prints` (time, importance), in time order: one
+    /// per second, as the dealers draw one return per time.
+    pub fn by_time(prints: impl IntoIterator<Item = (SimTime, u8)>) -> Vec<(SimTime, Window)> {
+        let mut out: Vec<(SimTime, Window)> = Vec::new();
+        let mut all: Vec<(SimTime, u8)> = prints.into_iter().collect();
+        all.sort_by_key(|p| p.0);
+        for (t, importance) in all {
+            match out.last_mut() {
+                Some((last, w)) if *last == t => {
+                    if importance > w.importance {
+                        *w = Window::of(importance);
+                    }
+                }
+                _ => out.push((t, Window::of(importance))),
+            }
+        }
+        out
+    }
 }
 
 /// A scheduled macro release.
@@ -61,6 +307,19 @@ impl MacroPrint {
     pub fn surprise(&self) -> f64 {
         self.actual - self.consensus
     }
+
+    /// The release as the squawk and the activity log write it, in the unit of its kind:
+    /// `ECB: 25.0bp vs 0.0bp exp. (prior 0.0bp)`.
+    pub fn summary(&self) -> String {
+        let f = |x| self.kind.figure(x);
+        format!(
+            "{}: {} vs {} exp. (prior {})",
+            self.id,
+            f(self.actual),
+            f(self.consensus),
+            f(self.prior)
+        )
+    }
 }
 
 /// A news headline (paraphrased; never copied from paywalled wires).
@@ -78,12 +337,23 @@ pub enum LimitState {
     Breach,
 }
 
-/// The legs of a spread crossed on a platform.
+/// The legs of a spread or a fly crossed on a platform: the short leg (a fly's short wing), the
+/// long one (its long wing), and of a fly its belly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageLegs {
     pub short_mm: i64,
     pub short_px: Bp8,
     pub long_px: Bp8,
+    /// Absent from the journals of spreads, which keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fly: Option<FlyBelly>,
+}
+
+/// Of a fly crossed on a platform: the belly, whose size is the trade's, and the long wing's size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlyBelly {
+    pub belly_px: Bp8,
+    pub long_mm: i64,
 }
 
 /// The event payload.
@@ -245,7 +515,8 @@ pub enum Event {
     },
     /// Two interests crossed at the frozen mid. Not on the tape (see `PlatformResult`): the
     /// parties know their own fill, the counterparty is debrief-only. Of a spread: the buyer
-    /// does `size_mm` of the long leg and sells `legs.short_mm` of the short one.
+    /// does `size_mm` of the long leg and sells `legs.short_mm` of the short one; of a fly, the
+    /// buyer does `size_mm` of the belly and sells both wings.
     PlatformTrade {
         platform_id: u64,
         trade_id: u64,
@@ -464,6 +735,163 @@ pub enum Event {
         volume_mm: i64,
         why: WorkupOver,
     },
+    FlyOrder {
+        order_id: u64,
+        by: Party,
+        fly: FlyId,
+        side: Side,
+        px: Bp8,
+        size_mm: i64,
+    },
+    FlyCancel {
+        order_id: u64,
+    },
+    /// A fly package: three legs at once, off the outright books (no `IdbTrade`). The aggressor
+    /// does `size_mm` of the belly on `aggressor_side`, and `short_mm` and `long_mm` of the
+    /// wings on the other side.
+    FlyTrade {
+        trade_id: u64,
+        fly: FlyId,
+        aggressor: Party,
+        aggressor_side: Side,
+        passive: Party,
+        passive_order: u64,
+        px: Bp8,
+        size_mm: i64,
+        short_mm: i64,
+        long_mm: i64,
+        short_px: Bp8,
+        belly_px: Bp8,
+        long_px: Bp8,
+    },
+
+    // ---------- FRCPI swaps and the FR–EA spread (journal header flag `frcpi`) ----------
+    /// An order on an FR line of the broker screen: an FR ZC outright or an FR–EA spread.
+    FrOrder {
+        order_id: u64,
+        by: Party,
+        instr: Instrument,
+        side: Side,
+        px: Bp8,
+        size_mm: i64,
+    },
+    FrCancel {
+        order_id: u64,
+    },
+    /// A trade on an FR line. For an FR–EA package `legs` holds the (FR, EA) leg prices: the
+    /// aggressor does `size_mm` of the FR swap on `aggressor_side` and as much of the EA swap on
+    /// the other side.
+    FrTrade {
+        trade_id: u64,
+        instr: Instrument,
+        aggressor: Party,
+        aggressor_side: Side,
+        passive: Party,
+        passive_order: u64,
+        px: Bp8,
+        size_mm: i64,
+        legs: Option<(Bp8, Bp8)>,
+    },
+
+    /// An order on a linker's screen (real yield) or its breakeven's (bp); `side` is the bond's
+    /// (see `infl_core::bond_trade`). Only with bonds on.
+    BondOrder {
+        order_id: u64,
+        by: Party,
+        bond: BondId,
+        book: BondBook,
+        side: Side,
+        px: Bp8,
+        size_mm: i64,
+    },
+    BondCancel {
+        order_id: u64,
+    },
+    /// An outright linker, at its cash price: what is paid is in the event.
+    BondTrade {
+        trade_id: u64,
+        aggressor: Party,
+        aggressor_side: Side,
+        passive: Party,
+        passive_order: u64,
+        leg: BondLeg,
+    },
+    /// A cash breakeven: the aggressor does `size_mm` of the linker on `aggressor_side` and
+    /// the comparator on the other side, legs at their cash prices (linker, then comparator).
+    BreakevenTrade {
+        trade_id: u64,
+        linker: BondId,
+        aggressor: Party,
+        aggressor_side: Side,
+        passive: Party,
+        passive_order: u64,
+        px: Bp8,
+        size_mm: i64,
+        legs: [BondLeg; 2],
+    },
+    /// An iota (`iotas`): the aggressor does the cash breakeven of `size_mm` of the linker at
+    /// `be_px` on `aggressor_side` (legs as a breakeven's) and the ZC swaps the other way, each
+    /// at its price and notional; `px` is the iota.
+    IotaTrade {
+        trade_id: u64,
+        linker: BondId,
+        aggressor: Party,
+        aggressor_side: Side,
+        passive: Party,
+        passive_order: u64,
+        px: Bp8,
+        size_mm: i64,
+        be_px: Bp8,
+        legs: [BondLeg; 2],
+        /// (swap, price, notional EUR mm), the aggressor's side the other way.
+        swaps: Vec<(Instrument, Bp8, i64)>,
+    },
+    /// An order on a switch or a fly of bonds (`switches`), bp; `side` is the switch's: `Buy`
+    /// buys the long (the belly). Cancelled by [`Event::BondCancel`].
+    SwitchOrder {
+        order_id: u64,
+        by: Party,
+        switch: BondSwitch,
+        side: Side,
+        px: Bp8,
+        size_mm: i64,
+    },
+    /// A switch or a fly of bonds: the aggressor does `size_mm` of the long (the belly) on
+    /// `aggressor_side` and the other bonds the other way, `legs` at their cash prices short to
+    /// long (a breakeven switch's: each linker, then its comparator).
+    SwitchTrade {
+        trade_id: u64,
+        switch: BondSwitch,
+        aggressor: Party,
+        aggressor_side: Side,
+        passive: Party,
+        passive_order: u64,
+        px: Bp8,
+        size_mm: i64,
+        legs: Vec<BondLeg>,
+    },
+    /// An order on a rate line, a fixing or a roll (`fixings`, `rolls`), bp; `Buy` pays it.
+    RateOrder {
+        order_id: u64,
+        by: Party,
+        line: PlatformLine,
+        side: Side,
+        px: Bp8,
+        size_mm: i64,
+    },
+    RateCancel {
+        order_id: u64,
+    },
+    RateTrade {
+        trade_id: u64,
+        line: PlatformLine,
+        aggressor: Party,
+        aggressor_side: Side,
+        passive: Party,
+        passive_order: u64,
+        px: Bp8,
+        size_mm: i64,
+    },
 }
 
 /// An event with its position in the total order.
@@ -482,7 +910,80 @@ pub fn hash_record(h: &mut crate::rng::StreamHash, rec: &EventRecord) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_print_kind_maps_to_its_region() {
+        use super::PrintKind;
+        // A label that names its region starts with it; the others, by their publisher.
+        for kind in PrintKind::all() {
+            let named = kind.label().split(' ').next().filter(|w| w.len() == 2);
+            let want = match (named, kind) {
+                (Some(r), _) => r,
+                (None, PrintKind::EiaCrudeStocks) => "US",
+                (None, _) => "EA", // negotiated wages, PMI, ECB rate and speech
+            };
+            assert_eq!(kind.region(), want, "{kind:?}");
+        }
+    }
+
     use super::*;
+
+    #[test]
+    fn a_figure_reads_in_the_unit_of_its_kind() {
+        // The EA flash as the CLI and the squawk always printed it: `{:.1}%`.
+        assert_eq!(
+            PrintKind::HicpFlashHeadline.figure(1.9),
+            format!("{:.1}%", 1.9)
+        );
+        assert_eq!(PrintKind::EcbRate.figure(25.0), "25.0bp");
+        assert_eq!(PrintKind::EiaCrudeStocks.figure(-2.1), "-2.1mb");
+        assert_eq!(PrintKind::PmiCompositeFlash.figure(51.2), "51.2");
+        assert_eq!(PrintKind::EcbSpeech.figure(1.0), "1.0");
+        // A draw rounded to zero from below is -0.0 in the journal: shown as zero, unsigned.
+        assert_eq!(PrintKind::EcbSpeech.figure(-0.0), "0.0");
+        let speech = MacroPrint {
+            id: "SPEECH".into(),
+            kind: PrintKind::EcbSpeech,
+            actual: -0.0,
+            consensus: 0.0,
+            prior: 0.0,
+        };
+        assert_eq!(speech.summary(), "SPEECH: 0.0 vs 0.0 exp. (prior 0.0)");
+    }
+
+    #[test]
+    fn fr_events_round_trip_through_json() {
+        let instr = Instrument::FrEa(Tenor::years(10).unwrap());
+        for event in [
+            Event::FrOrder {
+                order_id: 3,
+                by: Party::Dealer(1),
+                instr,
+                side: Side::Sell,
+                px: Bp8(-258),
+                size_mm: 10,
+            },
+            Event::FrCancel { order_id: 3 },
+            Event::FrTrade {
+                trade_id: 9,
+                instr,
+                aggressor: Party::Player,
+                aggressor_side: Side::Buy,
+                passive: Party::Dealer(1),
+                passive_order: 3,
+                px: Bp8(-258),
+                size_mm: 10,
+                legs: Some((Bp8(1414), Bp8(1672))),
+            },
+        ] {
+            let rec = EventRecord {
+                seq: 1,
+                t: SimTime::from_hms(9, 0, 0),
+                event,
+            };
+            let j = serde_json::to_string(&rec).unwrap();
+            assert_eq!(serde_json::from_str::<EventRecord>(&j).unwrap(), rec);
+        }
+    }
 
     #[test]
     fn records_round_trip_through_json_exactly() {
@@ -498,6 +999,88 @@ mod tests {
         };
         let j = serde_json::to_string(&rec).unwrap();
         assert_eq!(serde_json::from_str::<EventRecord>(&j).unwrap(), rec);
+    }
+
+    #[test]
+    fn bond_events_round_trip_through_json() {
+        use crate::{BondBook, BondId, BondLeg, Price};
+        let leg = |bond, yield_px, face_mm| BondLeg {
+            bond: BondId(bond),
+            yield_px: Bp8(yield_px),
+            face_mm,
+            clean: Price(100_993),
+            ratio_e5: 112_345,
+            cash_cents: 1_134_605_858,
+        };
+        for event in [
+            Event::BondOrder {
+                order_id: 3,
+                by: Party::Dealer(1),
+                bond: BondId(9),
+                book: BondBook::Linker,
+                side: Side::Sell,
+                px: Bp8(-204),
+                size_mm: 10,
+            },
+            Event::BondCancel { order_id: 3 },
+            Event::RateOrder {
+                order_id: 8,
+                by: Party::Dealer(1),
+                line: "mar27".parse().unwrap(),
+                side: Side::Buy,
+                px: Bp8(1722),
+                size_mm: 25,
+            },
+            Event::RateTrade {
+                trade_id: 9,
+                line: "roll10y".parse().unwrap(),
+                aggressor: Party::Player,
+                aggressor_side: Side::Sell,
+                passive: Party::Dealer(1),
+                passive_order: 8,
+                px: Bp8(1722),
+                size_mm: 25,
+            },
+            Event::BondTrade {
+                trade_id: 4,
+                aggressor: Party::Player,
+                aggressor_side: Side::Buy,
+                passive: Party::Dealer(0),
+                passive_order: 3,
+                leg: leg(9, -204, 10),
+            },
+            Event::BreakevenTrade {
+                trade_id: 5,
+                linker: BondId(9),
+                aggressor: Party::Player,
+                aggressor_side: Side::Buy,
+                passive: Party::Dealer(2),
+                passive_order: 7,
+                px: Bp8(964),
+                size_mm: 10,
+                legs: [leg(9, 682, 10), leg(10, 1646, 13)],
+            },
+            Event::SwitchTrade {
+                trade_id: 6,
+                switch: "bond#0/2be".parse().unwrap(),
+                aggressor: Party::Player,
+                aggressor_side: Side::Sell,
+                passive: Party::Dealer(1),
+                passive_order: 9,
+                px: Bp8(40),
+                size_mm: 10,
+                legs: vec![leg(0, 600, 16), leg(1, 1500, 20)],
+            },
+        ] {
+            let rec = EventRecord {
+                seq: 1,
+                t: SimTime::from_hms(9, 0, 0),
+                event,
+            };
+            let j = serde_json::to_string(&rec).unwrap();
+            assert_eq!(serde_json::from_str::<EventRecord>(&j).unwrap(), rec);
+        }
+        assert_eq!(Instrument::Bond(BondId(9)).to_string(), "bond#9");
     }
 
     #[test]
@@ -609,6 +1192,25 @@ mod tests {
                     short_mm: 48,
                     short_px: Bp8(1_656),
                     long_px: Bp8(1_672),
+                    fly: None,
+                }),
+            },
+            Event::PlatformTrade {
+                platform_id: 1,
+                trade_id: 7,
+                line: "5s10s30s".parse().unwrap(),
+                buyer: Party::Player,
+                seller: Party::Dealer(1),
+                px: Bp8(-40),
+                size_mm: 20,
+                legs: Some(PackageLegs {
+                    short_mm: 19,
+                    short_px: Bp8(1_656),
+                    long_px: Bp8(1_720),
+                    fly: Some(FlyBelly {
+                        belly_px: Bp8(1_668),
+                        long_mm: 7,
+                    }),
                 }),
             },
             Event::AxeClose {
@@ -648,6 +1250,65 @@ mod tests {
                 event,
             };
             let j = serde_json::to_string(&rec).unwrap();
+            assert_eq!(serde_json::from_str::<EventRecord>(&j).unwrap(), rec);
+        }
+    }
+    #[test]
+    fn the_legs_of_a_spread_crossed_on_a_platform_keep_their_bytes() {
+        let legs = PackageLegs {
+            short_mm: 48,
+            short_px: Bp8(1_656),
+            long_px: Bp8(1_672),
+            fly: None,
+        };
+        let j = r#"{"short_mm":48,"short_px":1656,"long_px":1672}"#;
+        assert_eq!(serde_json::to_string(&legs).unwrap(), j);
+        assert_eq!(serde_json::from_str::<PackageLegs>(j).unwrap(), legs);
+    }
+
+    #[test]
+    fn fly_events_round_trip_through_json_under_their_names() {
+        let fly: crate::FlyId = "2s5s10s".parse().unwrap();
+        for (event, name) in [
+            (
+                Event::FlyOrder {
+                    order_id: 9,
+                    by: Party::Player,
+                    fly,
+                    side: Side::Sell,
+                    px: Bp8(-28),
+                    size_mm: 25,
+                },
+                "FlyOrder",
+            ),
+            (Event::FlyCancel { order_id: 9 }, "FlyCancel"),
+            (
+                // 25mm of 5y against 31mm of 2y and 7mm of 10y (fly::tests).
+                Event::FlyTrade {
+                    trade_id: 10,
+                    fly,
+                    aggressor: Party::Dealer(1),
+                    aggressor_side: Side::Buy,
+                    passive: Party::Player,
+                    passive_order: 9,
+                    px: Bp8(-28),
+                    size_mm: 25,
+                    short_mm: 31,
+                    long_mm: 7,
+                    short_px: Bp8(1_792),
+                    belly_px: Bp8(1_844),
+                    long_px: Bp8(1_924),
+                },
+                "FlyTrade",
+            ),
+        ] {
+            let rec = EventRecord {
+                seq: 8,
+                t: SimTime::from_hms(9, 0, 0),
+                event,
+            };
+            let j = serde_json::to_string(&rec).unwrap();
+            assert!(j.contains(&format!("{{\"{name}\":")), "{j}");
             assert_eq!(serde_json::from_str::<EventRecord>(&j).unwrap(), rec);
         }
     }

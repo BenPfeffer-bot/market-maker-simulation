@@ -1,8 +1,10 @@
 //! Menus of the status line.
 
 use egui::Ui;
+use infl_guide::{Menu, Spot};
 
 use crate::app::DeskApp;
+use crate::marks::{Rank, mark};
 use crate::panels::{Ask, PaneKind};
 
 impl DeskApp {
@@ -13,7 +15,7 @@ impl DeskApp {
         let mut window = false;
         let used = self.dock.find_active_focused();
         let used = used.map(|(_, p)| (p.id, p.kind.name()));
-        ui.menu_button("Panels", |ui| {
+        let panels = ui.menu_button("Panels", |ui| {
             for kind in PaneKind::all() {
                 if menu_item(ui, kind.name(), &format!("open {}", kind.name())) {
                     open = Some(kind);
@@ -40,6 +42,12 @@ impl DeskApp {
                 ui.close();
             }
         });
+        mark(
+            ui,
+            Spot::Menu(Menu::Panels),
+            Rank::First,
+            panels.response.rect,
+        );
         if let Some(ask) = asked {
             self.ask(ask);
         }
@@ -51,22 +59,27 @@ impl DeskApp {
         }
         let mut to = None;
         let current = self.workspace();
-        ui.menu_button(format!("Workspace: {current}"), |ui| {
+        let workspace = ui.menu_button(format!("Workspace: {current}"), |ui| {
             for name in self.workspaces.names() {
                 if menu_item(ui, &name, &format!("switch to {name}")) {
                     to = Some(name);
                 }
             }
         });
+        mark(
+            ui,
+            Spot::Menu(Menu::Workspace),
+            Rank::First,
+            workspace.response.rect,
+        );
         if let Some(name) = to
             && name != current
         {
             self.switch_workspace(&name);
         }
-        if ui
-            .selectable_label(self.settings.open, "Settings")
-            .clicked()
-        {
+        let settings = ui.selectable_label(self.settings.open, "Settings");
+        mark(ui, Spot::Menu(Menu::Settings), Rank::First, settings.rect);
+        if settings.clicked() {
             self.settings.open = !self.settings.open;
         }
         if let Some(kind) = open {

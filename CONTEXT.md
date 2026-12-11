@@ -178,6 +178,18 @@ The euro-area flash HICP release, the day's main print.
 **Print**:
 A scheduled macro release with its actual, consensus and prior.
 
+**Macro print**:
+A print other than the flash that moves the curve, with the option `macro` on: a national or final HICP, the FR CPI, producer prices, wages, a PMI, the ECB, US CPI, oil stocks. Its surprise is weighed against the usual surprise of its kind.
+_Avoid_: data point, indicator (a calendar row that moves nothing)
+
+**Effective consensus**:
+The consensus of the flash once the national flashes of the same month out that day are counted: the consensus plus the part of each national surprise the flash is expected to repeat. The flash's surprise is measured from it.
+_Avoid_: adjusted consensus, whisper number
+
+**Read-across**:
+What a national flash says about the euro-area flash of the same month, before it prints. It counts once: what the national print moved, the flash no longer moves.
+_Avoid_: spillover (one market's move into another)
+
 ## Limits
 
 **Limit**:
@@ -404,6 +416,10 @@ _Avoid_: feed, headlines (the game's own, events of its stream)
 **Desk talk**:
 A synthetic line of the news wire, written for the game.
 _Avoid_: colour (what a broker says of the flow), rumour
+
+**Generated wire**:
+Lines of the news wire the game writes from the day's prints and drivers, the same for the same seed: previews, results, recaps. Each cites only what is out by its time, and a preview gives the consensus, never the actual.
+_Avoid_: desk talk (written by hand), feed
 
 **Instrument sheet**:
 The page of an index or a listed instrument: conventions, fixings, seasonality, dates.

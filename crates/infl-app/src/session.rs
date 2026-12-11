@@ -14,10 +14,12 @@ use infl_core::{
     Bp8, BrokerId, Command, Event, EventRecord, Instrument, Party, Side, SimTime, hash_record,
 };
 use infl_data::ReplaySource;
+use infl_data::wire::{self, Lang};
 use infl_journal::{Game, Header, JournalWriter, default_journal_path};
 use infl_pricing::sheet::BondSheet;
 use infl_scenario::Scenario;
 use infl_scenario::calendar::MacroCalendar;
+use infl_scenario::news::NewsItem;
 use infl_sim::debrief::Debrief;
 use infl_sim::pacer::MAX_ACCEL;
 use infl_sim::{Inputs, Pacer, Sim, diverged, hash_events};
@@ -25,6 +27,7 @@ use infl_venue::{Order, OrderBook};
 use infl_voice::{Announcer, Call, CallKey, Persona, Top, VoiceHandle, VoiceStats};
 use serde::{Deserialize, Serialize};
 
+use crate::autofill;
 use crate::bonds::{DeskBonds, Drivers};
 use crate::brokers::BrokerLog;
 use crate::command_bar::{HELP, Routed, route};
@@ -59,6 +62,26 @@ pub struct SessionPrefs {
     /// The other banks' traders run the policy files `banks.toml` names for them; only for a
     /// player who trades for a bank.
     pub policies: bool,
+    /// The broker quotes ZC flies (off by default until the desk agrees, design of M7).
+    pub flies: bool,
+    /// The FRCPI market: FR ZC swaps and the FR–EA spread (M8).
+    pub frcpi: bool,
+    /// Tradable linkers and cash breakevens (M9).
+    pub bonds: bool,
+    /// The nominal book, with the bonds only: the comparators on screens of their own.
+    pub nominals: bool,
+    /// An iota book per linker, with the bonds only.
+    pub iotas: bool,
+    /// Switches of bonds of a family, with the bonds only.
+    pub switches: bool,
+    /// The next twelve HICPxT prints, in year-on-year rate.
+    pub fixings: bool,
+    /// The ZC roll of each pillar.
+    pub rolls: bool,
+    /// The macro prints of the scenario's `macro.toml` move the curve (experimental, phase 2).
+    pub macro_prints: bool,
+    /// The language of the generated wire, with `macro` on. Display only: not journaled.
+    pub wire_lang: Lang,
 }
 
 impl Default for SessionPrefs {
@@ -68,6 +91,16 @@ impl Default for SessionPrefs {
             platforms: true,
             quotes: false,
             policies: false,
+            flies: false,
+            frcpi: false,
+            bonds: false,
+            nominals: false,
+            iotas: false,
+            switches: false,
+            fixings: false,
+            rolls: false,
+            macro_prints: false,
+            wire_lang: Lang::En,
         }
     }
 }
@@ -90,6 +123,10 @@ pub struct Setup {
     pub pace: Pace,
     /// Which tips are wanted, for the record.
     pub tips: Option<String>,
+    /// The FRCPIxT fixings of the FR swaps and the French linkers, as `infl-cli play --fr-fixings`.
+    pub fr_fixings: PathBuf,
+    /// The scenario played instead of the one the game was opened on: the tutorial's own day.
+    pub scenario: Option<String>,
 }
 
 /// How fast a session starts; the player changes it as it goes.
@@ -135,11 +172,76 @@ impl Default for Setup {
             to: None,
             pace: Pace::Accel(1),
             tips: None,
+            fr_fixings: infl_scenario::shipped::shipped("data/fixings/frcpixt_fr_i15.csv"),
+            scenario: None,
         }
     }
 }
 
 impl Setup {
+    /// The session's inputs, read in the order every replay reads them (`infl-cli replay`,
+    /// the debrief), so that their fingerprint is the one pinned in the journal.
+    fn inputs(&self, dir: &Path, inputs: Inputs, fixings: &Path) -> Result<Inputs, String> {
+        inputs
+            .with_bank(dir, self.bank.as_deref())?
+            .with_policies(dir, self.prefs.policies)?
+            .with_hours(self.from, self.to)?
+            .with_platforms(dir, self.platforms())?
+            .with_frcpi(dir, &self.fr_fixings, self.prefs.frcpi)?
+            .with_bonds(dir, fixings, &self.fr_fixings, self.prefs.bonds)?
+            .with_nominals(self.nominals())?
+            .with_iotas(self.prefs.bonds && self.prefs.iotas)?
+            .with_switches(self.prefs.bonds && self.prefs.switches)?
+            .with_fixing_swaps(self.prefs.fixings)
+            .with_rolls(self.prefs.rolls)
+            .with_macro(dir, self.prefs.macro_prints)
+    }
+
+    /// The nominal book is asked for and has the bonds it needs.
+    fn nominals(&self) -> bool {
+        self.prefs.bonds && self.prefs.nominals
+    }
+
+    /// The options the sim takes once built.
+    fn options(&self, sim: Sim<ReplaySource>) -> Sim<ReplaySource> {
+        sim.with_spreads(self.spreads)
+            .with_flies(self.prefs.flies)
+            .with_brokers(self.prefs.brokers)
+            .with_colour(COLOUR && self.prefs.brokers)
+            .with_quotes(self.prefs.quotes)
+    }
+
+    /// The header of the journal of a session so set up.
+    fn header(
+        &self,
+        sim: &Sim<ReplaySource>,
+        id: &str,
+        seed: u64,
+        pinned: String,
+        accel: u32,
+    ) -> Header {
+        Header::new(id, seed)
+            .with_auctions(self.auctions)
+            .with_spreads(self.spreads)
+            .with_bank(sim.bank_of(Party::Player))
+            .with_brokers(self.prefs.brokers)
+            .with_colour(COLOUR && self.prefs.brokers)
+            .with_platforms(self.platforms())
+            .with_quotes(self.prefs.quotes)
+            .with_policies(self.prefs.policies)
+            .with_flies(self.prefs.flies)
+            .with_frcpi(self.prefs.frcpi)
+            .with_bonds(self.prefs.bonds)
+            .with_nominals(self.nominals())
+            .with_iotas(self.prefs.bonds && self.prefs.iotas)
+            .with_switches(self.prefs.bonds && self.prefs.switches)
+            .with_fixings(self.prefs.fixings)
+            .with_rolls(self.prefs.rolls)
+            .with_macro(self.prefs.macro_prints)
+            .with_inputs(pinned)
+            .with_game(self.game(accel))
+    }
+
     fn game(&self, accel: u32) -> Game {
         Game {
             player: self.player.clone(),
@@ -180,6 +282,9 @@ pub struct Session {
     /// Display only: never reaches the sim.
     calendar: MacroCalendar,
     reference: Reference,
+    /// With `macro` on, the generated wire of the day, in time order; recomputed from the inputs,
+    /// never journaled.
+    wire: Vec<NewsItem>,
     /// Scenarios directory, fixings file and seed the session was loaded from.
     source: (PathBuf, PathBuf),
     seed: u64,
@@ -194,11 +299,14 @@ pub struct Session {
     finished: Option<(PathBuf, u64)>,
     /// Fingerprint of the inputs, as pinned in the journal header.
     inputs: String,
-    /// First IDB mid seen per pillar (Bp8 units), for "change vs open".
+    /// First IDB mid seen per swap line of [`crate::lines::swap_lines`] (Bp8 units), for
+    /// "change vs open".
     open_mid: Vec<Option<f64>>,
     last_pnl_sample: Option<SimTime>,
-    /// Player PnL as of the last flush (the sim only changes when it advances).
+    /// Player PnL as of the last flush (the sim only changes when it advances): swaps and
+    /// bonds, and the swaps' alone, which the stop-loss is on.
     pnl: f64,
+    swap_pnl: f64,
     exit_pnl: f64,
     /// Turns each observation of the IDB into broker calls (squawk text, voice).
     announcer: Announcer,
@@ -226,7 +334,8 @@ impl Session {
         Self::open_with(dir, id, fixings, seed, journal, persona, prefs)
     }
 
-    /// Loads scenario `id` and starts it running at ×1.
+    /// Loads scenario `id` and starts it running at ×1, on the FRCPIxT fixings shipped beside
+    /// the HICPxT `fixings` (`data/fixings/`).
     pub fn open_with(
         dir: &Path,
         id: &str,
@@ -238,6 +347,7 @@ impl Session {
     ) -> Result<Self, String> {
         let setup = Setup {
             prefs,
+            fr_fixings: fixings.with_file_name("frcpixt_fr_i15.csv"),
             ..Setup::default()
         };
         Self::open_game(dir, id, fixings, seed, journal, persona, setup)
@@ -254,28 +364,29 @@ impl Session {
         setup: Setup,
     ) -> Result<Self, String> {
         let mut setup = setup;
+        let id = setup.scenario.clone().unwrap_or_else(|| id.to_owned());
+        let id = id.as_str();
         setup.prefs.policies = setup.policies();
-        let inputs = Inputs::load(dir, id, fixings)?
-            .with_bank(dir, setup.bank.as_deref())?
-            .with_policies(dir, setup.prefs.policies)?
-            .with_hours(setup.from, setup.to)?;
+        let inputs = Inputs::load(dir, id, fixings)?;
         // A scenario without them has the old auctions.
         setup.prefs.platforms &= inputs.has_platforms(dir);
-        let inputs = inputs.with_platforms(dir, setup.platforms())?;
+        let inputs = setup.inputs(dir, inputs, fixings)?;
         let pinned = inputs.fingerprint().to_owned();
         let day_end = inputs.day_end();
+        // The whole day, not the hours played: the wire of the session is that of its day.
+        let whole_day = inputs.macro_on().then(|| inputs.clone());
         let (scenario, seed, sim) = inputs.session(seed, setup.auctions)?;
-        let sim = sim
-            .with_spreads(setup.spreads)
-            .with_brokers(setup.prefs.brokers)
-            .with_colour(COLOUR && setup.prefs.brokers)
-            .with_quotes(setup.prefs.quotes);
-        let prints: Vec<SimTime> = scenario.prints.iter().map(|p| p.time).collect();
+        let sim = setup.options(sim);
+        let prints =
+            infl_core::Window::by_time(scenario.prints.iter().map(|p| (p.time, p.importance)));
         let mut pacer =
             Pacer::new(scenario.session_start, &prints).with_auctions(&sim.auction_windows());
         pacer.set_accel(setup.pace.accel(&pacer, scenario.session_end));
         let calendar = MacroCalendar::load(&dir.join(id)).map_err(|e| e.to_string())?;
         let reference = Reference::load(&dir.join(id), &scenario, day_end, fixings)?;
+        let wire = whole_day.map_or_else(Vec::new, |inputs| {
+            wire::generate(&inputs.day(seed), &calendar, seed, setup.prefs.wire_lang)
+        });
         let journal = match journal {
             JournalTo::Off => None,
             JournalTo::Runs => Some(default_journal_path(&scenario.id, seed, "_ui")),
@@ -289,17 +400,7 @@ impl Session {
                 Some(
                     JournalWriter::create(
                         p,
-                        Header::new(&scenario.id, seed)
-                            .with_auctions(setup.auctions)
-                            .with_spreads(setup.spreads)
-                            .with_bank(sim.bank_of(Party::Player))
-                            .with_brokers(setup.prefs.brokers)
-                            .with_colour(COLOUR && setup.prefs.brokers)
-                            .with_platforms(setup.platforms())
-                            .with_quotes(setup.prefs.quotes)
-                            .with_policies(setup.prefs.policies)
-                            .with_inputs(pinned.clone())
-                            .with_game(setup.game(pacer.accel())),
+                        setup.header(&sim, &scenario.id, seed, pinned.clone(), pacer.accel()),
                     )
                     .map_err(|e| e.to_string())?,
                 )
@@ -314,21 +415,23 @@ impl Session {
             .collect();
         let mut view = view;
         view.brokers = BrokerLog::with_chatter(sim.colour());
+        view.platforms = sim.platform_tape();
         let announcer = Announcer::new(persona, seed, instruments);
         let tutor = Tutor::new(tutor::programme(&scenario, &sim));
         let desk_book = DeskBook::load(&scenario, fixings);
-        let bonds = DeskBonds::load(&dir.join(id), &scenario, fixings)?;
+        let bonds = DeskBonds::load(&dir.join(id), &scenario, fixings, &setup.fr_fixings)?;
         let absent = sim.time() < scenario.session_start;
         let mut s = Self {
             pacer,
             inputs: pinned,
-            open_mid: vec![None; sim.pillars().len()],
+            open_mid: vec![None; sim.pillars().len() + sim.fr_lines().len()],
             sim,
             setup,
             absent,
             scenario,
             calendar,
             reference,
+            wire,
             source: (dir.to_path_buf(), fixings.to_path_buf()),
             seed,
             commands: Vec::new(),
@@ -339,6 +442,7 @@ impl Session {
             finished: None,
             last_pnl_sample: None,
             pnl: 0.0,
+            swap_pnl: 0.0,
             exit_pnl: 0.0,
             announcer,
             tutor,
@@ -394,6 +498,11 @@ impl Session {
     pub fn reference(&self) -> &Reference {
         &self.reference
     }
+    /// The generated wire public at `now`, oldest first; empty with `macro` off.
+    pub fn wire_seen(&self, now: SimTime) -> &[NewsItem] {
+        let n = self.wire.partition_point(|i| i.time <= now);
+        &self.wire[..n]
+    }
     pub fn pacer(&self) -> &Pacer {
         &self.pacer
     }
@@ -407,15 +516,21 @@ impl Session {
     pub fn desk_book(&self) -> &DeskBook {
         &self.desk_book
     }
-    /// IDB mid at the first moment it existed, Bp8 units.
-    pub fn open_mid(&self, pillar: usize) -> Option<f64> {
-        self.open_mid.get(pillar).copied().flatten()
+    /// IDB mid of swap line `k` of [`crate::lines::swap_lines`] at the first moment it existed,
+    /// Bp8 units.
+    pub fn open_mid(&self, k: usize) -> Option<f64> {
+        self.open_mid.get(k).copied().flatten()
     }
-    /// Player PnL marked at IDB mid, as of the last time the market moved.
+    /// Player PnL marked at IDB mid, bonds at the screens' mids, as of the last time the market
+    /// moved.
     pub fn pnl(&self) -> f64 {
         self.pnl
     }
-    /// The same if the player had to close everything.
+    /// The swaps' alone: what the stop-loss is on.
+    pub fn swap_pnl(&self) -> f64 {
+        self.swap_pnl
+    }
+    /// The swaps' if the player had to close everything.
     pub fn exit_pnl(&self) -> f64 {
         self.exit_pnl
     }
@@ -555,7 +670,9 @@ impl Session {
     }
 
     fn mark(&mut self) {
-        self.pnl = self.sim.player_pnl();
+        // The bonds at the screens' mids beside the swaps, as `infl-cli play` counts them.
+        self.swap_pnl = self.sim.player_pnl();
+        self.pnl = self.sim.player_total_pnl();
         self.exit_pnl = self.sim.player_exit_pnl();
     }
 
@@ -672,11 +789,19 @@ impl Session {
                 self.journal_path = None;
             }
             self.view.apply(r);
+            if let Some(fill) = crate::view::BondFill::of(r.t, &r.event) {
+                self.view.say(r.t, SquawkKind::Mine, fill.squawk(&self.sim));
+            }
             self.desk_book.apply(r);
         }
+        let fr = self.sim.fr_lines();
+        let n = self.sim.pillars().len();
         for (i, m) in self.open_mid.iter_mut().enumerate() {
             if m.is_none() {
-                *m = self.sim.order_book(i).mid_bp8();
+                *m = match fr.get(i.wrapping_sub(n)) {
+                    Some(instr) => self.sim.fr_book(*instr).and_then(|b| b.mid_bp8()),
+                    None => self.sim.order_book(i).mid_bp8(),
+                };
             }
         }
         let now = self.sim.time();
@@ -700,7 +825,14 @@ impl Session {
                         | Event::PlatformTrade { .. }
                         | Event::AxeTrade { .. }
                         | Event::SpreadTrade { .. }
+                        | Event::FlyTrade { .. }
                         | Event::WorkupTrade { .. }
+                        | Event::FrTrade { .. }
+                        | Event::BondTrade { .. }
+                        | Event::BreakevenTrade { .. }
+                        | Event::IotaTrade { .. }
+                        | Event::SwitchTrade { .. }
+                        | Event::RateTrade { .. }
                 )
             })
         {
@@ -727,6 +859,58 @@ impl Session {
 
     pub fn tutor(&self) -> &Tutor {
         &self.tutor
+    }
+
+    /// What the command bar completes from: the tradable lines as the screen shows them (the
+    /// pillars, the FR lines, the listed spreads and flies, the bond screens) and the open RFQs
+    /// priced like `{rfq_quote}`.
+    pub fn autofill(&self) -> autofill::Context {
+        use autofill::{Kind, Line, Rfq};
+        let v = tutor::desk_view(&self.sim);
+        let line = |name: String, kind, touch: Option<&(Bp8, Bp8)>| Line {
+            name,
+            kind,
+            touch: touch.copied(),
+        };
+        let pillars = self.sim.pillars().iter().map(|t| {
+            let i = Instrument::HicpZc(*t);
+            line(i.to_string(), Kind::Outright, v.touch.get(&i))
+        });
+        let spreads = self.sim.spreads().into_iter();
+        let spreads = spreads.map(|s| line(s.to_string(), Kind::Spread, v.spreads.get(&s)));
+        let flies = self.sim.flies().into_iter();
+        let flies = flies.map(|f| line(f.to_string(), Kind::Fly, v.flies.get(&f)));
+        let fr = self.sim.fr_lines().into_iter();
+        let fr = fr.map(|i| line(i.to_string(), Kind::Other, v.fr.get(&i)));
+        let bonds = crate::lines::lines(self)
+            .into_iter()
+            .filter_map(|l| match l {
+                crate::lines::Line::Bond { .. } => {
+                    let name = l.to_string();
+                    let touch = v.bonds.get(&name);
+                    Some(line(name, Kind::Bond, touch))
+                }
+                crate::lines::Line::Swap(_) => None,
+            });
+        let rfqs = v.rfqs.iter().map(|r| Rfq {
+            id: r.id,
+            instr: r.instr.to_string(),
+            client: r.client.clone(),
+            side: r.side,
+            px: v.touch.get(&r.instr).map(|&(b, o)| match r.side {
+                Side::Sell => o,
+                Side::Buy => b,
+            }),
+        });
+        autofill::Context {
+            lines: pillars
+                .chain(fr)
+                .chain(spreads)
+                .chain(flies)
+                .chain(bonds)
+                .collect(),
+            rfqs: rfqs.collect(),
+        }
     }
 
     /// The tutor, with what it may see. Nothing it does reaches the sim.
@@ -769,24 +953,17 @@ impl Session {
         }
         let (dir, fixings) = &self.source;
         let setup = &self.setup;
-        let inputs = Inputs::load_recorded(dir, &self.scenario.id, fixings)?
-            .with_bank(dir, setup.bank.as_deref())?
-            .with_policies(dir, setup.prefs.policies)?
-            .with_hours(setup.from, setup.to)?
-            .with_platforms(dir, setup.platforms())?;
+        let inputs = setup.inputs(
+            dir,
+            Inputs::load_recorded(dir, &self.scenario.id, fixings)?,
+            fixings,
+        )?;
         let why = diverged(Some(&self.inputs), inputs.fingerprint());
         let (_, _, sim) = inputs
             .session(Some(self.seed), setup.auctions)
             .map_err(|e| format!("{e}: {why}"))?;
-        let d = Debrief::run(
-            sim.with_spreads(setup.spreads)
-                .with_brokers(setup.prefs.brokers)
-                .with_colour(COLOUR && setup.prefs.brokers)
-                .with_quotes(setup.prefs.quotes),
-            &self.commands,
-            self.sim.time(),
-        )
-        .map_err(|e| format!("{e}: {why}"))?;
+        let d = Debrief::run(setup.options(sim), &self.commands, self.sim.time())
+            .map_err(|e| format!("{e}: {why}"))?;
         let (live, again) = (self.hash.finish(), hash_events(&d.recording.events));
         if live != again {
             return Err(format!(
